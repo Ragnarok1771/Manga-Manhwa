@@ -9,6 +9,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -65,6 +69,34 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMangaReaderMode(mangaId: String, mode: ReaderMode) =
         edit { it[Keys.mangaMode(mangaId)] = mode.name }
+
+    /** Todos los ajustes (para la copia de seguridad), salvo la versión que se decidió saltar. */
+    suspend fun exportAll(): JsonObject {
+        val prefs = context.dataStore.data.first().asMap()
+        return buildJsonObject {
+            prefs.forEach { (key, value) ->
+                if (key.name == Keys.skippedVersion.name) return@forEach
+                when (value) {
+                    is Boolean -> put(key.name, JsonPrimitive(value))
+                    is String -> put(key.name, JsonPrimitive(value))
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /** Aplica los ajustes de una copia (solo los de tipo texto o sí/no, que son los que usa Shiori). */
+    suspend fun importAll(values: JsonObject) = edit { prefs ->
+        values.forEach { (name, element) ->
+            if (name == Keys.skippedVersion.name) return@forEach
+            val primitive = element as? JsonPrimitive ?: return@forEach
+            if (primitive.isString) {
+                prefs[stringPreferencesKey(name)] = primitive.content
+            } else {
+                primitive.booleanOrNull?.let { prefs[booleanPreferencesKey(name)] = it }
+            }
+        }
+    }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

@@ -1,6 +1,7 @@
 package com.mangamanhwa.app.ui.extensions
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,9 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -73,6 +78,10 @@ import com.mangamanhwa.app.data.extensions.AvailableExtension
 import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.InstalledExtension
 import com.mangamanhwa.app.data.extensions.RepoState
+import com.mangamanhwa.app.data.extensions.SpanishVariant
+import com.mangamanhwa.app.data.extensions.mergeAvailable
+import com.mangamanhwa.app.data.backup.BackupManager
+import com.mangamanhwa.app.ui.settings.rememberBackupActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -82,59 +91,105 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ExtensionsUiState(
-    val repo: RepoState = RepoState(),
+    val repos: List<RepoState> = emptyList(),
     val installed: List<InstalledExtension> = emptyList(),
     /** Paquete -> progreso de descarga (0..1) de lo que se está instalando. */
     val installing: Map<String, Float> = emptyMap(),
     val showAdult: Boolean = false,
+    val onlyFavorites: Boolean = false,
+    val variants: Set<SpanishVariant> = SpanishVariant.entries.toSet(),
     val filter: String = "",
     val message: String? = null,
+    val addingRepo: Boolean = false,
 ) {
     private val installedByPkg get() = installed.associateBy { it.pkg }
 
+    val available: List<AvailableExtension> get() = mergeAvailable(repos)
+
+    val anyLoading: Boolean get() = repos.any { it.loading }
+
     val updates: List<AvailableExtension>
-        get() = repo.available.filter { av -> installedByPkg[av.pkg]?.let { av.versionCode > it.versionCode } == true }
+        get() = available.filter { av -> installedByPkg[av.pkg]?.let { av.versionCode > it.versionCode } == true }
+
+    val repoNames: Map<String, String>
+        get() = repos.mapNotNull { r -> r.url?.let { it to (r.info?.name ?: it) } }.toMap()
 
     val notInstalled: List<AvailableExtension>
-        get() = repo.available
-            .filter { it.pkg !in installedByPkg }
-            .filter { showAdult || !it.adult }
-            .filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
+        get() {
+            val favorites = repos.filter { it.favorite }.mapNotNull { it.url }.toSet()
+            return available
+                .filter { it.pkg !in installedByPkg }
+                .filter { showAdult || !it.adult }
+                .filter { ext -> ext.sources.isEmpty() || ext.sources.any { SpanishVariant.of(it.lang) in variants } }
+                .filter { !onlyFavorites || it.repoUrl in favorites }
+                .filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
+        }
 }
 
 private data class LocalState(
     val installing: Map<String, Float> = emptyMap(),
     val showAdult: Boolean = false,
+    val onlyFavorites: Boolean = false,
     val filter: String = "",
     val message: String? = null,
+    val addingRepo: Boolean = false,
 )
 
 class ExtensionsViewModel(private val manager: ExtensionManager) : ViewModel() {
     private val local = MutableStateFlow(LocalState())
 
-    val state: StateFlow<ExtensionsUiState> = combine(manager.repo, manager.installed, local) { repo, installed, l ->
-        ExtensionsUiState(repo, installed, l.installing, l.showAdult, l.filter, l.message)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
+    val state: StateFlow<ExtensionsUiState> =
+        combine(manager.repos, manager.installed, manager.variants, local) { repos, installed, variants, l ->
+            ExtensionsUiState(
+                repos = repos,
+                installed = installed,
+                installing = l.installing,
+                showAdult = l.showAdult,
+                onlyFavorites = l.onlyFavorites,
+                variants = variants,
+                filter = l.filter,
+                message = l.message,
+                addingRepo = l.addingRepo,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
 
     init {
         // Al entrar se mira si hay versiones nuevas.
-        viewModelScope.launch { manager.refreshRepo() }
+        viewModelScope.launch { manager.refreshRepos() }
     }
 
     fun addRepo(url: String) {
-        if (url.isBlank()) return
+        if (url.isBlank() || local.value.addingRepo) return
+        local.update { it.copy(addingRepo = true) }
         viewModelScope.launch {
-            runCatching { manager.setRepoUrl(url) }
-                .onSuccess { say("Repositorio añadido.") }
+            runCatching { manager.addRepo(url) }
+                .onSuccess { say("Repositorio añadido: ${it.info?.name ?: it.url}.") }
                 .onFailure { e -> say(e.message ?: "No se pudo leer el repositorio.") }
+            local.update { it.copy(addingRepo = false) }
         }
     }
 
     fun refresh() {
-        viewModelScope.launch { manager.refreshRepo() }
+        viewModelScope.launch { manager.refreshRepos() }
     }
 
-    fun removeRepo() = manager.removeRepo()
+    fun refresh(url: String) {
+        viewModelScope.launch { manager.refreshRepo(url) }
+    }
+
+    fun removeRepo(url: String) = manager.removeRepo(url)
+
+    fun setFavorite(url: String, favorite: Boolean) = manager.setFavorite(url, favorite)
+
+    fun setVariant(variant: SpanishVariant, enabled: Boolean) {
+        val current = manager.variants.value
+        val next = if (enabled) current + variant else current - variant
+        if (next.isEmpty()) {
+            say("Deja al menos un idioma activado.")
+            return
+        }
+        manager.setVariants(next)
+    }
 
     fun install(ext: AvailableExtension) {
         if (ext.pkg in local.value.installing) return
@@ -159,6 +214,8 @@ class ExtensionsViewModel(private val manager: ExtensionManager) : ViewModel() {
 
     fun setShowAdult(show: Boolean) = local.update { it.copy(showAdult = show) }
 
+    fun setOnlyFavorites(only: Boolean) = local.update { it.copy(onlyFavorites = only) }
+
     fun setFilter(text: String) = local.update { it.copy(filter = text) }
 
     fun clearMessage() = local.update { it.copy(message = null) }
@@ -168,7 +225,7 @@ class ExtensionsViewModel(private val manager: ExtensionManager) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
+fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupManager: BackupManager? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
@@ -178,6 +235,9 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
         }
     }
     var menu by remember { mutableStateOf(false) }
+    var showAddCard by rememberSaveable { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<RepoState?>(null) }
+    val backup = backupManager?.let { rememberBackupActions(it) }
 
     Scaffold(
         topBar = {
@@ -187,16 +247,25 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás") }
                 },
                 actions = {
-                    if (state.repo.url != null) {
+                    if (state.repos.isNotEmpty()) {
                         IconButton(onClick = viewModel::refresh) { Icon(Icons.Filled.Refresh, contentDescription = "Buscar actualizaciones") }
+                    }
+                    if (backup != null) {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Más") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Quitar repositorio") },
+                                    text = { Text("Exportar fuentes") },
                                     onClick = {
                                         menu = false
-                                        viewModel.removeRepo()
+                                        backup.exportSources()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Importar fuentes") },
+                                    onClick = {
+                                        menu = false
+                                        backup.importSources()
                                     },
                                 )
                             }
@@ -212,10 +281,50 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (state.repo.url == null) {
-                item(key = "add") { AddRepoCard(loading = state.repo.loading, onAdd = viewModel::addRepo) }
+            if (state.repos.isNotEmpty()) {
+                item(key = "reposTitle") { SectionTitle("Repositorios") }
+                items(state.repos, key = { "r-" + it.url }) { repo ->
+                    RepoHeader(
+                        repo = repo,
+                        onFavorite = { repo.url?.let { viewModel.setFavorite(it, !repo.favorite) } },
+                        onRetry = { repo.url?.let(viewModel::refresh) },
+                        onRemove = { confirmRemove = repo },
+                    )
+                }
+            }
+            if (state.repos.isEmpty() || showAddCard) {
+                item(key = "add") {
+                    AddRepoCard(
+                        loading = state.addingRepo,
+                        first = state.repos.isEmpty(),
+                        onAdd = viewModel::addRepo,
+                        onImport = backup?.importSources,
+                    )
+                }
             } else {
-                item(key = "repo") { RepoHeader(state.repo) }
+                item(key = "addMore") {
+                    TextButton(onClick = { showAddCard = true }) { Text("+ Añadir otro repositorio") }
+                }
+            }
+            if (state.repos.isNotEmpty()) {
+                item(key = "variants") {
+                    Column {
+                        Text(
+                            "Idiomas de las fuentes",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SpanishVariant.entries.forEach { variant ->
+                                FilterChip(
+                                    selected = variant in state.variants,
+                                    onClick = { viewModel.setVariant(variant, variant !in state.variants) },
+                                    label = { Text(variant.label) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (state.installed.any { it.enabled && it.sources.isNotEmpty() }) {
@@ -252,7 +361,7 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
                 }
             }
 
-            if (state.repo.url != null) {
+            if (state.repos.isNotEmpty()) {
                 item(key = "availableTitle") {
                     Column {
                         SectionTitle("Disponibles en español")
@@ -265,20 +374,29 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(6.dp))
-                        FilterChip(
-                            selected = state.showAdult,
-                            onClick = { viewModel.setShowAdult(!state.showAdult) },
-                            label = { Text("Mostrar +18") },
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = state.showAdult,
+                                onClick = { viewModel.setShowAdult(!state.showAdult) },
+                                label = { Text("Mostrar +18") },
+                            )
+                            if (state.repos.size > 1 && state.repos.any { it.favorite }) {
+                                FilterChip(
+                                    selected = state.onlyFavorites,
+                                    onClick = { viewModel.setOnlyFavorites(!state.onlyFavorites) },
+                                    label = { Text("Solo favoritos") },
+                                )
+                            }
+                        }
                     }
                 }
                 when {
-                    state.repo.loading && state.repo.available.isEmpty() -> item(key = "loading") {
+                    state.anyLoading && state.available.isEmpty() -> item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
-                    state.repo.error != null && state.repo.available.isEmpty() -> item(key = "error") {
+                    state.available.isEmpty() && state.repos.any { it.error != null } -> item(key = "error") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                            Text(state.repo.error ?: "", color = MaterialTheme.colorScheme.error)
+                            Text("No se pudo leer ningún repositorio.", color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = viewModel::refresh) { Text("Reintentar") }
                         }
                     }
@@ -290,11 +408,36 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit) {
                         )
                     }
                     else -> items(state.notInstalled, key = { "a-" + it.pkg }) { ext ->
-                        AvailableRow(ext, progress = state.installing[ext.pkg], onInstall = { viewModel.install(ext) })
+                        AvailableRow(
+                            ext,
+                            repoName = if (state.repos.size > 1) state.repoNames[ext.repoUrl] else null,
+                            progress = state.installing[ext.pkg],
+                            onInstall = { viewModel.install(ext) },
+                        )
                     }
                 }
             }
         }
+    }
+
+    confirmRemove?.let { repo ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("¿Quitar este repositorio?") },
+            text = {
+                Text(
+                    "${repo.info?.name ?: repo.url}\n\nLas extensiones que ya instalaste de él siguen funcionando, " +
+                        "pero no recibirán actualizaciones hasta que lo vuelvas a añadir.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    repo.url?.let(viewModel::removeRepo)
+                    confirmRemove = null
+                }) { Text("Quitar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -309,17 +452,21 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AddRepoCard(loading: Boolean, onAdd: (String) -> Unit) {
+private fun AddRepoCard(loading: Boolean, first: Boolean, onAdd: (String) -> Unit, onImport: (() -> Unit)?) {
     var url by rememberSaveable { mutableStateOf("") }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Añadir un repositorio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                if (first) "Añadir un repositorio" else "Añadir otro repositorio",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
             Text(
                 "Shiori es compatible con las extensiones de Mihon, pero no trae ningún repositorio incluido. " +
                     "Pega la dirección del repositorio que quieras usar (termina en index.min.json). " +
-                    "Solo se mostrarán las extensiones en español.",
+                    "Solo se mostrarán las extensiones en español. Se guarda: solo tienes que hacerlo una vez.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -344,33 +491,54 @@ private fun AddRepoCard(loading: Boolean, onAdd: (String) -> Unit) {
             Button(onClick = { onAdd(url) }, enabled = !loading && url.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Añadir")
             }
+            if (first && onImport != null) {
+                TextButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+                    Text("¿Tienes una copia? Importar fuentes desde un archivo")
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RepoHeader(repo: RepoState) {
+private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(repo.info?.name ?: "Repositorio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(
-                repo.url.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (repo.info != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(repo.info?.name ?: "Repositorio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "${repo.available.size} extensiones en español",
+                    repo.url.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                when {
+                    repo.error != null -> Text(
+                        repo.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.clickable(onClick = onRetry),
+                    )
+                    repo.available.isNotEmpty() -> Text(
+                        "${repo.available.size} extensiones en español",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (repo.loading) {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            IconButton(onClick = onFavorite) {
+                Icon(
+                    if (repo.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = if (repo.favorite) "Quitar de favoritos" else "Marcar como favorito",
+                    tint = if (repo.favorite) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (repo.loading) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
+            IconButton(onClick = onRemove) { Icon(Icons.Filled.Delete, contentDescription = "Quitar repositorio") }
         }
     }
 }
@@ -441,7 +609,7 @@ private fun InstalledRow(
 }
 
 @Composable
-private fun AvailableRow(ext: AvailableExtension, progress: Float?, onInstall: () -> Unit) {
+private fun AvailableRow(ext: AvailableExtension, repoName: String?, progress: Float?, onInstall: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         ExtIcon(ext.iconUrl)
         Spacer(Modifier.width(12.dp))
@@ -469,6 +637,7 @@ private fun AvailableRow(ext: AvailableExtension, progress: Float?, onInstall: (
                 buildString {
                     append("v").append(ext.versionName)
                     if (sources.size > 1 || sources.firstOrNull() != ext.name) append(" · ").append(sources.joinToString(", "))
+                    if (repoName != null) append(" · ").append(repoName)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

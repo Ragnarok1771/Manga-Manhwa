@@ -22,6 +22,20 @@ val SPANISH_LANGS = setOf("es", "es-419", "es-la", "es-mx", "es-ar")
 
 fun isSpanish(lang: String?): Boolean = lang != null && lang.lowercase() in SPANISH_LANGS
 
+/** Variantes de español que se pueden elegir para las fuentes. */
+enum class SpanishVariant(val label: String) {
+    SPAIN("Español (España)"),
+    LATAM("Español latino");
+
+    companion object {
+        fun of(lang: String?): SpanishVariant? = when (lang?.lowercase()) {
+            "es" -> SPAIN
+            "es-419", "es-la", "es-mx", "es-ar" -> LATAM
+            else -> null
+        }
+    }
+}
+
 /** Datos generales del repositorio de extensiones. */
 data class RepoInfo(
     val url: String,
@@ -44,6 +58,8 @@ data class AvailableExtension(
     /** true si el repositorio la marca como contenido solo para adultos. */
     val adult: Boolean,
     val sources: List<RepoSource>,
+    /** Repositorio del que viene (lo rellena el gestor de extensiones). */
+    val repoUrl: String = "",
 )
 
 data class RepoIndex(val info: RepoInfo, val extensions: List<AvailableExtension>)

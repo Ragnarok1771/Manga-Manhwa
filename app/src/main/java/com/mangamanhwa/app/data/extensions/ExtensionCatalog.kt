@@ -12,7 +12,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
@@ -85,8 +85,8 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     fun cached(id: String): Manga? = mangaCache[id]
 
     /** Fuentes en español de las extensiones activadas (si dos se llaman igual, se añade el idioma). */
-    val sources: Flow<List<SourceInfo>> = manager.installed.map { list ->
-        val all = list.filter { it.enabled }.flatMap { it.sources }
+    val sources: Flow<List<SourceInfo>> = combine(manager.installed, manager.variants) { list, _ ->
+        val all = list.filter { it.enabled }.flatMap { it.sources }.filter { manager.allowsLang(it.lang) }
         val repeated = all.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
         all.map { src ->
             val label = if (src.name in repeated) "${src.name} (${if (src.lang == "es") "ES" else "LATAM"})" else src.name

@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.backup.BackupManager
 import com.mangamanhwa.app.data.extensions.ExtensionCatalog
 import com.mangamanhwa.app.data.extensions.ExtensionHost
 import com.mangamanhwa.app.data.extensions.ExtensionImageFetcher
@@ -55,6 +56,7 @@ class AppContainer(context: Context) {
     val extensionCatalog = ExtensionCatalog(extensionManager)
     val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog)
     val updateChecker = UpdateChecker(httpClient, json)
+    val backupManager = BackupManager(context, database, settings, extensionManager)
 }
 
 class MangaApp : Application(), SingletonImageLoader.Factory {

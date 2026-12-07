@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copia automática de Android 12+ (nube y paso a otro móvil): biblioteca, progreso, ajustes y
+     repositorios sí; los archivos de las extensiones no, se vuelven a descargar y comprobar al restaurar. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="exts/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="exts/" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,5 +1,7 @@
 package com.mangamanhwa.app.data.local
 
+import kotlinx.serialization.Serializable
+
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -14,6 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Obra guardada en la biblioteca con su estado (Leyendo, Completado, ...). */
+@Serializable
 @Entity(tableName = "library")
 data class LibraryEntity(
     @PrimaryKey val mangaId: String,
@@ -46,6 +49,7 @@ data class LibraryEntity(
  * Historial: cada capítulo abierto, con la última vez que se leyó. Guarda título y portada para que
  * funcione sin internet y aunque la obra se quite de la biblioteca.
  */
+@Serializable
 @Entity(tableName = "history", indices = [Index("mangaId"), Index("readAt")])
 data class HistoryEntity(
     @PrimaryKey val chapterId: String,
@@ -60,6 +64,7 @@ data class HistoryEntity(
 )
 
 /** Capítulo terminado y cuándo (la primera vez): para el mapa de actividad. */
+@Serializable
 @Entity(tableName = "chapter_reads", indices = [Index("readAt")])
 data class ChapterReadEntity(
     @PrimaryKey val chapterId: String,
@@ -68,6 +73,7 @@ data class ChapterReadEntity(
 )
 
 /** Tiempo de lectura por día (día = días desde 1970 en la zona horaria local). */
+@Serializable
 @Entity(tableName = "reading_time")
 data class ReadingTimeEntity(
     @PrimaryKey val day: Long,
@@ -75,6 +81,7 @@ data class ReadingTimeEntity(
 )
 
 /** Progreso de lectura de cada capítulo: última página vista y si se terminó. */
+@Serializable
 @Entity(tableName = "chapter_progress", indices = [Index("mangaId")])
 data class ChapterProgressEntity(
     @PrimaryKey val chapterId: String,
@@ -112,12 +119,24 @@ interface HistoryDao {
 
     @Query("DELETE FROM history")
     suspend fun clear()
+
+    @Query("SELECT * FROM history")
+    suspend fun getAll(): List<HistoryEntity>
 }
 
 @Dao
 interface StatsDao {
     @Query("SELECT readAt FROM chapter_reads")
     fun observeReadTimes(): Flow<List<Long>>
+
+    @Query("SELECT * FROM chapter_reads")
+    suspend fun getAllReads(): List<ChapterReadEntity>
+
+    @Query("SELECT * FROM reading_time")
+    suspend fun getAllReadingTime(): List<ReadingTimeEntity>
+
+    @Upsert
+    suspend fun upsertDay(entity: ReadingTimeEntity)
 
     @Query("SELECT * FROM chapter_reads WHERE chapterId = :chapterId")
     suspend fun getRead(chapterId: String): ChapterReadEntity?
@@ -218,6 +237,9 @@ interface ProgressDao {
 
     @Query("DELETE FROM chapter_progress WHERE chapterId IN (:chapterIds)")
     suspend fun deleteAll(chapterIds: List<String>)
+
+    @Query("SELECT * FROM chapter_progress")
+    suspend fun getAllProgress(): List<ChapterProgressEntity>
 
     /** Último capítulo leído de cada obra (para "Cap. X · Pág. Y" en la biblioteca). */
     @Query(

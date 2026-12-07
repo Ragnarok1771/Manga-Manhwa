@@ -12,6 +12,7 @@ App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin
   en español (España y Latinoamérica) con su grupo de traducción.
 - **Biblioteca** con 5 estados (Leyendo, Pausado, Plan para leer, Completado y Abandonado; el orden de las secciones se cambia en Ajustes), búsqueda, filtros por estado y formato, orden y "Gestionar lista" para mover o quitar varias obras a la vez.
 - **Historial** por días (funciona sin conexión) y **Resumen**: capítulos leídos, tiempo leyendo, rachas, porcentaje de obras terminadas, estados, formatos, géneros favoritos y mapa de actividad del último año.
+- **Copias de seguridad**: crea y restaura un archivo con biblioteca, progreso, historial, estadísticas, ajustes, repositorios (con favoritos), extensiones e idiomas; o exporta/importa solo las fuentes. Las extensiones nunca van en el archivo: se vuelven a descargar de sus repositorios y se comprueba su firma; si la llave de un repositorio cambió desde la copia, no se añade. También funciona con la copia automática de Google al reinstalar.
 - **Lector**:
   - Páginas de derecha a izquierda (manga) o de izquierda a derecha, con zoom.
   - Scroll vertical continuo (manhwa/manhua).

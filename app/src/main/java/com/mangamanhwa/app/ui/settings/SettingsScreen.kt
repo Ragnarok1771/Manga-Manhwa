@@ -40,6 +40,7 @@ import com.mangamanhwa.app.data.ReaderMode
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.Settings
 import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.backup.BackupManager
 import com.mangamanhwa.app.ui.update.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,6 +51,7 @@ fun SettingsScreen(
     settingsRepository: SettingsRepository,
     updateViewModel: UpdateViewModel,
     onOpenExtensions: () -> Unit = {},
+    backupManager: BackupManager? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -164,6 +166,37 @@ fun SettingsScreen(
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
 
+        if (backupManager != null) {
+            val backup = rememberBackupActions(backupManager)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Section("Copia de seguridad")
+            ActionRow(
+                "Crear copia de seguridad",
+                "Biblioteca, progreso, historial, estadísticas, ajustes, repositorios (con favoritos), " +
+                    "extensiones e idiomas, en un archivo que tú guardas.",
+                backup.exportFull,
+            )
+            ActionRow(
+                "Restaurar copia de seguridad",
+                "Une la copia con lo que ya tienes (de cada cosa se queda lo más reciente) y vuelve a instalar " +
+                    "tus extensiones desde sus repositorios, comprobando sus firmas.",
+                backup.importFull,
+            )
+            ActionRow(
+                "Exportar fuentes",
+                "Solo repositorios, extensiones instaladas e idiomas, para configurar otro móvil.",
+                backup.exportSources,
+            )
+            ActionRow("Importar fuentes", "Añade los repositorios e instala las extensiones de un archivo de fuentes.", backup.importSources)
+            Text(
+                "Además, si tienes activada la copia de seguridad de Google en tu móvil, Android guarda todo esto " +
+                    "solo y lo recupera al reinstalar Shiori; las extensiones se vuelven a descargar solas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Section("Almacenamiento")
         Row(
@@ -276,6 +309,19 @@ private fun Section(title: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
     )
+}
+
+@Composable
+private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(title)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

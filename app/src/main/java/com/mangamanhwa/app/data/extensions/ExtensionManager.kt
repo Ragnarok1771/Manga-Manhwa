@@ -11,6 +11,9 @@ import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -46,16 +51,76 @@ data class RepoState(
     val available: List<AvailableExtension> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
+    val favorite: Boolean = false,
 )
 
-/**
- * Instala, carga y actualiza extensiones compatibles con Mihon (extensions-lib 1.6).
- *
- * - El usuario indica una vez la dirección del repositorio; Shiori no trae ninguno incluido.
- * - Solo se instalan extensiones firmadas con la llave que publica ese repositorio.
- * - Se guardan en la carpeta privada de la app (no necesitan root, Shizuku ni instalarse en el sistema)
- *   y se cargan con un ClassLoader propio, como hace Mihon con sus "extensiones privadas".
- */
+/** Un repositorio que añadió el usuario (se guarda y entra en las copias de seguridad). */
+@Serializable
+data class SavedRepo(
+    val url: String,
+    val name: String? = null,
+    /** Llave de firma que tenía el repositorio al añadirlo (para comprobarla al restaurar). */
+    val signingKey: String? = null,
+    val favorite: Boolean = false,
+)
+
+/** Una extensión instalada, tal y como se guarda en las copias de seguridad (sin el archivo). */
+@Serializable
+data class ExtensionRecord(
+    val pkg: String,
+    val name: String,
+    val repoUrl: String? = null,
+    val enabled: Boolean = true,
+)
+
+/** Configuración de fuentes: repositorios, extensiones y variantes de español. */
+@Serializable
+data class SourcesConfig(
+    val repos: List<SavedRepo> = emptyList(),
+    val extensions: List<ExtensionRecord> = emptyList(),
+    val variants: List<String> = SpanishVariant.entries.map { it.name },
+)
+
+/** Resultado de restaurar la configuración de fuentes. */
+data class RestoreReport(
+    val reposAdded: Int = 0,
+    val installed: List<String> = emptyList(),
+    val alreadyInstalled: Int = 0,
+    val notFound: List<String> = emptyList(),
+    val failed: List<String> = emptyList(),
+    /** Repositorios que no se añadieron porque su llave de firma cambió desde la copia. */
+    val untrustedRepos: List<String> = emptyList(),
+    val unreachableRepos: List<String> = emptyList(),
+) {
+    val summary: String
+        get() = buildList {
+            if (reposAdded > 0) add(if (reposAdded == 1) "1 repositorio añadido" else "$reposAdded repositorios añadidos")
+            if (installed.isNotEmpty()) add("${installed.size} extensiones instaladas")
+            if (alreadyInstalled > 0) add("$alreadyInstalled ya estaban instaladas")
+            if (notFound.isNotEmpty()) add("No están en tus repositorios: ${notFound.joinToString()}")
+            if (failed.isNotEmpty()) add("No se pudieron instalar: ${failed.joinToString()}")
+            if (unreachableRepos.isNotEmpty()) add("Sin conexión con: ${unreachableRepos.joinToString()}")
+            if (untrustedRepos.isNotEmpty()) {
+                add(
+                    "No se añadieron por seguridad (su llave de firma cambió desde la copia): " +
+                        untrustedRepos.joinToString() + ". Si confías en ellos, añádelos a mano.",
+                )
+            }
+        }.ifEmpty { listOf("No había nada que restaurar.") }.joinToString(".\n") + "."
+}
+
+/** Junta las extensiones de varios repositorios: si dos ofrecen la misma, gana el favorito y luego la más nueva. */
+fun mergeAvailable(repos: List<RepoState>): List<AvailableExtension> =
+    repos.sortedByDescending { it.favorite }
+        .flatMap { repo -> repo.available }
+        .groupBy { it.pkg }
+        .values
+        .map { options -> options.maxWith(compareBy<AvailableExtension> { it.versionCode }) }
+        .let { merged ->
+            // Con empate de versión, maxWith se queda con la primera (la del favorito).
+            merged.sortedBy { it.name.lowercase() }
+        }
+
 class ExtensionManager(
     private val context: Context,
     private val repoClient: ExtensionRepoClient,
@@ -69,8 +134,17 @@ class ExtensionManager(
     private val _installed = MutableStateFlow<List<InstalledExtension>>(emptyList())
     val installed: StateFlow<List<InstalledExtension>> = _installed.asStateFlow()
 
-    private val _repo = MutableStateFlow(RepoState(url = prefs.getString(KEY_REPO_URL, null)))
-    val repo: StateFlow<RepoState> = _repo.asStateFlow()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _repos = MutableStateFlow(
+        loadSavedRepos().map { RepoState(url = it.url, info = it.toInfo(), favorite = it.favorite) },
+    )
+    /** Repositorios añadidos por el usuario (los favoritos primero). */
+    val repos: StateFlow<List<RepoState>> = _repos.asStateFlow()
+
+    private val _variants = MutableStateFlow(loadVariants())
+    /** Variantes de español que el usuario quiere ver en Explorar y en la lista de extensiones. */
+    val variants: StateFlow<Set<SpanishVariant>> = _variants.asStateFlow()
 
     /** Se pone en true cuando ya se intentó cargar todo lo instalado al abrir la app. */
     private val _ready = MutableStateFlow(false)
@@ -81,8 +155,18 @@ class ExtensionManager(
     fun start() {
         scope.launch {
             mutex.withLock { reloadAllLocked() }
+            // Las instaladas con versiones anteriores aún no estaban apuntadas para las copias.
+            val records = loadRecords()
+            val unrecorded = _installed.value.filter { it.pkg !in records }
+            if (unrecorded.isNotEmpty()) {
+                saveRecords(records + unrecorded.associate { it.pkg to ExtensionRecord(it.pkg, it.name, null, it.enabled) })
+            }
             _ready.value = true
-            if (_repo.value.url != null) refreshRepo()
+            if (_repos.value.isNotEmpty()) {
+                refreshRepos()
+                // Tras reinstalar Shiori (o restaurar la copia de Google), vuelve a bajar las que faltan.
+                runCatching { restoreMissing() }
+            }
         }
     }
 
@@ -94,45 +178,240 @@ class ExtensionManager(
     fun enabledSources(): List<CatalogueSource> =
         _installed.value.filter { it.enabled }.flatMap { it.sources }.sortedBy { it.name.lowercase() }
 
-    // ---- Repositorio ----
+    // ---- Repositorios ----
 
-    suspend fun setRepoUrl(url: String) {
+    /** Añade un repositorio (o lo vuelve a leer si ya estaba). */
+    suspend fun addRepo(url: String, favorite: Boolean = false): RepoState {
         val base = ExtensionRepoClient.baseUrl(url)
-        _repo.update { it.copy(loading = true, error = null) }
-        runCatching { repoClient.fetch(base) }
-            .onSuccess { index ->
-                prefs.edit {
-                    putString(KEY_REPO_URL, base)
-                    if (index.info.signingKey.isNotBlank()) {
-                        putStringSet(KEY_TRUSTED, trustedKeys() + index.info.signingKey)
-                    }
-                }
-                _repo.value = RepoState(base, index.info, index.extensions)
+        val existing = _repos.value.firstOrNull { it.url == base }
+        upsertRepoState(base) { (it ?: RepoState(url = base, favorite = favorite)).copy(loading = true, error = null) }
+        val index = try {
+            repoClient.fetch(base)
+        } catch (e: Exception) {
+            if (existing == null) {
+                _repos.update { list -> list.filterNot { it.url == base } }
+            } else {
+                upsertRepoState(base) { it!!.copy(loading = false, error = e.message ?: "No se pudo leer el repositorio.") }
             }
-            .onFailure { e ->
-                _repo.update { it.copy(loading = false, error = e.message ?: "No se pudo leer el repositorio.") }
-                throw e
-            }
+            throw e
+        }
+        if (index.info.signingKey.isNotBlank()) {
+            prefs.edit { putStringSet(KEY_TRUSTED, trustedKeys() + index.info.signingKey) }
+        }
+        val state = RepoState(
+            url = base,
+            info = index.info,
+            available = index.extensions.map { it.copy(repoUrl = base) },
+            favorite = existing?.favorite ?: favorite,
+        )
+        upsertRepoState(base) { state }
+        saveRepos()
+        return state
     }
 
-    suspend fun refreshRepo() {
-        val url = _repo.value.url ?: return
-        _repo.update { it.copy(loading = true, error = null) }
+    /** Compatibilidad: antes solo había un repositorio. */
+    suspend fun setRepoUrl(url: String) {
+        addRepo(url)
+    }
+
+    suspend fun refreshRepos() = coroutineScope {
+        _repos.value.mapNotNull { it.url }.map { url -> async { refreshRepo(url) } }.awaitAll()
+        Unit
+    }
+
+    suspend fun refreshRepo(url: String) {
+        upsertRepoState(url) { it?.copy(loading = true, error = null) }
         runCatching { repoClient.fetch(url) }
-            .onSuccess { index -> _repo.value = RepoState(url, index.info, index.extensions) }
-            .onFailure { e -> _repo.update { it.copy(loading = false, error = e.message ?: "Sin conexión.") } }
+            .onSuccess { index ->
+                upsertRepoState(url) {
+                    it?.copy(info = index.info, available = index.extensions.map { e -> e.copy(repoUrl = url) }, loading = false)
+                }
+                // Se guarda el nombre (y la llave, si aún no se sabía) para mostrarlos sin conexión.
+                saveRepos()
+            }
+            .onFailure { e -> upsertRepoState(url) { it?.copy(loading = false, error = e.message ?: "Sin conexión.") } }
     }
 
-    fun removeRepo() {
-        prefs.edit { remove(KEY_REPO_URL) }
-        _repo.value = RepoState()
+    fun removeRepo(url: String) {
+        _repos.update { list -> list.filterNot { it.url == url } }
+        saveRepos()
+    }
+
+    fun setFavorite(url: String, favorite: Boolean) {
+        _repos.update { list -> list.map { if (it.url == url) it.copy(favorite = favorite) else it } }
+        saveRepos()
+    }
+
+    fun setVariants(variants: Set<SpanishVariant>) {
+        // Al menos una: si no, no se vería ninguna fuente.
+        val value = variants.ifEmpty { SpanishVariant.entries.toSet() }
+        _variants.value = value
+        prefs.edit { putStringSet(KEY_VARIANTS, value.map { it.name }.toSet()) }
+    }
+
+    fun allowsLang(lang: String?): Boolean = SpanishVariant.of(lang)?.let { it in _variants.value } ?: false
+
+    private fun upsertRepoState(url: String, change: (RepoState?) -> RepoState?) {
+        _repos.update { list ->
+            val current = list.firstOrNull { it.url == url }
+            val updated = change(current)
+            when {
+                updated == null -> list
+                current == null -> list + updated
+                else -> list.map { if (it.url == url) updated else it }
+            }.sortedByDescending { it.favorite }
+        }
+    }
+
+    private fun saveRepos() {
+        val saved = _repos.value.mapNotNull { r ->
+            val url = r.url ?: return@mapNotNull null
+            SavedRepo(url, r.info?.name, r.info?.signingKey?.takeIf { it.isNotBlank() }, r.favorite)
+        }
+        prefs.edit {
+            putString(KEY_REPOS, json.encodeToString(saved))
+            remove(KEY_REPO_URL)
+        }
+    }
+
+    private fun loadSavedRepos(): List<SavedRepo> {
+        prefs.getString(KEY_REPOS, null)?.let { raw ->
+            runCatching { json.decodeFromString<List<SavedRepo>>(raw) }.getOrNull()?.let { return it }
+        }
+        // Versiones anteriores guardaban un único repositorio.
+        return listOfNotNull(prefs.getString(KEY_REPO_URL, null)?.let { SavedRepo(it) })
+    }
+
+    private fun SavedRepo.toInfo(): RepoInfo? = name?.let { RepoInfo(url, it, signingKey.orEmpty()) }
+
+    private fun loadVariants(): Set<SpanishVariant> =
+        prefs.getStringSet(KEY_VARIANTS, null)
+            ?.mapNotNull { n -> SpanishVariant.entries.firstOrNull { it.name == n } }
+            ?.toSet()
+            ?.ifEmpty { null }
+            ?: SpanishVariant.entries.toSet()
+
+    // ---- Copias de seguridad de las fuentes ----
+
+    /** Repositorios, extensiones instaladas y variantes de español (para exportar o hacer copia). */
+    fun exportConfig(): SourcesConfig {
+        val records = loadRecords()
+        return SourcesConfig(
+            repos = _repos.value.mapNotNull { r ->
+                r.url?.let { SavedRepo(it, r.info?.name, r.info?.signingKey?.takeIf { k -> k.isNotBlank() }, r.favorite) }
+            },
+            extensions = _installed.value.map { ext ->
+                ExtensionRecord(ext.pkg, ext.name, records[ext.pkg]?.repoUrl, ext.enabled)
+            },
+            variants = _variants.value.map { it.name },
+        )
+    }
+
+    /**
+     * Restaura una configuración de fuentes: añade los repositorios que falten y vuelve a instalar las
+     * extensiones desde ellos. Las comprobaciones son las mismas que al instalar a mano: cada extensión
+     * se descarga del repositorio y debe estar firmada con su llave. Si la llave de un repositorio cambió
+     * desde la copia, no se añade.
+     */
+    suspend fun importConfig(config: SourcesConfig, installExtensions: Boolean = true): RestoreReport {
+        val variants = config.variants.mapNotNull { n -> SpanishVariant.entries.firstOrNull { it.name == n } }.toSet()
+        if (variants.isNotEmpty()) setVariants(variants)
+
+        var added = 0
+        val untrusted = mutableListOf<String>()
+        val unreachable = mutableListOf<String>()
+        for (saved in config.repos) {
+            val base = ExtensionRepoClient.baseUrl(saved.url)
+            val label = saved.name ?: base
+            val known = _repos.value.firstOrNull { it.url == base }
+            if (known != null) {
+                if (saved.favorite && !known.favorite) setFavorite(base, true)
+                continue
+            }
+            val index = runCatching { repoClient.fetch(base) }.getOrNull()
+            if (index == null) {
+                unreachable += label
+                continue
+            }
+            val expected = saved.signingKey?.normalizeKey()?.takeIf { it.isNotBlank() }
+            val actual = index.info.signingKey.takeIf { it.isNotBlank() }
+            if (expected != null && actual != null && expected != actual) {
+                untrusted += label
+                continue
+            }
+            runCatching { addRepo(base, favorite = saved.favorite) }
+                .onSuccess { added++ }
+                .onFailure { unreachable += label }
+        }
+
+        // Extensiones activadas o desactivadas como en la copia.
+        val disabled = prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty().toMutableSet()
+        config.extensions.forEach { if (it.enabled) disabled -= it.pkg else disabled += it.pkg }
+        prefs.edit { putStringSet(KEY_DISABLED, disabled) }
+        _installed.update { list -> list.map { it.copy(enabled = it.pkg !in disabled) } }
+        rebuildIndex()
+
+        // Se recuerdan para volver a instalarlas aunque ahora no haya conexión.
+        val records = loadRecords().toMutableMap()
+        config.extensions.forEach { rec -> records.putIfAbsent(rec.pkg, rec) }
+        saveRecords(records)
+
+        val report = RestoreReport(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable)
+        if (!installExtensions) return report
+        val result = installMissing(config.extensions)
+        return result.copy(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable)
+    }
+
+    /** Vuelve a instalar las extensiones que estaban instaladas pero cuyo archivo ya no existe. */
+    suspend fun restoreMissing(): RestoreReport {
+        val missing = loadRecords().values.filter { rec -> _installed.value.none { it.pkg == rec.pkg } }
+        if (missing.isEmpty()) return RestoreReport()
+        return installMissing(missing)
+    }
+
+    private suspend fun installMissing(wanted: List<ExtensionRecord>): RestoreReport {
+        val installedPkgs = _installed.value.map { it.pkg }.toSet()
+        val available = _repos.value
+        val done = mutableListOf<String>()
+        val notFound = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        var already = 0
+        for (rec in wanted) {
+            if (rec.pkg in installedPkgs) {
+                already++
+                continue
+            }
+            // Primero en su repositorio de origen; si no, en cualquier otro (favoritos primero).
+            val fromOrigin = available.firstOrNull { it.url == rec.repoUrl }?.available?.firstOrNull { it.pkg == rec.pkg }
+            val candidate = fromOrigin ?: mergeAvailable(available).firstOrNull { it.pkg == rec.pkg }
+            if (candidate == null) {
+                notFound += rec.name
+                continue
+            }
+            runCatching { install(candidate) }
+                .onSuccess { done += rec.name }
+                .onFailure { failed += rec.name }
+        }
+        return RestoreReport(installed = done, alreadyInstalled = already, notFound = notFound, failed = failed)
+    }
+
+    private fun loadRecords(): Map<String, ExtensionRecord> =
+        prefs.getString(KEY_RECORDS, null)
+            ?.let { raw -> runCatching { json.decodeFromString<List<ExtensionRecord>>(raw) }.getOrNull() }
+            .orEmpty()
+            .associateBy { it.pkg }
+
+    private fun saveRecords(records: Map<String, ExtensionRecord>) {
+        prefs.edit { putString(KEY_RECORDS, json.encodeToString(records.values.toList())) }
     }
 
     // ---- Instalar / quitar ----
 
     /** Descarga, comprueba y carga una extensión (también sirve para actualizarla). */
     suspend fun install(ext: AvailableExtension, onProgress: (Float) -> Unit = {}) = withContext(Dispatchers.IO) {
-        val repoKey = _repo.value.info?.signingKey?.takeIf { it.isNotBlank() }
+        val repo = _repos.value.firstOrNull { it.url == ext.repoUrl }
+            ?: throw IOException("El repositorio de esta extensión ya no está en tu lista.")
+        val repoKey = repo.info?.signingKey?.takeIf { it.isNotBlank() }
             ?: throw IOException("El repositorio no indica con qué llave firma sus extensiones; no es seguro instalarlas.")
         val tmp = File(context.cacheDir, "ext-${ext.pkg}.apk.part")
         try {
@@ -167,6 +446,7 @@ class ExtensionManager(
                 putStringSet(KEY_TRUSTED, trustedKeys() + repoKey)
                 ext.iconUrl?.let { putString(KEY_ICON + ext.pkg, it) }
             }
+            saveRecords(loadRecords() + (ext.pkg to ExtensionRecord(ext.pkg, ext.name, ext.repoUrl, enabled = true)))
             mutex.withLock {
                 val loaded = load(target)
                 _installed.update { list -> (list.filterNot { it.pkg == ext.pkg } + loaded).sortedBy { it.name.lowercase() } }
@@ -182,6 +462,7 @@ class ExtensionManager(
         mutex.withLock {
             File(dir, "$pkg.ext").let { it.setWritable(true); it.delete() }
             prefs.edit { remove(KEY_ICON + pkg) }
+            saveRecords(loadRecords() - pkg)
             _installed.update { list -> list.filterNot { it.pkg == pkg } }
             rebuildIndex()
         }
@@ -190,6 +471,7 @@ class ExtensionManager(
     fun setEnabled(pkg: String, enabled: Boolean) {
         val disabled = prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
         prefs.edit { putStringSet(KEY_DISABLED, if (enabled) disabled - pkg else disabled + pkg) }
+        loadRecords()[pkg]?.let { saveRecords(loadRecords() + (pkg to it.copy(enabled = enabled))) }
         _installed.update { list -> list.map { if (it.pkg == pkg) it.copy(enabled = enabled) else it } }
         rebuildIndex()
     }
@@ -320,6 +602,9 @@ class ExtensionManager(
         const val LIB_MAX = 1.6
 
         const val KEY_REPO_URL = "repo_url"
+        const val KEY_REPOS = "repos"
+        const val KEY_RECORDS = "installed_records"
+        const val KEY_VARIANTS = "variants"
         const val KEY_TRUSTED = "trusted_keys"
         const val KEY_DISABLED = "disabled"
         const val KEY_ICON = "icon_"

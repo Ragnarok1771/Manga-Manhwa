@@ -57,6 +57,7 @@ import com.mangamanhwa.app.ui.library.LibraryScreen
 import com.mangamanhwa.app.ui.library.LibraryViewModel
 import com.mangamanhwa.app.ui.reader.ReaderScreen
 import com.mangamanhwa.app.ui.reader.ReaderViewModel
+import com.mangamanhwa.app.ui.settings.BackupStatusDialog
 import com.mangamanhwa.app.ui.settings.SettingsScreen
 import com.mangamanhwa.app.ui.theme.MangaTheme
 import com.mangamanhwa.app.ui.update.UpdateDialog
@@ -121,6 +122,7 @@ private fun App() {
     val updateViewModel: UpdateViewModel = viewModel { UpdateViewModel(container.updateChecker, container.settings) }
     LaunchedEffect(Unit) { updateViewModel.checkOnStart() }
     UpdateDialog(updateViewModel, context)
+    BackupStatusDialog(container.backupManager)
 
     Scaffold(
         topBar = {
@@ -172,6 +174,7 @@ private fun App() {
             composable<ExtensionsRoute> {
                 ExtensionsScreen(
                     viewModel = viewModel { ExtensionsViewModel(container.extensionManager) },
+                    backupManager = container.backupManager,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -206,6 +209,7 @@ private fun App() {
                     settingsRepository = container.settings,
                     updateViewModel = updateViewModel,
                     onOpenExtensions = { navController.navigate(ExtensionsRoute) },
+                    backupManager = container.backupManager,
                 )
             }
             composable<DetailRoute> { entry ->
