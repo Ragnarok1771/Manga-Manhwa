@@ -5,6 +5,8 @@ import com.mangamanhwa.app.data.ComicKind
 import com.mangamanhwa.app.data.Genre
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaPage
+import com.mangamanhwa.app.data.Readability
+import com.mangamanhwa.app.data.RecentChapter
 import com.mangamanhwa.app.data.SortOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,6 +122,65 @@ class MangaDexApi(
             .map { it.toChapter(mangaId) }
     }
 
+    /**
+     * Capítulos en español que de verdad se pueden leer (MangaDex marca como "disponibles en español"
+     * muchas obras cuyos capítulos retiró por derechos de autor). Una sola petición por obra.
+     */
+    suspend fun getReadability(mangaId: String): Readability {
+        val url = baseUrl.newBuilder()
+            .addPathSegments("manga/$mangaId/aggregate")
+            .apply { SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) } }
+            .build()
+        val root: JsonObject = get(url)
+        // "volumes" es un objeto, o una lista vacía si no hay nada.
+        val chapters = (root["volumes"] as? JsonObject)?.values.orEmpty()
+            .flatMap { volume -> ((volume as? JsonObject)?.get("chapters") as? JsonObject)?.values.orEmpty() }
+            .mapNotNull { (it as? JsonObject)?.get("chapter")?.jsonPrimitive?.contentOrNull }
+        val numbers = chapters.mapNotNull { it.toDoubleOrNull() }.distinct()
+        return Readability(
+            chapters = if (numbers.isEmpty()) chapters.size else numbers.size,
+            first = numbers.minOrNull(),
+            last = numbers.maxOrNull(),
+        )
+    }
+
+    /** Capítulos en español publicados más recientemente en todo MangaDex (para "Novedades"). */
+    suspend fun getRecentChapters(offset: Int = 0, limit: Int = 100): List<RecentChapter> {
+        val url = baseUrl.newBuilder()
+            .addPathSegment("chapter")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("offset", offset.toString())
+            .addQueryParameter("includeExternalUrl", "0")
+            .addQueryParameter("order[readableAt]", "desc")
+            .apply {
+                SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
+                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+            }
+            .build()
+        val page: MdListResponse<MdChapter> = get(url)
+        return page.data.filter { it.attributes.pages > 0 && !it.attributes.isUnavailable }.mapNotNull { chapter ->
+            val mangaId = chapter.relationships.firstOrNull { it.type == "manga" }?.id ?: return@mapNotNull null
+            RecentChapter(mangaId, chapter.attributes.chapter, chapter.attributes.readableAt ?: chapter.attributes.publishAt)
+        }
+    }
+
+    /** Varias obras de una vez (máx. 100), opcionalmente ordenadas por número de seguidores. */
+    suspend fun getMangaBatch(ids: List<String>, byPopularity: Boolean = false): List<Manga> {
+        if (ids.isEmpty()) return emptyList()
+        val url = baseUrl.newBuilder()
+            .addPathSegment("manga")
+            .addQueryParameter("limit", ids.size.coerceAtMost(100).toString())
+            .addQueryParameter("includes[]", "cover_art")
+            .apply {
+                ids.take(100).forEach { addQueryParameter("ids[]", it) }
+                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                if (byPopularity) addQueryParameter("order[followedCount]", "desc")
+            }
+            .build()
+        val response: MdListResponse<MdManga> = get(url)
+        return response.data.map { it.toManga() }
+    }
+
     /** URLs de las imágenes de un capítulo. [dataSaver] = imágenes comprimidas (ocupan menos). */
     suspend fun getPageUrls(chapterId: String, dataSaver: Boolean): List<String> {
         val url = baseUrl.newBuilder().addPathSegments("at-home/server/$chapterId").build()
@@ -148,17 +209,27 @@ class MangaDexApi(
 
     private suspend inline fun <reified T> get(url: HttpUrl): T = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
+        var attempt = 0
+        var response = client.newCall(request).execute()
+        // Si MangaDex pide calma, se espera un momento y se reintenta (hasta 3 veces).
+        while (response.code == 429 && attempt < 3) {
+            val wait = response.header("Retry-After")?.toLongOrNull()?.times(1000) ?: (1000L shl attempt)
+            response.close()
+            attempt++
+            kotlinx.coroutines.delay(wait.coerceIn(500, 5000))
+            response = client.newCall(request).execute()
+        }
+        response.use {
+            if (!it.isSuccessful) {
                 throw IOException(
-                    when (response.code) {
+                    when (it.code) {
                         429 -> "MangaDex está limitando las peticiones. Espera unos segundos."
                         404 -> "No se encontró en MangaDex."
-                        else -> "Error de MangaDex (${response.code})."
+                        else -> "Error de MangaDex (${it.code})."
                     },
                 )
             }
-            json.decodeFromString<T>(response.body.string())
+            json.decodeFromString<T>(it.body.string())
         }
     }
 

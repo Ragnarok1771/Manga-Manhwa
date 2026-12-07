@@ -15,10 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +48,8 @@ import com.mangamanhwa.app.ui.calendar.CalendarViewModel
 import com.mangamanhwa.app.ui.detail.DetailScreen
 import com.mangamanhwa.app.ui.detail.DetailViewModel
 import com.mangamanhwa.app.ui.explore.ExploreScreen
+import com.mangamanhwa.app.ui.home.HomeScreen
+import com.mangamanhwa.app.ui.home.HomeViewModel
 import com.mangamanhwa.app.ui.explore.ExploreViewModel
 import com.mangamanhwa.app.ui.library.LibraryScreen
 import com.mangamanhwa.app.ui.library.LibraryViewModel
@@ -57,6 +61,7 @@ import com.mangamanhwa.app.ui.update.UpdateDialog
 import com.mangamanhwa.app.ui.update.UpdateViewModel
 import kotlinx.serialization.Serializable
 
+@Serializable object HomeRoute
 @Serializable object LibraryRoute
 @Serializable object ExploreRoute
 @Serializable object CalendarRoute
@@ -72,6 +77,7 @@ private data class TopLevel(
 )
 
 private val topLevels = listOf(
+    TopLevel(HomeRoute, "Inicio", Icons.Outlined.Home, Icons.Filled.Home),
     TopLevel(LibraryRoute, "Biblioteca", Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
     TopLevel(ExploreRoute, "Explorar", Icons.Outlined.Explore, Icons.Filled.Explore),
     TopLevel(CalendarRoute, "Calendario", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth),
@@ -115,7 +121,10 @@ private fun App() {
 
     Scaffold(
         topBar = {
-            if (currentTop != null) CenterAlignedTopAppBar(title = { Text(currentTop.label) })
+            // Inicio no lleva barra superior: la ruleta de destacados llega hasta arriba.
+            if (currentTop != null && currentTop.route != HomeRoute) {
+                CenterAlignedTopAppBar(title = { Text(currentTop.label) })
+            }
         },
         bottomBar = {
             if (currentTop != null) {
@@ -141,10 +150,21 @@ private fun App() {
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = LibraryRoute,
+            startDestination = HomeRoute,
             // Las pantallas de detalle y lector gestionan su propio espacio (barras del sistema).
-            modifier = if (currentTop != null) Modifier.padding(padding) else Modifier,
+            modifier = when {
+                currentTop == null -> Modifier
+                currentTop.route == HomeRoute -> Modifier.padding(bottom = padding.calculateBottomPadding())
+                else -> Modifier.padding(padding)
+            },
         ) {
+            composable<HomeRoute> {
+                HomeScreen(
+                    viewModel = viewModel { HomeViewModel(container.repository) },
+                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
+                )
+            }
             composable<LibraryRoute> {
                 LibraryScreen(
                     viewModel = viewModel { LibraryViewModel(container.repository) },
@@ -153,7 +173,7 @@ private fun App() {
             }
             composable<ExploreRoute> {
                 ExploreScreen(
-                    viewModel = viewModel { ExploreViewModel(container.repository) },
+                    viewModel = viewModel { ExploreViewModel(container.repository, container.settings) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
                 )
             }

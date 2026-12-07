@@ -28,6 +28,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
@@ -65,9 +68,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
 import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.ReaderMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -83,6 +89,31 @@ fun ReaderScreen(
     var jumpRequest by remember { mutableStateOf<Int?>(null) }
 
     ImmersiveMode(showSystemBars = overlay)
+
+    val chapterId = state.chapter?.id
+    val ready = !state.loading && state.pages.isNotEmpty()
+    val atEnd = ready && state.currentPage >= state.pages.lastIndex
+    val atEndNow by rememberUpdatedState(atEnd)
+
+    // Al abrir un capítulo se ven las barras un momento y luego se esconden solas.
+    LaunchedEffect(chapterId, ready) {
+        if (ready) {
+            delay(3_000)
+            if (!atEndNow) overlay = false
+        }
+    }
+    // Al llegar a la última página aparecen las barras con el botón del siguiente capítulo.
+    LaunchedEffect(chapterId, atEnd) { if (atEnd) overlay = true }
+
+    // Precarga todas las páginas del capítulo (empezando por donde se abre) para que no haya esperas.
+    val context = LocalContext.current
+    LaunchedEffect(chapterId, ready) {
+        if (ready) {
+            val loader = SingletonImageLoader.get(context)
+            val order = state.pages.drop(state.startPage) + state.pages.take(state.startPage)
+            order.forEach { loader.enqueue(ImageRequest.Builder(context).data(it).build()) }
+        }
+    }
 
     Box(
         Modifier
@@ -108,7 +139,6 @@ fun ReaderScreen(
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = viewModel::onPageChanged,
                         onTap = { overlay = !overlay },
-                        onOpenChapter = viewModel::openChapter,
                     )
                     else -> PagedReader(
                         state = state,
@@ -117,7 +147,7 @@ fun ReaderScreen(
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = viewModel::onPageChanged,
                         onToggleOverlay = { overlay = !overlay },
-                        onOpenChapter = viewModel::openChapter,
+                        onPastEnd = { overlay = true },
                     )
                 }
             }
@@ -129,13 +159,16 @@ fun ReaderScreen(
                     title = state.mangaTitle,
                     subtitle = chapter?.displayName.orEmpty(),
                     selectedMode = state.selectedMode,
+                    atEnd = atEnd,
                     onBack = onBack,
+                    onHide = { overlay = false },
                     onModeChange = viewModel::setMode,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
                 if (!state.loading && state.pages.isNotEmpty()) {
                     BottomOverlay(
                         state = state,
+                        atEnd = atEnd,
                         onSeek = { jumpRequest = it },
                         onOpenChapter = viewModel::openChapter,
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -154,15 +187,14 @@ private fun PagedReader(
     onJumpHandled: () -> Unit,
     onPageChanged: (Int) -> Unit,
     onToggleOverlay: () -> Unit,
-    onOpenChapter: (String) -> Unit,
+    onPastEnd: () -> Unit,
 ) {
-    // Una página extra al final para pasar al siguiente capítulo.
-    val pagerState = rememberPagerState(initialPage = state.startPage) { state.pages.size + 1 }
+    val pagerState = rememberPagerState(initialPage = state.startPage) { state.pages.size }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { page ->
-            onPageChanged(page.coerceAtMost(state.pages.lastIndex))
+            onPageChanged(page)
         }
     }
     LaunchedEffect(jumpRequest) {
@@ -177,9 +209,9 @@ private fun PagedReader(
             beyondViewportPageCount = 2,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            if (page == state.pages.size) {
-                ChapterEnd(state.chapter, state.next, onOpenChapter, Modifier.clickable { onToggleOverlay() })
-            } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // Se ve mientras carga la imagen (que se dibuja encima al llegar).
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
                 ZoomableAsyncImage(
                     model = state.pages[page],
                     contentDescription = "Página ${page + 1}",
@@ -191,6 +223,7 @@ private fun PagedReader(
                         val forward = if (rightToLeft) offset.x < third else offset.x > widthPx - third
                         val backward = if (rightToLeft) offset.x > widthPx - third else offset.x < third
                         when {
+                            forward && pagerState.currentPage >= state.pages.lastIndex -> onPastEnd()
                             forward -> scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                             backward -> scope.launch {
                                 pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
@@ -211,16 +244,17 @@ private fun VerticalReader(
     onJumpHandled: () -> Unit,
     onPageChanged: (Int) -> Unit,
     onTap: () -> Unit,
-    onOpenChapter: (String) -> Unit,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.startPage)
 
     LaunchedEffect(listState) {
         snapshotFlow {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            // Si ya se ve el final del capítulo, cuenta como leído.
-            if (lastVisible >= state.pages.size) state.pages.lastIndex else listState.firstVisibleItemIndex
+            // Si ya no se puede bajar más, se ha llegado al final del capítulo.
+            if (!listState.canScrollForward && listState.layoutInfo.totalItemsCount > 0) {
+                state.pages.lastIndex
+            } else {
+                listState.firstVisibleItemIndex.coerceAtMost(state.pages.lastIndex)
+            }
         }.distinctUntilChanged().collect(onPageChanged)
     }
     LaunchedEffect(jumpRequest) {
@@ -236,9 +270,8 @@ private fun VerticalReader(
         itemsIndexed(state.pages, key = { index, url -> "$index-$url" }) { index, url ->
             VerticalPage(url, index)
         }
-        item {
-            ChapterEnd(state.chapter, state.next, onOpenChapter, Modifier.heightIn(min = 320.dp))
-        }
+        // Hueco final para que la última página no quede tapada por la barra inferior.
+        item { Spacer(Modifier.height(160.dp)) }
     }
 }
 
@@ -266,35 +299,13 @@ private fun VerticalPage(url: String, index: Int) {
 }
 
 @Composable
-private fun ChapterEnd(
-    current: Chapter?,
-    next: Chapter?,
-    onOpenChapter: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("Fin de: ${current?.displayName.orEmpty()}", color = Color.White, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(16.dp))
-        if (next != null) {
-            Button(onClick = { onOpenChapter(next.id) }) { Text("Siguiente: ${next.displayName}") }
-        } else {
-            Text("Estás al día. No hay más capítulos en español.", color = Color.LightGray, textAlign = TextAlign.Center)
-        }
-    }
-}
-
-@Composable
 private fun TopOverlay(
     title: String,
     subtitle: String,
     selectedMode: ReaderMode,
+    atEnd: Boolean,
     onBack: () -> Unit,
+    onHide: () -> Unit,
     onModeChange: (ReaderMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -313,12 +324,16 @@ private fun TopOverlay(
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                subtitle,
-                color = Color.LightGray,
+                if (atEnd) "$subtitle · Final" else subtitle,
+                color = if (atEnd) MaterialTheme.colorScheme.primary else Color.LightGray,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        // Esconde las dos barras: solo queda el manga en pantalla (tocar el centro las vuelve a mostrar).
+        IconButton(onClick = onHide) {
+            Icon(Icons.Default.Fullscreen, contentDescription = "Pantalla completa", tint = Color.White)
         }
         Box {
             IconButton(onClick = { menu = true }) {
@@ -339,6 +354,7 @@ private fun TopOverlay(
 @Composable
 private fun BottomOverlay(
     state: ReaderState,
+    atEnd: Boolean,
     onSeek: (Int) -> Unit,
     onOpenChapter: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -353,6 +369,30 @@ private fun BottomOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        if (atEnd) {
+            val next = state.next
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Fin del capítulo", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (next != null) "Sigue con: ${next.displayName}" else "Estás al día: no hay más en español.",
+                        color = Color.LightGray,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (next != null) {
+                    Button(onClick = { onOpenChapter(next.id) }) {
+                        Text("Siguiente")
+                        Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = { state.previous?.let { onOpenChapter(it.id) } }, enabled = state.previous != null) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "Capítulo anterior")

@@ -100,6 +100,16 @@ fun SettingsScreen(
         )
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Section("Explorar")
+        SwitchRow(
+            title = "Mostrar obras incompletas",
+            subtitle = "Obras a las que MangaDex les retiró casi todos los capítulos en español " +
+                "(p. ej. solo quedan del 115 al 122). Las que no tienen ninguno nunca se muestran.",
+            checked = settings.showIncomplete,
+            onChange = { scope.launch { settingsRepository.setShowIncomplete(it) } },
+        )
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Section("Almacenamiento")
         Row(
             verticalAlignment = Alignment.CenterVertically,

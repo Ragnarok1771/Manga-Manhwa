@@ -97,3 +97,25 @@ data class Genre(val id: String, val name: String)
 data class MangaPage(val items: List<Manga>, val total: Int, val offset: Int) {
     val hasMore: Boolean get() = offset + items.size < total
 }
+
+/**
+ * Capítulos en español que se pueden leer de verdad en una obra.
+ * [first]/[last]: números del primer y último capítulo disponibles.
+ */
+data class Readability(val chapters: Int, val first: Double?, val last: Double?) {
+    val hasChapters: Boolean get() = chapters > 0
+
+    /**
+     * Le falta el principio (p. ej. solo quedan los capítulos 115–122) o la mayor parte:
+     * casi siempre porque MangaDex retiró el resto por derechos de autor.
+     */
+    val isIncomplete: Boolean
+        get() = (first != null && first > 1.0) || (last != null && last >= 10 && chapters < last * 0.5)
+
+    fun isShown(showIncomplete: Boolean) = hasChapters && (showIncomplete || !isIncomplete)
+
+    val label: String get() = if (chapters == 1) "1 cap." else "$chapters caps."
+}
+
+/** Un capítulo recién publicado en español, de cualquier obra (para "Novedades"). */
+data class RecentChapter(val mangaId: String, val number: String?, val publishedAt: String?)

@@ -73,6 +73,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git log -1 --pretty=%B > notes.txt
+          git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' > notes.txt
           gh release create "v$VERSION_NAME" "Shiori-v$VERSION_NAME.apk" \
             --title "Shiori v$VERSION_NAME" --notes-file notes.txt --target "$GITHUB_SHA"

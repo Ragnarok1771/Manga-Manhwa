@@ -44,6 +44,8 @@ fun MangaCoverCard(
     badge: String? = null,
     /** Etiqueta destacada debajo del tipo (p. ej. "NUEVO · 2"). */
     highlight: String? = null,
+    /** Texto pequeño bajo la portada (p. ej. "45 caps." o "Cap. 12"). */
+    caption: String? = null,
 ) {
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
@@ -94,6 +96,16 @@ fun MangaCoverCard(
                     Pill(highlight, NewBadgeColor, Color.Black, bold = true)
                 }
             }
+        }
+        if (caption != null) {
+            Text(
+                caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 3.dp, start = 2.dp),
+            )
         }
     }
 }

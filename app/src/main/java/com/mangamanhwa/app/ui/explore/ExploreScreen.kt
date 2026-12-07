@@ -157,6 +157,9 @@ fun ExploreScreen(
                         title = manga.title,
                         coverUrl = manga.coverUrl,
                         badge = manga.kind,
+                        caption = state.readable[manga.id]?.let { r ->
+                            if (r.isIncomplete) "${r.label} · incompleta" else r.label
+                        },
                         onClick = { onOpenManga(manga.id) },
                     )
                 }

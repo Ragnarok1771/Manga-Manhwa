@@ -4,7 +4,14 @@ import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.remote.MangaDexApi
+import com.mangamanhwa.app.data.local.ReadabilityEntity
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
@@ -16,6 +23,18 @@ import java.util.concurrent.ConcurrentHashMap
 data class NewChapters(val mangaId: String, val title: String, val count: Int)
 
 private const val REQUEST_SPACING_MS = 300L
+private const val READABILITY_PARALLEL = 6
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+private const val HOME_CACHE_MS = 10 * 60 * 1000L
+
+/** Una obra con su capítulo publicado más reciente (sección "Novedades"). */
+data class RecentUpdate(val manga: Manga, val chapterNumber: String?, val publishedAt: String?)
+
+/** Lo que muestra la pantalla de Inicio desde MangaDex. */
+data class HomeFeed(val featured: List<Manga>, val updates: List<RecentUpdate>)
+
+/** Última lectura de una obra de la biblioteca (sección "Últimos leídos"). */
+data class LastRead(val entry: LibraryEntity, val progress: ChapterProgressEntity)
 
 class MangaRepository(
     private val api: MangaDexApi,
@@ -25,6 +44,8 @@ class MangaRepository(
     private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
     private val genreMutex = Mutex()
     private var genreCache: List<Genre>? = null
+    private val readabilityCache = ConcurrentHashMap<String, Readability>()
+    private var homeCache: Pair<Long, HomeFeed>? = null
 
     // ---- MangaDex ----
 
@@ -56,6 +77,90 @@ class MangaRepository(
     suspend fun genres(): List<Genre> = genreMutex.withLock {
         genreCache ?: api.getGenres().also { genreCache = it }
     }
+
+    // ---- Capítulos legibles ----
+
+    /**
+     * Cuántos capítulos en español se pueden leer de cada obra. Se guarda en la base de datos
+     * (una semana si tiene capítulos, dos días si no) para no repetir peticiones.
+     * Las obras que no se pudieron comprobar (sin conexión, error) no aparecen en el resultado.
+     */
+    suspend fun readability(ids: List<String>): Map<String, Readability> = coroutineScope {
+        val now = System.currentTimeMillis()
+        val result = HashMap<String, Readability>()
+        ids.forEach { id -> readabilityCache[id]?.let { result[id] = it } }
+        val missing = ids.filter { it !in result }.distinct()
+        if (missing.isNotEmpty()) {
+            db.readabilityDao().get(missing).forEach { e ->
+                val ttl = if (e.chapters > 0) 7 * DAY_MS else 2 * DAY_MS
+                if (now - e.checkedAt < ttl) {
+                    Readability(e.chapters, e.firstChapter, e.lastChapter).also {
+                        result[e.mangaId] = it
+                        readabilityCache[e.mangaId] = it
+                    }
+                }
+            }
+        }
+        val toFetch = missing.filter { it !in result }
+        if (toFetch.isNotEmpty()) {
+            val gate = Semaphore(READABILITY_PARALLEL)
+            val fetched = toFetch.map { id ->
+                async { gate.withPermit { runCatching { api.getReadability(id) }.getOrNull()?.let { id to it } } }
+            }.awaitAll().filterNotNull()
+            fetched.forEach { (id, r) -> result[id] = r; readabilityCache[id] = r }
+            db.readabilityDao().upsertAll(
+                fetched.map { (id, r) -> ReadabilityEntity(id, r.chapters, r.first, r.last, now) },
+            )
+        }
+        result
+    }
+
+    /** Quita las obras sin capítulos legibles (y las incompletas, salvo que se pidan). */
+    suspend fun filterReadable(items: List<Manga>, showIncomplete: Boolean): List<Pair<Manga, Readability?>> {
+        val info = readability(items.map { it.id })
+        // Si no se pudo comprobar una obra, se muestra igualmente.
+        return items.map { it to info[it.id] }.filter { (_, r) -> r == null || r.isShown(showIncomplete) }
+    }
+
+    // ---- Inicio ----
+
+    /**
+     * Destacados y novedades: obras con capítulos en español publicados en los últimos días.
+     * Los destacados son las más seguidas de entre ellas.
+     */
+    suspend fun homeFeed(refresh: Boolean = false): HomeFeed {
+        val now = System.currentTimeMillis()
+        if (!refresh) homeCache?.takeIf { now - it.first < HOME_CACHE_MS }?.let { return it.second }
+        val recent = coroutineScope {
+            listOf(0, 100).map { offset -> async { api.getRecentChapters(offset) } }.awaitAll().flatten()
+        }
+        // Capítulo más reciente de cada obra, en orden de publicación.
+        val latestByManga = LinkedHashMap<String, RecentChapter>()
+        recent.forEach { latestByManga.putIfAbsent(it.mangaId, it) }
+        val ids = latestByManga.keys.toList().take(100)
+        val popular = api.getMangaBatch(ids, byPopularity = true)
+        popular.forEach { mangaCache.putIfAbsent(it.id, it) }
+        val info = readability(ids)
+        fun ok(id: String) = info[id]?.isShown(showIncomplete = false) ?: true
+        val byId = popular.associateBy { it.id }
+        val feed = HomeFeed(
+            featured = popular.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }.take(8),
+            updates = ids.filter(::ok).mapNotNull { id ->
+                val manga = byId[id] ?: return@mapNotNull null
+                val chapter = latestByManga.getValue(id)
+                RecentUpdate(manga, chapter.number, chapter.publishedAt)
+            }.take(30),
+        )
+        homeCache = now to feed
+        return feed
+    }
+
+    /** Lo último que se leyó de cada obra de la biblioteca, de lo más reciente a lo más antiguo. */
+    fun observeLastRead(limit: Int = 20): Flow<List<LastRead>> =
+        combine(db.progressDao().observeLastRead(limit * 2), db.libraryDao().observeAll()) { progress, library ->
+            val entries = library.associateBy { it.mangaId }
+            progress.mapNotNull { p -> entries[p.mangaId]?.let { LastRead(it, p) } }.take(limit)
+        }
 
     // ---- Biblioteca ----
 
@@ -160,12 +265,14 @@ class MangaRepository(
                 updatedAt = now,
             ),
         )
-        // Al leer, la obra sube al principio de la biblioteca y pasa a "Leyendo" si estaba planeada.
-        val entry = db.libraryDao().get(chapter.mangaId) ?: return
-        if (entry.status == ReadingStatus.PLANNED.name) {
-            db.libraryDao().upsert(entry.copy(status = ReadingStatus.READING.name, updatedAt = now))
-        } else {
-            db.libraryDao().touch(chapter.mangaId, now)
+        // Al leer, la obra pasa sola a "Leyendo": si no estaba en la biblioteca se añade, y si estaba
+        // en "Plan para leer", "Pausado" o "Abandonado" se mueve. "Terminado" se respeta (relectura).
+        val entry = db.libraryDao().get(chapter.mangaId)
+        when {
+            entry == null -> runCatching { setStatus(manga(chapter.mangaId), ReadingStatus.READING) }
+            entry.status != ReadingStatus.READING.name && entry.status != ReadingStatus.COMPLETED.name ->
+                db.libraryDao().upsert(entry.copy(status = ReadingStatus.READING.name, updatedAt = now))
+            else -> db.libraryDao().touch(chapter.mangaId, now)
         }
     }
 

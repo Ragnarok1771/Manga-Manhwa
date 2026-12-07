@@ -65,7 +65,10 @@ class UpdateChecker(
         AppUpdate(
             tag = release.tagName,
             versionCode = code,
-            notes = release.body.orEmpty().trim(),
+            // Solo el texto del cambio, sin las líneas técnicas del commit.
+            notes = release.body.orEmpty().lines()
+                .filterNot { it.startsWith("Co-Authored-By:") || it.startsWith("Claude-Session:") }
+                .joinToString("\n").trim(),
             apkUrl = apk.downloadUrl,
             sizeBytes = apk.size,
         )

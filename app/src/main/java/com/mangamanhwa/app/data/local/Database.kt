@@ -50,6 +50,25 @@ data class ChapterProgressEntity(
     val updatedAt: Long,
 )
 
+/** Caché de cuántos capítulos en español se pueden leer de cada obra (ver Readability). */
+@Entity(tableName = "readability")
+data class ReadabilityEntity(
+    @PrimaryKey val mangaId: String,
+    val chapters: Int,
+    val firstChapter: Double?,
+    val lastChapter: Double?,
+    val checkedAt: Long,
+)
+
+@Dao
+interface ReadabilityDao {
+    @Query("SELECT * FROM readability WHERE mangaId IN (:ids)")
+    suspend fun get(ids: List<String>): List<ReadabilityEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<ReadabilityEntity>)
+}
+
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM library ORDER BY updatedAt DESC")
@@ -99,18 +118,27 @@ interface ProgressDao {
     @Upsert
     suspend fun upsertAll(entities: List<ChapterProgressEntity>)
 
+    /** El último capítulo leído de cada obra, de la lectura más reciente a la más antigua. */
+    @Query(
+        "SELECT * FROM chapter_progress p WHERE updatedAt = " +
+            "(SELECT MAX(updatedAt) FROM chapter_progress q WHERE q.mangaId = p.mangaId) " +
+            "ORDER BY updatedAt DESC LIMIT :limit",
+    )
+    fun observeLastRead(limit: Int): Flow<List<ChapterProgressEntity>>
+
     @Query("DELETE FROM chapter_progress WHERE chapterId IN (:chapterIds)")
     suspend fun deleteAll(chapterIds: List<String>)
 }
 
 @Database(
-    entities = [LibraryEntity::class, ChapterProgressEntity::class],
-    version = 2,
+    entities = [LibraryEntity::class, ChapterProgressEntity::class, ReadabilityEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun progressDao(): ProgressDao
+    abstract fun readabilityDao(): ReadabilityDao
 
     companion object {
         /** v2: datos para la etiqueta "NUEVO" y el calendario de actualizaciones. */
@@ -125,6 +153,16 @@ abstract class AppDatabase : RoomDatabase() {
                     "lastChapterAt INTEGER",
                     "lastCheckedAt INTEGER NOT NULL DEFAULT 0",
                 ).forEach { db.execSQL("ALTER TABLE library ADD COLUMN $it") }
+            }
+        }
+
+        /** v3: caché de capítulos legibles por obra. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `readability` (`mangaId` TEXT NOT NULL, `chapters` INTEGER NOT NULL, " +
+                        "`firstChapter` REAL, `lastChapter` REAL, `checkedAt` INTEGER NOT NULL, PRIMARY KEY(`mangaId`))",
+                )
             }
         }
     }

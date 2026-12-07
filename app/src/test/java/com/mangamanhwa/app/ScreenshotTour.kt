@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -83,7 +85,19 @@ class ScreenshotTour {
                 dao.upsert(e.copy(newCount = if (i == 0) 2 else 1, updatedAt = System.currentTimeMillis()))
             }
         }
-        settle(8000)
+        settle(10000)
+        // En pruebas la app es "1.0.0-dev": cerramos el aviso de actualización.
+        rule.onAllNodesWithText("Más tarde").fetchSemanticsNodes().takeIf { it.isNotEmpty() }?.let {
+            rule.onNodeWithText("Más tarde").performClick()
+            settle(1000)
+        }
+        shot("0_inicio")
+        rule.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.3f) }
+        settle(3000)
+        shot("0b_inicio_abajo")
+
+        tab("Biblioteca")
+        settle(6000)
         shot("1_biblioteca")
 
         tab("Calendario")
@@ -133,12 +147,25 @@ class ScreenshotTour {
         rule.onAllNodesWithText("Empezar a leer", substring = true).onFirst().performClick()
         settle(12000)
         shot("9_lector_paginado")
+        // Pasar páginas hasta el final del capítulo.
+        repeat(120) {
+            if (rule.onAllNodesWithText("Fin del capítulo").fetchSemanticsNodes().isNotEmpty()) return@repeat
+            // Manga: la página siguiente está a la izquierda, se desliza hacia la derecha.
+            rule.onRoot().performTouchInput { swipeRight(startX = width * 0.15f, endX = width * 0.85f) }
+            settle(400)
+        }
+        settle(2000)
+        shot("9b_fin_capitulo")
         back(); settle(1500)
         back(); settle(1500)
 
         tab("Ajustes")
         settle(2000)
         shot("10_ajustes")
+
+        tab("Inicio")
+        settle(4000)
+        shot("11_inicio_con_lecturas")
     }
 
     /** Obras con capítulos en español publicados en los últimos días. */
