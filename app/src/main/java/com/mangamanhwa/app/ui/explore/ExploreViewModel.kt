@@ -81,6 +81,12 @@ data class ExploreState(
         }
 }
 
+/** Peticiones a Explorar desde otras pantallas (p. ej. tocar un género en Inicio). */
+object ExploreRequests {
+    /** Id del género de MangaDex que hay que mostrar. */
+    val genre = MutableStateFlow<String?>(null)
+}
+
 /** Resultado de pedir obras hasta llenar la pantalla, ya sin las que no tienen capítulos. */
 private class Batch(
     val items: List<Pair<Manga, Readability?>>,
@@ -107,7 +113,11 @@ class ExploreViewModel(
 
     init {
         loadGenres()
-        reload()
+        // Si se llega desde un género de Inicio, se muestra ese género (y solo se carga una vez).
+        if (!takeGenreRequest()) reload()
+        viewModelScope.launch {
+            ExploreRequests.genre.collect { id -> if (id != null) takeGenreRequest() }
+        }
         viewModelScope.launch {
             ContentPrefs.adult.collect { adult ->
                 val changed = _state.value.adult != adult
@@ -123,7 +133,8 @@ class ExploreViewModel(
                 // Con extensiones, por defecto se busca en todas las fuentes a la vez.
                 val source = when {
                     previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
-                    previous.sources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX -> SOURCE_ALL
+                    previous.sources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX &&
+                        previous.selectedGenres.isEmpty() -> SOURCE_ALL
                     sources.isEmpty() && previous.source == SOURCE_ALL -> SOURCE_MANGADEX
                     else -> previous.source
                 }
@@ -137,6 +148,26 @@ class ExploreViewModel(
                 }
             }
         }
+    }
+
+    /** Aplica el género pedido desde Inicio, si hay uno. Devuelve true si recargó. */
+    private fun takeGenreRequest(): Boolean {
+        val id = ExploreRequests.genre.value ?: return false
+        ExploreRequests.genre.value = null
+        _state.update {
+            it.copy(
+                source = SOURCE_MANGADEX,
+                query = "",
+                kind = ComicKind.ALL,
+                status = PublicationStatus.ANY,
+                order = SortOrder.POPULAR,
+                selectedGenres = setOf(id),
+                extFilters = null,
+                filtersApplied = false,
+            )
+        }
+        reload()
+        return true
     }
 
     fun onSourceChange(source: Long) {

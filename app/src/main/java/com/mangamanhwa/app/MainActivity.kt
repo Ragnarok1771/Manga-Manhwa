@@ -64,6 +64,7 @@ import com.mangamanhwa.app.ui.extensions.ExtensionsScreen
 import com.mangamanhwa.app.ui.extensions.ExtensionsViewModel
 import com.mangamanhwa.app.ui.home.HomeScreen
 import com.mangamanhwa.app.ui.home.HomeViewModel
+import com.mangamanhwa.app.ui.explore.ExploreRequests
 import com.mangamanhwa.app.ui.explore.ExploreViewModel
 import com.mangamanhwa.app.ui.library.LibraryScreen
 import com.mangamanhwa.app.ui.library.LibraryViewModel
@@ -152,11 +153,7 @@ private fun App() {
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
-                                navController.navigate(top.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                                navController.goToTab(top.route)
                             },
                             icon = { Icon(if (selected) top.selectedIcon else top.icon, contentDescription = null) },
                             label = { Text(top.label) },
@@ -178,10 +175,15 @@ private fun App() {
         ) {
             composable<HomeRoute> {
                 HomeScreen(
-                    viewModel = viewModel { HomeViewModel(container.repository) },
+                    viewModel = viewModel { HomeViewModel(container.repository, container.settings) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
                     onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
                     onOpenExtensions = { navController.navigate(ExtensionsRoute) },
+                    onOpenLibrary = { navController.goToTab(LibraryRoute) },
+                    onOpenGenre = { genre ->
+                        ExploreRequests.genre.value = genre.id
+                        navController.goToTab(ExploreRoute)
+                    },
                 )
             }
             composable<ExtensionsRoute> {
@@ -278,4 +280,13 @@ private fun CrashDialog() {
         },
         dismissButton = { TextButton(onClick = close) { Text("Cerrar") } },
     )
+}
+
+/** Cambia de pestaña conservando el estado de cada una (como al tocar la barra inferior). */
+private fun androidx.navigation.NavHostController.goToTab(route: Any) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 }

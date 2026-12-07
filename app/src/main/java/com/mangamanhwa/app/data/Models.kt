@@ -77,6 +77,31 @@ enum class ReadingStatus(val label: String) {
     }
 }
 
+/** Secciones de la pantalla de Inicio (el usuario elige su orden y cuáles ver). */
+enum class HomeSection(val label: String) {
+    CONTINUE("Continuar leyendo"),
+    MY_LIST("Mi lista"),
+    DISCOVER("Descubrimiento inteligente"),
+    TOP10("Top 10 de hoy"),
+    LIBRARY_NEWS("Nuevos capítulos de tu biblioteca"),
+    UPDATES("Últimas actualizaciones"),
+    GENRES("Explorar por género"),
+    ;
+
+    companion object {
+        val DEFAULT_ORDER = entries.toList()
+
+        /** Lee un orden guardado; lo que falte (secciones nuevas) se añade al final. */
+        fun parseOrder(saved: String?): List<HomeSection> {
+            val parsed = saved.orEmpty().split(',').mapNotNull { n -> entries.firstOrNull { it.name == n.trim() } }.distinct()
+            return parsed + DEFAULT_ORDER.filter { it !in parsed }
+        }
+
+        fun parseSet(saved: String?): Set<HomeSection> =
+            saved.orEmpty().split(',').mapNotNull { n -> entries.firstOrNull { it.name == n.trim() } }.toSet()
+    }
+}
+
 enum class ReaderMode(val label: String) {
     AUTO("Automático"),
     PAGED_RTL("Páginas (derecha a izquierda)"),

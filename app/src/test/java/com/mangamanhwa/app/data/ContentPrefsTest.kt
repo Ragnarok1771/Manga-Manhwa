@@ -36,6 +36,14 @@ class ContentPrefsTest {
         assertFalse(ShioriBackup(library = listOf(sampleEntry())).isEmpty)
     }
 
+    @Test
+    fun homeLayoutKeepsNewSections() {
+        val parsed = HomeSection.parseOrder("GENRES,CONTINUE,NOPE")
+        assertEquals(HomeSection.GENRES, parsed.first())
+        assertEquals(HomeSection.entries.size, parsed.size)
+        assertEquals(setOf(HomeSection.TOP10), HomeSection.parseSet("TOP10,,X"))
+    }
+
     private fun sampleEntry(): LibraryEntity =
         LibraryEntity(mangaId = "x", title = "X", coverUrl = null, originalLanguage = "ja", status = "READING", addedAt = 1, updatedAt = 1)
 }

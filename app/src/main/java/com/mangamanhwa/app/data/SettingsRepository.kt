@@ -32,6 +32,9 @@ data class Settings(
     val autoBackupHours: Int = 24,
     /** Carpeta elegida para las copias (URI de documentos); null = carpeta privada de la app. */
     val backupFolder: String? = null,
+    /** Orden de las secciones de Inicio y las que el usuario ocultó. */
+    val homeOrder: List<HomeSection> = HomeSection.DEFAULT_ORDER,
+    val homeHidden: Set<HomeSection> = emptySet(),
 )
 
 class SettingsRepository(private val context: Context) {
@@ -46,6 +49,8 @@ class SettingsRepository(private val context: Context) {
         val adultContent = booleanPreferencesKey("adult_content")
         val autoBackupHours = stringPreferencesKey("auto_backup_hours")
         val backupFolder = stringPreferencesKey("backup_folder")
+        val homeOrder = stringPreferencesKey("home_order")
+        val homeHidden = stringPreferencesKey("home_hidden")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -64,6 +69,8 @@ class SettingsRepository(private val context: Context) {
         adultContent = this[Keys.adultContent] ?: false,
         autoBackupHours = this[Keys.autoBackupHours]?.toIntOrNull() ?: 24,
         backupFolder = this[Keys.backupFolder],
+        homeOrder = HomeSection.parseOrder(this[Keys.homeOrder]),
+        homeHidden = HomeSection.parseSet(this[Keys.homeHidden]),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -81,6 +88,10 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setStatusOrder(order: List<ReadingStatus>) =
         edit { it[Keys.statusOrder] = order.joinToString(",") { s -> s.name } }
+    suspend fun setHomeLayout(order: List<HomeSection>, hidden: Set<HomeSection>) = edit {
+        it[Keys.homeOrder] = order.joinToString(",") { s -> s.name }
+        it[Keys.homeHidden] = hidden.joinToString(",") { s -> s.name }
+    }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

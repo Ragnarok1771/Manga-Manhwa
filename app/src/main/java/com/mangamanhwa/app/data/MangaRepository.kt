@@ -31,12 +31,34 @@ private const val REQUEST_SPACING_MS = 300L
 private const val READABILITY_PARALLEL = 6
 private const val DAY_MS = 24 * 60 * 60 * 1000L
 private const val HOME_CACHE_MS = 10 * 60 * 1000L
+/** Cuántas obras se comprueban (y cuántas se muestran) en cada fila de descubrimiento. */
+private const val DISCOVER_CHECK = 30
+private const val DISCOVER_SIZE = 20
+
+/** Nombre de género comparable: minúsculas y sin tildes. */
+private fun genreKey(name: String): String =
+    java.text.Normalizer.normalize(name.trim().lowercase(), java.text.Normalizer.Form.NFD).replace(ACCENTS, "")
+
+private val ACCENTS = Regex("\\p{Mn}+")
 
 /** Una obra con su capítulo publicado más reciente (sección "Novedades"). */
 data class RecentUpdate(val manga: Manga, val chapterNumber: String?, val publishedAt: String?)
 
 /** Lo que muestra la pantalla de Inicio desde MangaDex. */
-data class HomeFeed(val featured: List<Manga>, val updates: List<RecentUpdate>)
+data class HomeFeed(
+    val featured: List<Manga>,
+    val updates: List<RecentUpdate>,
+    /** Las más seguidas de entre las que acaban de tener capítulo nuevo (Tendencia y Top 10). */
+    val trending: List<Manga> = emptyList(),
+)
+
+/** Filas de "Descubrimiento inteligente" en Inicio. */
+enum class Discovery(val label: String, val hint: String) {
+    FOR_YOU("Para ti", "Según los géneros de tu biblioteca"),
+    GEMS("Gemas ocultas", "Muy bien valoradas y poco conocidas"),
+    NEW("Recién llegadas", "Obras nuevas que ya están gustando"),
+    SURPRISE("Sorpréndeme", "Algo distinto cada vez"),
+}
 
 /** Todo lo necesario para la pestaña "Resumen" de la biblioteca. */
 data class ReadingStats(
@@ -62,6 +84,7 @@ class MangaRepository(
     private var genreCache: List<Genre>? = null
     private val readabilityCache = ConcurrentHashMap<String, Readability>()
     private var homeCache: Pair<Long, HomeFeed>? = null
+    private val discoverCache = ConcurrentHashMap<String, Pair<Long, List<Manga>>>()
 
     // ---- MangaDex ----
 
@@ -197,16 +220,80 @@ class MangaRepository(
                 val chapter = latestByManga.getValue(id)
                 RecentUpdate(manga, chapter.number, chapter.publishedAt)
             }.take(30),
+            trending = popular.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }.take(20),
         )
         homeCache = now to feed
         return feed
+    }
+
+    /**
+     * Recomendaciones de una fila de "Descubrimiento inteligente": nunca obras que ya están en la
+     * biblioteca ni sin capítulos legibles. [seed] cambia lo que sale en "Sorpréndeme".
+     */
+    suspend fun discover(kind: Discovery, seed: Int = 0): List<Manga> {
+        val key = "${kind.name}:$seed"
+        discoverCache[key]?.takeIf { System.currentTimeMillis() - it.first < HOME_CACHE_MS }?.let { return it.second }
+        val library = db.libraryDao().getAll()
+        val owned = library.mapTo(HashSet()) { it.mangaId }
+        val candidates: List<Manga> = when (kind) {
+            Discovery.FOR_YOU -> {
+                // Los géneros más repetidos en la biblioteca, pasados a los de MangaDex
+                // (sin distinguir mayúsculas ni tildes: "Accion" = "Acción").
+                val counts = library.flatMap { e -> e.genreList.map(::genreKey).filter { it.isNotEmpty() }.distinct() }
+                    .groupingBy { it }.eachCount()
+                val all = runCatching { genres() }.getOrDefault(emptyList()).filterNot { it.adult }
+                    .associateBy { genreKey(it.name) }
+                val top = counts.entries.sortedByDescending { it.value }.mapNotNull { all[it.key] }.take(3)
+                if (top.isEmpty()) {
+                    api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, 0, limit = 40).items
+                } else {
+                    val keys = top.mapTo(HashSet()) { genreKey(it.name) }
+                    api.searchManga("", top.map { it.id }, ComicKind.ALL, SortOrder.POPULAR, 0, limit = 60, anyGenre = true)
+                        .items
+                        // Primero las que comparten más géneros con lo que lees (el orden es estable).
+                        .sortedByDescending { m -> m.genres.count { genreKey(it) in keys } }
+                }
+            }
+            Discovery.GEMS -> {
+                // Bien valoradas pero con pocos seguidores (sin datos de seguidores: se descartan).
+                val gems = mutableListOf<Manga>()
+                for (offset in listOf(0, 100)) {
+                    val rated = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, offset, limit = 100).items
+                    val follows = runCatching { api.getFollows(rated.map { it.id }) }.getOrDefault(emptyMap())
+                    gems += rated.filter { (follows[it.id] ?: Int.MAX_VALUE) in 300..25_000 && it.id !in owned }
+                    if (gems.size >= DISCOVER_CHECK || rated.size < 100) break
+                }
+                gems
+            }
+            Discovery.NEW -> {
+                // MangaDex exige la fecha completa con segundos ("2026-08-07T00:00:00").
+                val since = java.time.LocalDate.now().minusMonths(4).atStartOfDay()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+                api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40, createdSince = since).items
+            }
+            Discovery.SURPRISE -> {
+                val random = java.util.Random(seed.toLong() * 7919 + java.time.LocalDate.now().toEpochDay())
+                val page = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, random.nextInt(600), limit = 40)
+                // Por si hubiera menos obras de las que se pensaba: entonces se empieza por el principio.
+                page.items.ifEmpty { api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40).items }
+                    .shuffled(random)
+            }
+        }
+        val fresh = candidates.filter { it.id !in owned && !it.coverUrl.isNullOrBlank() }
+            .distinctBy { it.id }
+            .take(DISCOVER_CHECK)
+        fresh.forEach { mangaCache.putIfAbsent(it.id, it) }
+        val result = filterReadable(fresh, showIncomplete = false).map { it.first }.take(DISCOVER_SIZE)
+        discoverCache[key] = System.currentTimeMillis() to result
+        return result
     }
 
     /** Lo último que se leyó de cada obra de la biblioteca, de lo más reciente a lo más antiguo. */
     fun observeLastRead(limit: Int = 20): Flow<List<LastRead>> =
         combine(db.progressDao().observeLastRead(limit * 2), db.libraryDao().observeAll()) { progress, library ->
             val entries = library.associateBy { it.mangaId }
-            progress.mapNotNull { p -> entries[p.mangaId]?.let { LastRead(it, p) } }.take(limit)
+            // Varios capítulos marcados a la vez comparten la misma hora: una sola entrada por obra.
+            progress.distinctBy { it.mangaId }.mapNotNull { p -> entries[p.mangaId]?.let { LastRead(it, p) } }.take(limit)
         }
 
     // ---- Biblioteca ----

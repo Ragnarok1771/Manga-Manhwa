@@ -41,6 +41,10 @@ class MangaDexApi(
         offset: Int,
         status: PublicationStatus = PublicationStatus.ANY,
         limit: Int = PAGE_SIZE,
+        /** true = basta con uno de los géneros (por defecto hacen falta todos). */
+        anyGenre: Boolean = false,
+        /** Solo obras añadidas a MangaDex desde esta fecha (ISO, "2026-06-01T00:00:00"). */
+        createdSince: String? = null,
     ): MangaPage {
         val url = baseUrl.newBuilder()
             .addPathSegment("manga")
@@ -53,6 +57,8 @@ class MangaDexApi(
                 ContentPrefs.ratings().forEach { addQueryParameter("contentRating[]", it) }
                 kind.languages.forEach { addQueryParameter("originalLanguage[]", it) }
                 genreIds.forEach { addQueryParameter("includedTags[]", it) }
+                if (anyGenre && genreIds.size > 1) addQueryParameter("includedTagsMode", "OR")
+                createdSince?.let { addQueryParameter("createdAtSince", it) }
                 status.apiValue?.let { addQueryParameter("status[]", it) }
                 if (query.isNotBlank()) {
                     addQueryParameter("title", query.trim())
@@ -106,7 +112,8 @@ class MangaDexApi(
             offset += page.data.size
             if (page.data.isEmpty() || offset >= page.total) break
         }
-        return result.sortedWith(Chapters.descending)
+        // Si MangaDex añade capítulos mientras se pagina, uno puede llegar dos veces.
+        return result.distinctBy { it.id }.sortedWith(Chapters.descending)
     }
 
     /** Los capítulos en español publicados más recientemente (para detectar novedades). */
@@ -187,6 +194,21 @@ class MangaDexApi(
             .build()
         val response: MdListResponse<MdManga> = get(url)
         return response.data.map { it.toManga() }
+    }
+
+    /** Seguidores de cada obra (máx. 100 por llamada). */
+    suspend fun getFollows(ids: List<String>): Map<String, Int> {
+        if (ids.isEmpty()) return emptyMap()
+        val url = baseUrl.newBuilder()
+            .addPathSegments("statistics/manga")
+            .apply { ids.take(100).forEach { addQueryParameter("manga[]", it) } }
+            .build()
+        val response: JsonObject = get(url)
+        val stats = response["statistics"] as? JsonObject ?: return emptyMap()
+        return stats.mapNotNull { (id, value) ->
+            val follows = (value as? JsonObject)?.get("follows")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            follows?.let { id to it }
+        }.toMap()
     }
 
     /** URLs de las imágenes de un capítulo. [dataSaver] = imágenes comprimidas (ocupan menos). */
