@@ -1,0 +1,261 @@
+package com.mangamanhwa.app.data.remote
+
+import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.Genre
+import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.MangaPage
+import com.mangamanhwa.app.data.SortOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+
+/**
+ * Cliente de la API pública de MangaDex. No necesita claves ni cuenta.
+ * Solo trae capítulos traducidos al español (España y Latinoamérica).
+ */
+class MangaDexApi(
+    private val client: OkHttpClient,
+    private val json: Json,
+) {
+    private val baseUrl = "https://api.mangadex.org".toHttpUrl()
+
+    suspend fun searchManga(
+        query: String,
+        genreIds: Collection<String>,
+        kind: ComicKind,
+        order: SortOrder,
+        offset: Int,
+        limit: Int = PAGE_SIZE,
+    ): MangaPage {
+        val url = baseUrl.newBuilder()
+            .addPathSegment("manga")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("offset", offset.toString())
+            .addQueryParameter("hasAvailableChapters", "true")
+            .addQueryParameter("includes[]", "cover_art")
+            .apply {
+                SPANISH.forEach { addQueryParameter("availableTranslatedLanguage[]", it) }
+                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                kind.languages.forEach { addQueryParameter("originalLanguage[]", it) }
+                genreIds.forEach { addQueryParameter("includedTags[]", it) }
+                if (query.isNotBlank()) {
+                    addQueryParameter("title", query.trim())
+                    addQueryParameter("order[relevance]", "desc")
+                } else {
+                    addQueryParameter("order[${order.param}]", "desc")
+                }
+            }
+            .build()
+        val response: MdListResponse<MdManga> = get(url)
+        return MangaPage(
+            items = response.data.map { it.toManga() },
+            total = response.total,
+            offset = response.offset,
+        )
+    }
+
+    suspend fun getManga(id: String): Manga {
+        val url = baseUrl.newBuilder()
+            .addPathSegments("manga/$id")
+            .addQueryParameter("includes[]", "cover_art")
+            .addQueryParameter("includes[]", "author")
+            .addQueryParameter("includes[]", "artist")
+            .build()
+        val response: MdEntityResponse<MdManga> = get(url)
+        return response.data.toManga()
+    }
+
+    /** Todos los capítulos en español que se pueden leer dentro de la app. */
+    suspend fun getChapters(mangaId: String): List<Chapter> {
+        val result = mutableListOf<Chapter>()
+        var offset = 0
+        while (true) {
+            val url = baseUrl.newBuilder()
+                .addPathSegments("manga/$mangaId/feed")
+                .addQueryParameter("limit", FEED_PAGE_SIZE.toString())
+                .addQueryParameter("offset", offset.toString())
+                .addQueryParameter("includes[]", "scanlation_group")
+                .addQueryParameter("order[volume]", "desc")
+                .addQueryParameter("order[chapter]", "desc")
+                .apply {
+                    SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
+                    CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                }
+                .build()
+            val page: MdListResponse<MdChapter> = get(url)
+            page.data
+                // Los capítulos "externos" (enlaces a webs oficiales) no tienen páginas en MangaDex.
+                .filter { it.attributes.externalUrl == null && !it.attributes.isUnavailable && it.attributes.pages > 0 }
+                .mapTo(result) { it.toChapter(mangaId) }
+            offset += page.data.size
+            if (page.data.isEmpty() || offset >= page.total) break
+        }
+        return result.sortedWith(Chapters.descending)
+    }
+
+    /** URLs de las imágenes de un capítulo. [dataSaver] = imágenes comprimidas (ocupan menos). */
+    suspend fun getPageUrls(chapterId: String, dataSaver: Boolean): List<String> {
+        val url = baseUrl.newBuilder().addPathSegments("at-home/server/$chapterId").build()
+        val response: MdAtHomeResponse = get(url)
+        val chapter = response.chapter
+        return if (dataSaver && chapter.dataSaver.isNotEmpty()) {
+            chapter.dataSaver.map { "${response.baseUrl}/data-saver/${chapter.hash}/$it" }
+        } else {
+            chapter.data.map { "${response.baseUrl}/data/${chapter.hash}/$it" }
+        }
+    }
+
+    /** Géneros y temáticas disponibles para filtrar, ya traducidos. */
+    suspend fun getGenres(): List<Genre> {
+        val url = baseUrl.newBuilder().addPathSegments("manga/tag").build()
+        val response: MdListResponse<MdTag> = get(url)
+        return response.data
+            .filter { it.attributes.group == "genre" || it.attributes.group == "theme" }
+            .mapNotNull { tag ->
+                val english = tag.attributes.name.localized("en") ?: return@mapNotNull null
+                val spanish = GenreNames.spanishOrNull(english) ?: return@mapNotNull null
+                Genre(tag.id, spanish)
+            }
+            .sortedBy { it.name }
+    }
+
+    private suspend inline fun <reified T> get(url: HttpUrl): T = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException(
+                    when (response.code) {
+                        429 -> "MangaDex está limitando las peticiones. Espera unos segundos."
+                        404 -> "No se encontró en MangaDex."
+                        else -> "Error de MangaDex (${response.code})."
+                    },
+                )
+            }
+            json.decodeFromString<T>(response.body.string())
+        }
+    }
+
+    private fun MdManga.toManga(): Manga {
+        val cover = relationships.firstOrNull { it.type == "cover_art" }
+            ?.attributes?.get("fileName")?.jsonPrimitive?.contentOrNull
+        val people = relationships
+            .filter { it.type == "author" || it.type == "artist" }
+            .mapNotNull { it.attributes?.get("name")?.jsonPrimitive?.contentOrNull }
+            .distinct()
+        return Manga(
+            id = id,
+            title = pickTitle(attributes),
+            coverUrl = cover?.let { "https://uploads.mangadex.org/covers/$id/$it.512.jpg" },
+            description = cleanDescription(
+                attributes.description.localized("es-la")
+                    ?: attributes.description.localized("es")
+                    ?: attributes.description.localized("en")
+                    ?: "",
+            ),
+            status = attributes.status,
+            year = attributes.year,
+            originalLanguage = attributes.originalLanguage,
+            genres = attributes.tags.mapNotNull { tag ->
+                tag.attributes.name.localized("en")?.let(GenreNames::spanishOrNull)
+            },
+            authors = people,
+        )
+    }
+
+    private fun MdChapter.toChapter(mangaId: String) = Chapter(
+        id = id,
+        mangaId = mangaId,
+        number = attributes.chapter,
+        volume = attributes.volume,
+        title = attributes.title,
+        language = attributes.translatedLanguage ?: "es",
+        groups = relationships
+            .filter { it.type == "scanlation_group" }
+            .mapNotNull { it.attributes?.get("name")?.jsonPrimitive?.contentOrNull },
+        pages = attributes.pages,
+        publishedAt = attributes.readableAt ?: attributes.publishAt,
+    )
+
+    private fun pickTitle(attributes: MdMangaAttributes): String {
+        val alt = attributes.altTitles
+        return alt.firstLocalized("es-la")
+            ?: alt.firstLocalized("es")
+            ?: attributes.title.localized("en")
+            ?: alt.firstLocalized("en")
+            ?: attributes.title.firstValue()
+            ?: "Sin título"
+    }
+
+    companion object {
+        const val PAGE_SIZE = 30
+        private const val FEED_PAGE_SIZE = 500
+        private val SPANISH = listOf("es-la", "es")
+        private val CONTENT_RATINGS = listOf("safe", "suggestive", "erotica")
+
+        private fun JsonElement?.localized(lang: String): String? =
+            (this as? JsonObject)?.get(lang)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+
+        private fun JsonElement?.firstValue(): String? =
+            (this as? JsonObject)?.values?.firstOrNull()?.jsonPrimitive?.contentOrNull
+
+        private fun List<JsonElement>.firstLocalized(lang: String): String? =
+            firstNotNullOfOrNull { it.localized(lang) }
+
+        /** Quita el formato Markdown de MangaDex (enlaces, negritas, separadores). */
+        fun cleanDescription(raw: String): String = raw
+            .replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+            .replace(Regex("\\*\\*|__"), "")
+            .lines()
+            .filterNot { line -> line.trim().let { it.startsWith("---") || it.startsWith("___") } }
+            .joinToString("\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
+}
+
+object Chapters {
+    /** Del más nuevo al más antiguo. */
+    val descending: Comparator<Chapter> = compareByDescending<Chapter> { it.numberValue ?: -1.0 }
+        .thenBy { it.language }
+
+    /**
+     * Siguiente capítulo para leer: el primero con número mayor. Si hay varias traducciones
+     * del mismo número, se prefiere la del mismo grupo/idioma que se estaba leyendo.
+     */
+    fun next(all: List<Chapter>, current: Chapter): Chapter? {
+        val number = current.numberValue ?: return null
+        val candidates = all.filter { (it.numberValue ?: return@filter false) > number }
+        val nextNumber = candidates.minOfOrNull { it.numberValue!! } ?: return null
+        return candidates.filter { it.numberValue == nextNumber }.preferSimilarTo(current)
+    }
+
+    fun previous(all: List<Chapter>, current: Chapter): Chapter? {
+        val number = current.numberValue ?: return null
+        val candidates = all.filter { (it.numberValue ?: return@filter false) < number }
+        val prevNumber = candidates.maxOfOrNull { it.numberValue!! } ?: return null
+        return candidates.filter { it.numberValue == prevNumber }.preferSimilarTo(current)
+    }
+
+    fun first(all: List<Chapter>): Chapter? {
+        val min = all.mapNotNull { it.numberValue }.minOrNull()
+        return if (min == null) all.lastOrNull() else all.filter { it.numberValue == min }.preferLatinAmerican()
+    }
+
+    private fun List<Chapter>.preferSimilarTo(current: Chapter): Chapter? =
+        firstOrNull { it.groups == current.groups && it.language == current.language }
+            ?: firstOrNull { it.language == current.language }
+            ?: firstOrNull()
+
+    private fun List<Chapter>.preferLatinAmerican(): Chapter? =
+        firstOrNull { it.language == "es-la" } ?: firstOrNull()
+}

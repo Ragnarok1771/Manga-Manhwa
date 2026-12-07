@@ -1,0 +1,44 @@
+# Manga Manhwa
+
+App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin con Jetpack Compose.
+
+## Qué hace (Fase 1)
+
+- **Explorar**: búsqueda, filtros por tipo (Manga / Manhwa / Manhua), por géneros (en español) y orden
+  (populares, actualizados, mejor valorados, nuevos). Solo muestra obras con capítulos en español.
+- **Ficha de la obra**: portada, autores, géneros, sinopsis (en español si existe) y lista de capítulos
+  en español (España y Latinoamérica) con su grupo de traducción.
+- **Biblioteca** con 5 estados: Leyendo, Plan para leer, Terminado, Pausado y Abandonado.
+- **Lector**:
+  - Páginas de derecha a izquierda (manga) o de izquierda a derecha, con zoom.
+  - Scroll vertical continuo (manhwa/manhua).
+  - Modo automático según el tipo de obra; se puede cambiar por obra.
+  - Guarda capítulo y página: si sales a mitad del capítulo 8, vuelves a la misma página.
+  - Botón "Continuar" en la ficha y paso automático al siguiente capítulo.
+- **Actualizaciones** desde GitHub Releases: aviso con "Actualizar ahora", "Más tarde" u "Omitir esta versión".
+- Sin cuentas ni claves: instalar y usar.
+
+## Fuente de contenido
+
+[MangaDex](https://mangadex.org) mediante su API pública. Las traducciones son de los grupos de
+scanlation que aparecen en cada capítulo. App personal, sin anuncios ni fines comerciales.
+
+## Compilar
+
+Requiere JDK 21 y el SDK de Android (plataforma 37.1).
+
+```bash
+./gradlew assembleRelease          # APK en app/build/outputs/apk/release/
+./gradlew testDebugUnitTest        # tests
+./gradlew testDebugUnitTest -DliveTests=true   # incluye prueba contra la API real de MangaDex
+```
+
+GitHub Actions compila en cada push. En `main`, si están configurados los secretos de firma
+(`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`),
+publica una Release `v1.0.<n>` con el APK.
+
+## Próximas fases
+
+- Fase 2: descargas por capítulo en segundo plano, comprimidas y en almacenamiento privado
+  (no aparecen en la galería), lectura sin conexión.
+- Fase 3: aviso de capítulos nuevos, ajustes del lector, importación de archivos.

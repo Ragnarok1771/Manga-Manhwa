@@ -1,0 +1,159 @@
+package com.mangamanhwa.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.mangamanhwa.app.ui.detail.DetailScreen
+import com.mangamanhwa.app.ui.detail.DetailViewModel
+import com.mangamanhwa.app.ui.explore.ExploreScreen
+import com.mangamanhwa.app.ui.explore.ExploreViewModel
+import com.mangamanhwa.app.ui.library.LibraryScreen
+import com.mangamanhwa.app.ui.library.LibraryViewModel
+import com.mangamanhwa.app.ui.reader.ReaderScreen
+import com.mangamanhwa.app.ui.reader.ReaderViewModel
+import com.mangamanhwa.app.ui.settings.SettingsScreen
+import com.mangamanhwa.app.ui.theme.MangaTheme
+import com.mangamanhwa.app.ui.update.UpdateDialog
+import com.mangamanhwa.app.ui.update.UpdateViewModel
+import kotlinx.serialization.Serializable
+
+@Serializable object LibraryRoute
+@Serializable object ExploreRoute
+@Serializable object SettingsRoute
+@Serializable data class DetailRoute(val mangaId: String)
+@Serializable data class ReaderRoute(val mangaId: String, val chapterId: String)
+
+private data class TopLevel(
+    val route: Any,
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+)
+
+private val topLevels = listOf(
+    TopLevel(LibraryRoute, "Biblioteca", Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
+    TopLevel(ExploreRoute, "Explorar", Icons.Outlined.Explore, Icons.Filled.Explore),
+    TopLevel(SettingsRoute, "Ajustes", Icons.Outlined.Settings, Icons.Filled.Settings),
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent {
+            MangaTheme { App() }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun App() {
+    val context = LocalContext.current
+    val container = context.appContainer
+    val navController = rememberNavController()
+    val backStack by navController.currentBackStackEntryAsState()
+    val destination = backStack?.destination
+    val currentTop = topLevels.firstOrNull { top -> destination?.hasRoute(top.route::class) == true }
+
+    val updateViewModel: UpdateViewModel = viewModel { UpdateViewModel(container.updateChecker, container.settings) }
+    LaunchedEffect(Unit) { updateViewModel.checkOnStart() }
+    UpdateDialog(updateViewModel, context)
+
+    Scaffold(
+        topBar = {
+            if (currentTop != null) CenterAlignedTopAppBar(title = { Text(currentTop.label) })
+        },
+        bottomBar = {
+            if (currentTop != null) {
+                NavigationBar {
+                    topLevels.forEach { top ->
+                        val selected = top == currentTop
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(top.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(if (selected) top.selectedIcon else top.icon, contentDescription = null) },
+                            label = { Text(top.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = LibraryRoute,
+            // Las pantallas de detalle y lector gestionan su propio espacio (barras del sistema).
+            modifier = if (currentTop != null) Modifier.padding(padding) else Modifier,
+        ) {
+            composable<LibraryRoute> {
+                LibraryScreen(
+                    viewModel = viewModel { LibraryViewModel(container.repository) },
+                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                )
+            }
+            composable<ExploreRoute> {
+                ExploreScreen(
+                    viewModel = viewModel { ExploreViewModel(container.repository) },
+                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                )
+            }
+            composable<SettingsRoute> {
+                SettingsScreen(container.settings, updateViewModel)
+            }
+            composable<DetailRoute> { entry ->
+                val route = entry.toRoute<DetailRoute>()
+                DetailScreen(
+                    viewModel = viewModel { DetailViewModel(route.mangaId, container.repository) },
+                    onBack = { navController.popBackStack() },
+                    onRead = { chapterId -> navController.navigate(ReaderRoute(route.mangaId, chapterId)) },
+                )
+            }
+            composable<ReaderRoute> { entry ->
+                val route = entry.toRoute<ReaderRoute>()
+                ReaderScreen(
+                    viewModel = viewModel {
+                        ReaderViewModel(route.mangaId, route.chapterId, container.repository, container.settings)
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+        }
+    }
+}

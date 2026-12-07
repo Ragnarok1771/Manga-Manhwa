@@ -1,0 +1,57 @@
+package com.mangamanhwa.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "settings")
+
+data class Settings(
+    val readerMode: ReaderMode = ReaderMode.AUTO,
+    val dataSaver: Boolean = false,
+    val checkUpdates: Boolean = true,
+    val skippedVersion: String? = null,
+)
+
+class SettingsRepository(private val context: Context) {
+    private object Keys {
+        val readerMode = stringPreferencesKey("reader_mode")
+        val dataSaver = booleanPreferencesKey("data_saver")
+        val checkUpdates = booleanPreferencesKey("check_updates")
+        val skippedVersion = stringPreferencesKey("skipped_version")
+        fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
+    }
+
+    val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
+
+    suspend fun current(): Settings = settings.first()
+
+    private fun Preferences.toSettings() = Settings(
+        readerMode = ReaderMode.from(this[Keys.readerMode]),
+        dataSaver = this[Keys.dataSaver] ?: false,
+        checkUpdates = this[Keys.checkUpdates] ?: true,
+        skippedVersion = this[Keys.skippedVersion],
+    )
+
+    suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
+    suspend fun setDataSaver(enabled: Boolean) = edit { it[Keys.dataSaver] = enabled }
+    suspend fun setCheckUpdates(enabled: Boolean) = edit { it[Keys.checkUpdates] = enabled }
+    suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
+
+    /** Modo de lectura elegido para una obra concreta (o null si usa el general). */
+    suspend fun mangaReaderMode(mangaId: String): ReaderMode? =
+        context.dataStore.data.first()[Keys.mangaMode(mangaId)]?.let(ReaderMode::from)
+
+    suspend fun setMangaReaderMode(mangaId: String, mode: ReaderMode) =
+        edit { it[Keys.mangaMode(mangaId)] = mode.name }
+
+    private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        context.dataStore.edit { block(it) }
+    }
+}

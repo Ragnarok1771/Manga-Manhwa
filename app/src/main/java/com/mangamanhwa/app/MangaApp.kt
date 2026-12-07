@@ -1,0 +1,79 @@
+package com.mangamanhwa.app
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.mangamanhwa.app.data.MangaRepository
+import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.local.AppDatabase
+import com.mangamanhwa.app.data.remote.MangaDexApi
+import com.mangamanhwa.app.data.update.UpdateChecker
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/** Contenedor sencillo de dependencias compartidas por toda la app. */
+class AppContainer(context: Context) {
+    val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        coerceInputValues = true
+    }
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", "MangaManhwa/${BuildConfig.VERSION_NAME} (Android)")
+                    .build(),
+            )
+        }
+        .build()
+
+    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "manga.db").build()
+
+    val settings = SettingsRepository(context)
+    val repository = MangaRepository(MangaDexApi(httpClient, json), database)
+    val updateChecker = UpdateChecker(httpClient, json)
+}
+
+class MangaApp : Application(), SingletonImageLoader.Factory {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+
+    /** Cargador de imágenes con caché limitada para que la app no crezca sin control. */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(IMAGE_CACHE_BYTES)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+
+    companion object {
+        const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
+    }
+}
+
+val Context.appContainer: AppContainer
+    get() = (applicationContext as MangaApp).container

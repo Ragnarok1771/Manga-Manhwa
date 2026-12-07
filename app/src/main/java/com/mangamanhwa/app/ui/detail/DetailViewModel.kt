@@ -1,0 +1,108 @@
+package com.mangamanhwa.app.ui.detail
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.MangaRepository
+import com.mangamanhwa.app.data.ReadingStatus
+import com.mangamanhwa.app.data.local.ChapterProgressEntity
+import com.mangamanhwa.app.data.remote.Chapters
+import com.mangamanhwa.app.ui.explore.toUserMessage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Qué capítulo abrir con el botón principal ("Empezar", "Continuar", ...). */
+data class ContinueTarget(val chapter: Chapter, val label: String)
+
+data class DetailState(
+    val manga: Manga? = null,
+    val loading: Boolean = true,
+    val error: String? = null,
+    val chapters: List<Chapter> = emptyList(),
+    val chaptersLoading: Boolean = true,
+    val chaptersError: String? = null,
+    val status: ReadingStatus? = null,
+    val progress: Map<String, ChapterProgressEntity> = emptyMap(),
+) {
+    val continueTarget: ContinueTarget?
+        get() {
+            if (chapters.isEmpty()) return null
+            val latest = progress.values.maxByOrNull { it.updatedAt }
+            val latestChapter = latest?.let { p -> chapters.firstOrNull { it.id == p.chapterId } }
+            return when {
+                latest == null || latestChapter == null -> Chapters.first(chapters)?.let {
+                    ContinueTarget(it, "Empezar a leer")
+                }
+                !latest.completed -> ContinueTarget(
+                    latestChapter,
+                    "Continuar · Cap. ${latestChapter.number ?: "?"} (pág. ${latest.lastPage + 1})",
+                )
+                else -> Chapters.next(chapters, latestChapter)?.let {
+                    ContinueTarget(it, "Leer Cap. ${it.number ?: "?"}")
+                } ?: ContinueTarget(latestChapter, "Al día · Releer Cap. ${latestChapter.number ?: "?"}")
+            }
+        }
+}
+
+class DetailViewModel(
+    private val mangaId: String,
+    private val repository: MangaRepository,
+) : ViewModel() {
+    private val remote = MutableStateFlow(
+        DetailState(manga = repository.cachedManga(mangaId), loading = repository.cachedManga(mangaId) == null),
+    )
+
+    val state: StateFlow<DetailState> = combine(
+        remote,
+        repository.observeLibraryEntry(mangaId).map { entry -> entry?.let { ReadingStatus.from(it.status) } },
+        repository.observeProgress(mangaId).map { list -> list.associateBy { it.chapterId } },
+    ) { base, status, progress -> base.copy(status = status, progress = progress) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), remote.value)
+
+    init {
+        load(refresh = false)
+    }
+
+    fun load(refresh: Boolean = true) {
+        viewModelScope.launch {
+            remote.update { it.copy(error = null, loading = it.manga == null) }
+            runCatching { repository.manga(mangaId, refresh) }
+                .onSuccess { manga -> remote.update { it.copy(manga = manga, loading = false) } }
+                .onFailure { e -> remote.update { it.copy(loading = false, error = e.toUserMessage()) } }
+        }
+        viewModelScope.launch {
+            remote.update { it.copy(chaptersLoading = true, chaptersError = null) }
+            runCatching { repository.chapters(mangaId, refresh) }
+                .onSuccess { chapters -> remote.update { it.copy(chapters = chapters, chaptersLoading = false) } }
+                .onFailure { e -> remote.update { it.copy(chaptersLoading = false, chaptersError = e.toUserMessage()) } }
+        }
+    }
+
+    fun setStatus(status: ReadingStatus) {
+        val manga = state.value.manga ?: return
+        viewModelScope.launch { repository.setStatus(manga, status) }
+    }
+
+    fun removeFromLibrary() {
+        viewModelScope.launch { repository.removeFromLibrary(mangaId) }
+    }
+
+    fun toggleRead(chapter: Chapter) {
+        val read = state.value.progress[chapter.id]?.completed == true
+        viewModelScope.launch { repository.setChaptersRead(listOf(chapter), !read) }
+    }
+
+    /** Marca como leídos este capítulo y todos los anteriores. */
+    fun markPreviousRead(chapter: Chapter) {
+        val number = chapter.numberValue ?: return
+        val targets = state.value.chapters.filter { (it.numberValue ?: return@filter false) <= number }
+        viewModelScope.launch { repository.setChaptersRead(targets, true) }
+    }
+}
