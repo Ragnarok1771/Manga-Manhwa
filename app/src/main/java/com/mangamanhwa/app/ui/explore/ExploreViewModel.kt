@@ -3,7 +3,9 @@ package com.mangamanhwa.app.ui.explore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.Genre
+import eu.kanade.tachiyomi.source.model.FilterList
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.PublicationStatus
@@ -27,7 +29,6 @@ import kotlinx.coroutines.launch
 /** Fuente elegida en Explorar: MangaDex, todas a la vez o una de las extensiones (su id). */
 const val SOURCE_MANGADEX = 0L
 const val SOURCE_ALL = -1L
-private val MANGADEX_VIEWS = setOf(SOURCE_MANGADEX, SOURCE_ALL)
 
 data class ExploreState(
     val source: Long = SOURCE_MANGADEX,
@@ -50,11 +51,24 @@ data class ExploreState(
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val error: String? = null,
+    /** Contenido +18 activado (muestra también los géneros para adultos). */
+    val adult: Boolean = false,
+    /** Filtros de la fuente de extensión elegida (null si no tiene o aún no se han cargado). */
+    val extFilters: FilterList? = null,
+    /** Cambia cada vez que se tocan los filtros (son objetos que se modifican en el sitio). */
+    val filtersVersion: Int = 0,
+    val filtersApplied: Boolean = false,
 ) {
     val isExtSource: Boolean get() = source != SOURCE_MANGADEX && source != SOURCE_ALL
 
     /** Los filtros de tipo, estado y géneros son de MangaDex. */
     val showsMangaDexFilters: Boolean get() = !isExtSource
+
+    val visibleGenres: List<Genre> get() = if (adult) genres else genres.filterNot { it.adult }
+
+    /** Filtros de MangaDex distintos de los de por defecto (entonces "Todas" solo puede usar MangaDex). */
+    val hasMangaDexFilters: Boolean
+        get() = kind != ComicKind.ALL || status != PublicationStatus.ANY || selectedGenres.isNotEmpty()
 
     val sourceLabel: String
         get() = when (source) {
@@ -81,9 +95,21 @@ class ExploreViewModel(
 
     private var searchJob: Job? = null
 
+    /** Por dónde va MangaDex al mezclar todas las fuentes. */
+    private var allMangaDexOffset = 0
+
     init {
         loadGenres()
         reload()
+        viewModelScope.launch {
+            ContentPrefs.adult.collect { adult ->
+                val changed = _state.value.adult != adult
+                _state.update {
+                    it.copy(adult = adult, selectedGenres = if (adult) it.selectedGenres else it.selectedGenres.filterTo(HashSet()) { id -> it.genres.none { g -> g.id == id && g.adult } })
+                }
+                if (changed) reload()
+            }
+        }
         viewModelScope.launch {
             repository.extensions.sources.collect { sources ->
                 val previous = _state.value
@@ -95,10 +121,9 @@ class ExploreViewModel(
                     else -> previous.source
                 }
                 _state.update { it.copy(sources = sources, source = source) }
-                // Sin búsqueda, "Todas las fuentes" muestra lo mismo que MangaDex: no hace falta recargar.
-                val sameResults = previous.query.isBlank() &&
-                    previous.source in MANGADEX_VIEWS && source in MANGADEX_VIEWS
-                if (source != previous.source && !sameResults) reload()
+                // "Todas las fuentes" cambia si se instalan o quitan fuentes.
+                val sourcesChanged = previous.sources.map { it.id } != sources.map { it.id }
+                if (source != previous.source || (source == SOURCE_ALL && sourcesChanged)) reload()
             }
         }
     }
@@ -111,10 +136,12 @@ class ExploreViewModel(
                 source = source,
                 // Las extensiones solo distinguen populares y recientes.
                 order = if (source > 0 && it.order != SortOrder.LATEST) SortOrder.POPULAR else it.order,
+                extFilters = null,
+                filtersApplied = false,
             )
         }
-        val sameResults = previous.query.isBlank() && previous.source in MANGADEX_VIEWS && source in MANGADEX_VIEWS
-        if (!sameResults) reload()
+        if (source != SOURCE_MANGADEX && source != SOURCE_ALL) loadExtFilters(source)
+        reload()
     }
 
     fun onQueryChange(query: String) {
@@ -148,6 +175,28 @@ class ExploreViewModel(
     fun clearGenres() {
         _state.update { it.copy(selectedGenres = emptySet()) }
         reload()
+    }
+
+    /** Se tocó un filtro de la fuente (se aplica al pulsar "Aplicar"). */
+    fun onFiltersEdited() = _state.update { it.copy(filtersVersion = it.filtersVersion + 1) }
+
+    fun applyFilters() {
+        _state.update { it.copy(filtersApplied = true) }
+        reload()
+    }
+
+    fun resetFilters() {
+        val source = _state.value.source
+        if (_state.value.isExtSource) loadExtFilters(source, reloadAfter = _state.value.filtersApplied)
+    }
+
+    private fun loadExtFilters(source: Long, reloadAfter: Boolean = false) {
+        viewModelScope.launch {
+            val filters = repository.extensions.filters(source)
+            if (_state.value.source != source) return@launch
+            _state.update { it.copy(extFilters = filters, filtersApplied = false, filtersVersion = it.filtersVersion + 1) }
+            if (reloadAfter) reload()
+        }
     }
 
     fun retry() {
@@ -223,14 +272,16 @@ class ExploreViewModel(
     private suspend fun fetch(s: ExploreState, offset: Int, known: Set<String>): Batch = when {
         s.isExtSource -> fetchExtension(s, offset, known)
         s.source == SOURCE_ALL && s.query.isNotBlank() -> fetchAll(s)
+        s.source == SOURCE_ALL && s.sources.isNotEmpty() && !s.hasMangaDexFilters -> fetchAllBrowse(s, offset)
         else -> fetchMangaDex(s, offset, known)
     }
 
     /** Una fuente de extensión: [offset] cuenta páginas (0 = la primera). */
     private suspend fun fetchExtension(s: ExploreState, offset: Int, known: Set<String>): Batch {
         val page = offset + 1
+        val filters = s.extFilters?.takeIf { s.filtersApplied }
         val result = when {
-            s.query.isNotBlank() -> repository.extensions.search(s.source, s.query.trim(), page)
+            s.query.isNotBlank() || filters != null -> repository.extensions.search(s.source, s.query.trim(), page, filters)
             s.order == SortOrder.LATEST -> repository.extensions.latest(s.source, page)
             else -> repository.extensions.popular(s.source, page)
         }
@@ -286,6 +337,57 @@ class ExploreViewModel(
             caption?.let { manga.id to it }
         }.toMap()
         Batch(merged.values.toList(), 0, hasMore = false, captions = captions)
+    }
+
+    /**
+     * "Todas las fuentes" sin búsqueda: populares (o recientes) de MangaDex y de cada extensión,
+     * intercaladas para que se vean todas. [offset] cuenta páginas.
+     */
+    private suspend fun fetchAllBrowse(s: ExploreState, offset: Int): Batch = coroutineScope {
+        if (offset == 0) allMangaDexOffset = 0
+        val page = offset + 1
+        val mangaDex = async { runCatching { fetchMangaDex(s, allMangaDexOffset, emptySet()) } }
+        val extensions = s.sources.map { src ->
+            async {
+                src to runCatching {
+                    withTimeoutOrNull(EXT_SEARCH_TIMEOUT_MS) {
+                        if (s.order == SortOrder.LATEST) repository.extensions.latest(src.id, page)
+                        else repository.extensions.popular(src.id, page)
+                    } ?: error("La fuente tardó demasiado")
+                }
+            }
+        }
+        val md = mangaDex.await()
+        val ext = extensions.awaitAll()
+        md.getOrNull()?.let { allMangaDexOffset = it.nextOffset }
+
+        // Columnas por fuente, luego se van tomando de una en una.
+        val lanes = buildList {
+            md.getOrNull()?.let { add("MangaDex" to it.items) }
+            ext.forEach { (src, r) -> r.getOrNull()?.let { add(src.name to it.items.map { m -> m to null }) } }
+        }
+        if (lanes.all { it.second.isEmpty() }) {
+            (md.exceptionOrNull() ?: ext.firstNotNullOfOrNull { it.second.exceptionOrNull() })?.let { throw it }
+        }
+        // Lo ya mostrado en páginas anteriores no se repite (ni por id ni por título).
+        val seen = HashSet<String>()
+        if (offset > 0) s.items.forEach { seen += it.id; seen += normalizeTitle(it.title).ifEmpty { it.id } }
+        val items = mutableListOf<Pair<Manga, Readability?>>()
+        val captions = HashMap<String, String>()
+        val longest = lanes.maxOfOrNull { it.second.size } ?: 0
+        for (i in 0 until longest) {
+            lanes.forEach { (name, list) ->
+                val pair = list.getOrNull(i) ?: return@forEach
+                val key = normalizeTitle(pair.first.title).ifEmpty { pair.first.id }
+                if (pair.first.id !in seen && seen.add(key)) {
+                    seen += pair.first.id
+                    items += pair
+                    if (name != "MangaDex") captions[pair.first.id] = name
+                }
+            }
+        }
+        val more = (md.getOrNull()?.hasMore == true) || ext.any { it.second.getOrNull()?.hasNextPage == true }
+        Batch(items, offset + 1, more, captions)
     }
 
     private suspend fun fetchMangaDex(s: ExploreState, offset: Int, known: Set<String>): Batch {

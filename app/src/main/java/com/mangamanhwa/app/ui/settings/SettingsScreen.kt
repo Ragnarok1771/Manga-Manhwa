@@ -1,37 +1,55 @@
 package com.mangamanhwa.app.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
@@ -40,11 +58,26 @@ import com.mangamanhwa.app.data.ReaderMode
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.Settings
 import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.backup.BackupFile
 import com.mangamanhwa.app.data.backup.BackupManager
+import com.mangamanhwa.app.ui.components.AdultGateDialog
 import com.mangamanhwa.app.ui.update.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+/** Secciones de Ajustes (cada una es una pantalla propia, para encontrar todo más fácil). */
+private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
+    READER("Lector", "Modo de lectura y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
+    LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
+    EXPLORE("Explorar y fuentes", "Extensiones, contenido +18 y obras incompletas", Icons.Outlined.Explore),
+    BACKUP("Copias de seguridad", "Automáticas, restaurar, exportar e importar", Icons.Outlined.Backup),
+    STORAGE("Almacenamiento", "Caché de imágenes", Icons.Outlined.Storage),
+    UPDATES("Actualizaciones", "Versión de Shiori", Icons.Outlined.SystemUpdate),
+    ABOUT("Acerca de", "Fuentes y créditos", Icons.Outlined.Info),
+}
 
 @Composable
 fun SettingsScreen(
@@ -53,214 +86,304 @@ fun SettingsScreen(
     onOpenExtensions: () -> Unit = {},
     backupManager: BackupManager? = null,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
+    BackHandler(enabled = page != null) { pageName = null }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(Settings())
-    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
-    var cacheSize by remember { mutableStateOf<Long?>(null) }
-
-    LaunchedEffect(Unit) {
-        cacheSize = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
-    }
 
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        Section("Lector")
-        Text(
-            "Modo de lectura por defecto",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        ReaderMode.entries.forEach { mode ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { scope.launch { settingsRepository.setReaderMode(mode) } }
-                    .padding(horizontal = 8.dp),
-            ) {
-                RadioButton(selected = settings.readerMode == mode, onClick = null, modifier = Modifier.padding(8.dp))
-                Column {
-                    Text(mode.label)
-                    if (mode == ReaderMode.AUTO) {
-                        Text(
-                            "Manga: páginas de derecha a izquierda · Manhwa/Manhua: scroll vertical",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        if (page == null) {
+            SettingsPage.entries.forEach { p ->
+                if (p == SettingsPage.BACKUP && backupManager == null) return@forEach
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pageName = p.name }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Icon(p.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, style = MaterialTheme.typography.titleMedium)
+                        Text(p.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                 }
             }
+            return@Column
         }
-        SwitchRow(
-            title = "Ahorro de datos",
-            subtitle = "Imágenes comprimidas: cargan antes y ocupan menos, con algo menos de calidad.",
-            checked = settings.dataSaver,
-            onChange = { scope.launch { settingsRepository.setDataSaver(it) } },
-        )
 
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Section("Biblioteca")
-        var orderDialog by remember { mutableStateOf(false) }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { orderDialog = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Orden de las secciones")
-                Text(
-                    settings.statusOrder.joinToString(" · ") { it.label },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+            IconButton(onClick = { pageName = null }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a Ajustes")
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
-        if (orderDialog) {
-            StatusOrderDialog(
-                initial = settings.statusOrder,
-                onDismiss = { orderDialog = false },
-                onSave = {
-                    orderDialog = false
-                    scope.launch { settingsRepository.setStatusOrder(it) }
-                },
-            )
-        }
-        SwitchRow(
-            title = "Avisar de capítulos nuevos",
-            subtitle = "Revisa cada 6 horas tu biblioteca y envía una notificación si hay capítulos nuevos.",
-            checked = settings.notifyNewChapters,
-            onChange = { scope.launch { settingsRepository.setNotifyNewChapters(it) } },
-        )
-
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Section("Explorar")
-        SwitchRow(
-            title = "Mostrar obras incompletas",
-            subtitle = "Obras a las que MangaDex les retiró casi todos los capítulos en español " +
-                "(p. ej. solo quedan del 115 al 122). Las que no tienen ninguno nunca se muestran.",
-            checked = settings.showIncomplete,
-            onChange = { scope.launch { settingsRepository.setShowIncomplete(it) } },
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenExtensions)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Extensiones")
-                Text(
-                    "Añade fuentes compatibles con Mihon (solo en español)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-        }
-
-        if (backupManager != null) {
-            val backup = rememberBackupActions(backupManager)
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Copia de seguridad")
-            ActionRow(
-                "Crear copia de seguridad",
-                "Biblioteca, progreso, historial, estadísticas, ajustes, repositorios (con favoritos), " +
-                    "extensiones e idiomas, en un archivo que tú guardas.",
-                backup.exportFull,
-            )
-            ActionRow(
-                "Restaurar copia de seguridad",
-                "Une la copia con lo que ya tienes (de cada cosa se queda lo más reciente) y vuelve a instalar " +
-                    "tus extensiones desde sus repositorios, comprobando sus firmas.",
-                backup.importFull,
-            )
-            ActionRow(
-                "Exportar fuentes",
-                "Solo repositorios, extensiones instaladas e idiomas, para configurar otro móvil.",
-                backup.exportSources,
-            )
-            ActionRow("Importar fuentes", "Añade los repositorios e instala las extensiones de un archivo de fuentes.", backup.importSources)
-            Text(
-                "Además, si tienes activada la copia de seguridad de Google en tu móvil, Android guarda todo esto " +
-                    "solo y lo recupera al reinstalar Shiori; las extensiones se vuelven a descargar solas.",
-                style = MaterialTheme.typography.bodySmall,
+        when (page) {
+            SettingsPage.READER -> ReaderPage(settings, settingsRepository)
+            SettingsPage.LIBRARY -> LibraryPage(settings, settingsRepository)
+            SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions)
+            SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
+            SettingsPage.STORAGE -> StoragePage()
+            SettingsPage.UPDATES -> UpdatesPage(settings, settingsRepository, updateViewModel)
+            SettingsPage.ABOUT -> Text(
+                "Catálogo, portadas y capítulos de MangaDex (mangadex.org) y de las extensiones que tú añadas. " +
+                    "Las traducciones son obra de sus grupos de scanlation, que aparecen en cada capítulo. " +
+                    "El motor de extensiones adapta código de Mihon (licencia Apache 2.0). " +
+                    "App personal, sin anuncios ni fines comerciales.\n\nVersión ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(16.dp),
             )
         }
+    }
+}
 
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Section("Almacenamiento")
+@Composable
+private fun ReaderPage(settings: Settings, repo: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+    Section("Modo de lectura por defecto")
+    ReaderMode.entries.forEach { mode ->
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            SingletonImageLoader.get(context).diskCache?.clear()
-                            SingletonImageLoader.get(context).memoryCache?.clear()
-                        }
-                        cacheSize = withContext(Dispatchers.IO) {
-                            context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
-                        }
-                    }
+                .clickable { scope.launch { repo.setReaderMode(mode) } }
+                .padding(horizontal = 8.dp),
+        ) {
+            RadioButton(selected = settings.readerMode == mode, onClick = null, modifier = Modifier.padding(8.dp))
+            Column {
+                Text(mode.label)
+                if (mode == ReaderMode.AUTO) {
+                    Text(
+                        "Manga: páginas de derecha a izquierda · Manhwa/Manhua: scroll vertical",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                .padding(16.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Borrar caché de imágenes")
-                Text(
-                    "Usado: ${cacheSize?.let(::formatBytes) ?: "…"} (máx. 200 MB, se limpia solo)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    SwitchRow(
+        title = "Ahorro de datos",
+        subtitle = "Imágenes comprimidas: cargan antes y ocupan menos, con algo menos de calidad.",
+        checked = settings.dataSaver,
+        onChange = { scope.launch { repo.setDataSaver(it) } },
+    )
+}
 
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Section("Actualizaciones")
-        SwitchRow(
-            title = "Buscar actualizaciones al abrir",
-            subtitle = "Avisa cuando hay una versión nueva en GitHub.",
-            checked = settings.checkUpdates,
-            onChange = { scope.launch { settingsRepository.setCheckUpdates(it) } },
+@Composable
+private fun LibraryPage(settings: Settings, repo: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+    var orderDialog by remember { mutableStateOf(false) }
+    ActionRow("Orden de las secciones", settings.statusOrder.joinToString(" · ") { it.label }) { orderDialog = true }
+    if (orderDialog) {
+        StatusOrderDialog(
+            initial = settings.statusOrder,
+            onDismiss = { orderDialog = false },
+            onSave = {
+                orderDialog = false
+                scope.launch { repo.setStatusOrder(it) }
+            },
         )
+    }
+    SwitchRow(
+        title = "Avisar de capítulos nuevos",
+        subtitle = "Revisa cada 6 horas tu biblioteca y envía una notificación si hay capítulos nuevos.",
+        checked = settings.notifyNewChapters,
+        onChange = { scope.launch { repo.setNotifyNewChapters(it) } },
+    )
+}
+
+@Composable
+private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExtensions: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var askAge by remember { mutableStateOf(false) }
+    ActionRow(
+        "Extensiones",
+        "Repositorios (con favoritos), idiomas e instalar fuentes compatibles con Mihon",
+        onOpenExtensions,
+    )
+    SwitchRow(
+        title = "Contenido para adultos (+18)",
+        subtitle = "Muestra obras, géneros y extensiones solo para mayores de edad. Pide confirmar tu edad.",
+        checked = settings.adultContent,
+        onChange = { on -> if (on) askAge = true else scope.launch { repo.setAdultContent(false) } },
+    )
+    SwitchRow(
+        title = "Mostrar obras incompletas",
+        subtitle = "Obras a las que MangaDex les retiró casi todos los capítulos en español " +
+            "(p. ej. solo quedan del 115 al 122). Las que no tienen ninguno nunca se muestran.",
+        checked = settings.showIncomplete,
+        onChange = { scope.launch { repo.setShowIncomplete(it) } },
+    )
+    if (askAge) {
+        AdultGateDialog(
+            onConfirm = {
+                askAge = false
+                scope.launch { repo.setAdultContent(true) }
+            },
+            onDismiss = { askAge = false },
+        )
+    }
+}
+
+private val BACKUP_INTERVALS = listOf(0 to "Desactivadas", 12 to "Cada 12 horas", 24 to "Cada día", 168 to "Cada semana")
+
+@Composable
+private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: BackupManager) {
+    val scope = rememberCoroutineScope()
+    val actions = rememberBackupActions(manager)
+    val status by manager.status.collectAsStateWithLifecycle()
+    var refresh by remember { mutableIntStateOf(0) }
+    var folderName by remember { mutableStateOf<String?>(null) }
+    var backups by remember { mutableStateOf<List<BackupFile>?>(null) }
+    var restoreTarget by remember { mutableStateOf<BackupFile?>(null) }
+    // Se vuelve a leer al cambiar de carpeta o al terminar una copia.
+    LaunchedEffect(settings.backupFolder, refresh, status?.running) {
+        folderName = manager.folderName()
+        backups = manager.listBackups()
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            manager.setFolder(uri)
+            refresh++
+        }
+    }
+
+    Section("Copias automáticas")
+    BACKUP_INTERVALS.forEach { (hours, label) ->
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = !updateState.checking) { updateViewModel.checkNow() }
-                .padding(16.dp),
+                .clickable { scope.launch { repo.setAutoBackupHours(hours) } }
+                .padding(horizontal = 8.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Buscar actualizaciones ahora")
-                Text(
-                    updateState.message ?: "Versión instalada: ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (updateState.checking) CircularProgressIndicator(Modifier.padding(start = 8.dp))
+            RadioButton(selected = settings.autoBackupHours == hours, onClick = null, modifier = Modifier.padding(8.dp))
+            Text(label)
         }
+    }
+    ActionRow(
+        "Carpeta de las copias",
+        folderName?.let { "$it · se conserva aunque desinstales Shiori. Toca para cambiarla." }
+            ?: "Carpeta privada de Shiori: se borra si desinstalas la app. Toca para elegir una carpeta " +
+                "(por ejemplo Documentos/Shiori) y no perder nunca tus copias.",
+    ) { pickFolder.launch(null) }
+    ActionRow("Hacer una copia ahora", "Se guardan las 5 copias automáticas más recientes.") {
+        manager.backupNow { refresh++ }
+    }
 
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Section("Acerca de")
-        Text(
-            "Catálogo, portadas y capítulos de MangaDex (mangadex.org). Las traducciones son obra de sus " +
-                "grupos de scanlation, que aparecen en cada capítulo. App personal, sin anuncios ni fines comerciales.",
+    Section("Copias guardadas")
+    when {
+        backups == null -> CircularProgressIndicator(Modifier.padding(16.dp))
+        backups.orEmpty().isEmpty() -> Text(
+            "Aún no hay copias. Si reinstalaste Shiori, elige la carpeta donde estaban y aparecerán aquí.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
+        else -> backups.orEmpty().forEach { file ->
+            ActionRow(
+                file.name.removeSuffix(".json"),
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.modified)) +
+                    " · " + formatBytes(file.size) + if (file.inPrivateFolder) " · carpeta privada" else "",
+            ) { restoreTarget = file }
+        }
+    }
+
+    Section("Archivos")
+    ActionRow("Guardar copia en un archivo", "Elige dónde guardarla (por ejemplo, para pasarla a otro móvil).", actions.exportFull)
+    ActionRow("Restaurar desde un archivo", "Une la copia con lo que ya tienes (de cada cosa se queda lo más reciente).", actions.importFull)
+    ActionRow("Exportar fuentes", "Solo repositorios (con favoritos), extensiones e idiomas.", actions.exportSources)
+    ActionRow("Importar fuentes", "Añade los repositorios e instala las extensiones de un archivo.", actions.importSources)
+    Text(
+        "Las copias incluyen biblioteca, progreso, historial, estadísticas, ajustes, repositorios, extensiones e idiomas. " +
+            "Las extensiones se vuelven a descargar de sus repositorios al restaurar, comprobando su firma. " +
+            "Si además tienes la copia de Google activada en el móvil, Android también lo recupera al reinstalar.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+    )
+
+    restoreTarget?.let { file ->
+        AlertDialog(
+            onDismissRequest = { restoreTarget = null },
+            title = { Text("¿Restaurar esta copia?") },
+            text = { Text("${file.name}\n\nSe une con lo que ya tienes: de cada obra y capítulo se queda lo más reciente.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    restoreTarget = null
+                    manager.import(file.uri, onlySources = false)
+                }) { Text("Restaurar") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        restoreTarget = null
+                        scope.launch {
+                            manager.delete(file)
+                            refresh++
+                        }
+                    }) { Text("Borrar") }
+                    TextButton(onClick = { restoreTarget = null }) { Text("Cancelar") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun StoragePage() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cacheSize by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) {
+        cacheSize = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
+    }
+    ActionRow("Borrar caché de imágenes", "Usado: ${cacheSize?.let(::formatBytes) ?: "…"} (máx. 200 MB, se limpia solo)") {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                SingletonImageLoader.get(context).diskCache?.clear()
+                SingletonImageLoader.get(context).memoryCache?.clear()
+            }
+            cacheSize = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
+        }
+    }
+}
+
+@Composable
+private fun UpdatesPage(settings: Settings, repo: SettingsRepository, updateViewModel: UpdateViewModel) {
+    val scope = rememberCoroutineScope()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    SwitchRow(
+        title = "Buscar actualizaciones al abrir",
+        subtitle = "Avisa cuando hay una versión nueva en GitHub.",
+        checked = settings.checkUpdates,
+        onChange = { scope.launch { repo.setCheckUpdates(it) } },
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !updateState.checking) { updateViewModel.checkNow() }
+            .padding(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Buscar actualizaciones ahora")
+            Text(
+                updateState.message ?: "Versión instalada: ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (updateState.checking) CircularProgressIndicator(Modifier.padding(start = 8.dp))
     }
 }
 

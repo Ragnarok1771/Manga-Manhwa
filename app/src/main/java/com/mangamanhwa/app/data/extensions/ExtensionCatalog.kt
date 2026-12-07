@@ -2,6 +2,7 @@ package com.mangamanhwa.app.data.extensions
 
 import android.net.Uri
 import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.Manga
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -85,8 +86,11 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     fun cached(id: String): Manga? = mangaCache[id]
 
     /** Fuentes en español de las extensiones activadas (si dos se llaman igual, se añade el idioma). */
-    val sources: Flow<List<SourceInfo>> = combine(manager.installed, manager.variants) { list, _ ->
-        val all = list.filter { it.enabled }.flatMap { it.sources }.filter { manager.allowsLang(it.lang) }
+    val sources: Flow<List<SourceInfo>> = combine(manager.installed, manager.variants, manager.repos, ContentPrefs.adult) { list, _, _, adult ->
+        // Las extensiones +18 solo aparecen si el usuario confirmó su edad.
+        val all = list.filter { it.enabled && (adult || !manager.isAdult(it.pkg)) }
+            .flatMap { it.sources }
+            .filter { manager.allowsLang(it.lang) }
         val repeated = all.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
         all.map { src ->
             val label = if (src.name in repeated) "${src.name} (${if (src.lang == "es") "ES" else "LATAM"})" else src.name
@@ -106,9 +110,13 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         if (src.supportsLatest) src.getLatestUpdates(page) else src.getPopularManga(page)
     }
 
-    suspend fun search(sourceId: Long, query: String, page: Int): ExtPage = browse(sourceId) { src ->
-        src.getSearchManga(page, query, src.getFilterList())
+    suspend fun search(sourceId: Long, query: String, page: Int, filters: FilterList? = null): ExtPage = browse(sourceId) { src ->
+        src.getSearchManga(page, query, filters ?: src.getFilterList())
     }
+
+    /** Filtros propios de la fuente (géneros, estado, orden...), con sus valores por defecto. */
+    suspend fun filters(sourceId: Long): FilterList =
+        runCatching { source(sourceId).getFilterList() }.getOrDefault(FilterList())
 
     private suspend fun browse(sourceId: Long, call: suspend (CatalogueSource) -> MangasPage): ExtPage {
         val src = source(sourceId)

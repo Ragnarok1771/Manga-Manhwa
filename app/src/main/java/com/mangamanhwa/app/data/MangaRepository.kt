@@ -270,7 +270,7 @@ class MangaRepository(
     suspend fun backfillGenres() {
         val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && !ExtIds.isExt(it.mangaId) }
         missing.map { it.mangaId }.chunked(100).forEach { ids ->
-            val found = runCatching { api.getMangaBatch(ids) }.getOrNull() ?: return
+            val found = runCatching { api.getMangaBatch(ids, ratings = ContentPrefs.ALL_RATINGS) }.getOrNull() ?: return
             found.forEach { m -> if (m.genres.isNotEmpty()) db.libraryDao().setGenres(m.id, m.genres.joinToString("|")) }
         }
     }

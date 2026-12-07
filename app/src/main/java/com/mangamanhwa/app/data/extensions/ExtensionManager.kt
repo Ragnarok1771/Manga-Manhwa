@@ -71,6 +71,8 @@ data class ExtensionRecord(
     val name: String,
     val repoUrl: String? = null,
     val enabled: Boolean = true,
+    /** El repositorio la marca como solo para adultos. */
+    val adult: Boolean = false,
 )
 
 /** Configuración de fuentes: repositorios, extensiones y variantes de español. */
@@ -291,6 +293,10 @@ class ExtensionManager(
             ?.ifEmpty { null }
             ?: SpanishVariant.entries.toSet()
 
+    /** Si una extensión es solo para adultos (según su repositorio o lo que se apuntó al instalarla). */
+    fun isAdult(pkg: String): Boolean =
+        loadRecords()[pkg]?.adult == true || _repos.value.any { r -> r.available.any { it.pkg == pkg && it.adult } }
+
     // ---- Copias de seguridad de las fuentes ----
 
     /** Repositorios, extensiones instaladas y variantes de español (para exportar o hacer copia). */
@@ -301,7 +307,7 @@ class ExtensionManager(
                 r.url?.let { SavedRepo(it, r.info?.name, r.info?.signingKey?.takeIf { k -> k.isNotBlank() }, r.favorite) }
             },
             extensions = _installed.value.map { ext ->
-                ExtensionRecord(ext.pkg, ext.name, records[ext.pkg]?.repoUrl, ext.enabled)
+                ExtensionRecord(ext.pkg, ext.name, records[ext.pkg]?.repoUrl, ext.enabled, isAdult(ext.pkg))
             },
             variants = _variants.value.map { it.name },
         )
@@ -446,7 +452,7 @@ class ExtensionManager(
                 putStringSet(KEY_TRUSTED, trustedKeys() + repoKey)
                 ext.iconUrl?.let { putString(KEY_ICON + ext.pkg, it) }
             }
-            saveRecords(loadRecords() + (ext.pkg to ExtensionRecord(ext.pkg, ext.name, ext.repoUrl, enabled = true)))
+            saveRecords(loadRecords() + (ext.pkg to ExtensionRecord(ext.pkg, ext.name, ext.repoUrl, enabled = true, adult = ext.adult)))
             mutex.withLock {
                 val loaded = load(target)
                 _installed.update { list -> (list.filterNot { it.pkg == ext.pkg } + loaded).sortedBy { it.name.lowercase() } }

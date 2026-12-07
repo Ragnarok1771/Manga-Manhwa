@@ -74,7 +74,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
+import com.mangamanhwa.app.data.ContentPrefs
+import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.extensions.AvailableExtension
+import com.mangamanhwa.app.ui.components.AdultGateDialog
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.InstalledExtension
 import com.mangamanhwa.app.data.extensions.RepoState
@@ -135,16 +141,19 @@ private data class LocalState(
     val addingRepo: Boolean = false,
 )
 
-class ExtensionsViewModel(private val manager: ExtensionManager) : ViewModel() {
+class ExtensionsViewModel(
+    private val manager: ExtensionManager,
+    private val settings: SettingsRepository,
+) : ViewModel() {
     private val local = MutableStateFlow(LocalState())
 
     val state: StateFlow<ExtensionsUiState> =
-        combine(manager.repos, manager.installed, manager.variants, local) { repos, installed, variants, l ->
+        combine(manager.repos, manager.installed, manager.variants, ContentPrefs.adult, local) { repos, installed, variants, adult, l ->
             ExtensionsUiState(
                 repos = repos,
                 installed = installed,
                 installing = l.installing,
-                showAdult = l.showAdult,
+                showAdult = adult,
                 onlyFavorites = l.onlyFavorites,
                 variants = variants,
                 filter = l.filter,
@@ -206,13 +215,41 @@ class ExtensionsViewModel(private val manager: ExtensionManager) : ViewModel() {
 
     fun updateAll() = state.value.updates.forEach(::install)
 
+    /** Instala todas las de la lista visible (con los filtros actuales), de tres en tres. */
+    fun installAll() {
+        val pending = state.value.notInstalled.filter { it.pkg !in local.value.installing }
+        if (pending.isEmpty()) return
+        local.update { l -> l.copy(installing = l.installing + pending.associate { it.pkg to 0f }) }
+        viewModelScope.launch {
+            val gate = kotlinx.coroutines.sync.Semaphore(3)
+            val results = pending.map { ext ->
+                async {
+                    gate.withPermit {
+                        val ok = runCatching {
+                            manager.install(ext) { p -> local.update { it.copy(installing = it.installing + (ext.pkg to p)) } }
+                        }.isSuccess
+                        local.update { it.copy(installing = it.installing - ext.pkg) }
+                        ok
+                    }
+                }
+            }.awaitAll()
+            val failed = results.count { !it }
+            say(
+                if (failed == 0) "Instaladas ${results.size} extensiones."
+                else "Instaladas ${results.size - failed} de ${results.size}. Las demás no se pudieron instalar.",
+            )
+        }
+    }
+
     fun uninstall(pkg: String) {
         viewModelScope.launch { manager.uninstall(pkg) }
     }
 
     fun setEnabled(pkg: String, enabled: Boolean) = manager.setEnabled(pkg, enabled)
 
-    fun setShowAdult(show: Boolean) = local.update { it.copy(showAdult = show) }
+    fun setShowAdult(show: Boolean) {
+        viewModelScope.launch { settings.setAdultContent(show) }
+    }
 
     fun setOnlyFavorites(only: Boolean) = local.update { it.copy(onlyFavorites = only) }
 
@@ -237,6 +274,8 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
     var menu by remember { mutableStateOf(false) }
     var showAddCard by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<RepoState?>(null) }
+    var askAge by remember { mutableStateOf(false) }
+    var confirmInstallAll by remember { mutableStateOf(false) }
     val backup = backupManager?.let { rememberBackupActions(it) }
 
     Scaffold(
@@ -377,7 +416,7 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = state.showAdult,
-                                onClick = { viewModel.setShowAdult(!state.showAdult) },
+                                onClick = { if (state.showAdult) viewModel.setShowAdult(false) else askAge = true },
                                 label = { Text("Mostrar +18") },
                             )
                             if (state.repos.size > 1 && state.repos.any { it.favorite }) {
@@ -386,6 +425,13 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                                     onClick = { viewModel.setOnlyFavorites(!state.onlyFavorites) },
                                     label = { Text("Solo favoritos") },
                                 )
+                            }
+                        }
+                        val installable = state.notInstalled.count { it.pkg !in state.installing }
+                        if (installable > 1) {
+                            Spacer(Modifier.height(6.dp))
+                            FilledTonalButton(onClick = { confirmInstallAll = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Instalar todas ($installable)")
                             }
                         }
                     }
@@ -418,6 +464,36 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                 }
             }
         }
+    }
+
+    if (askAge) {
+        AdultGateDialog(
+            onConfirm = {
+                askAge = false
+                viewModel.setShowAdult(true)
+            },
+            onDismiss = { askAge = false },
+        )
+    }
+    if (confirmInstallAll) {
+        val count = state.notInstalled.count { it.pkg !in state.installing }
+        AlertDialog(
+            onDismissRequest = { confirmInstallAll = false },
+            title = { Text("¿Instalar $count extensiones?") },
+            text = {
+                Text(
+                    "Se instalarán todas las de la lista (con los filtros que tienes puestos). Cada una se descarga de su " +
+                        "repositorio y se comprueba su firma. Luego puedes desactivar o quitar las que no quieras.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmInstallAll = false
+                    viewModel.installAll()
+                }) { Text("Instalar todas") }
+            },
+            dismissButton = { TextButton(onClick = { confirmInstallAll = false }) { Text("Cancelar") } },
+        )
     }
 
     confirmRemove?.let { repo ->

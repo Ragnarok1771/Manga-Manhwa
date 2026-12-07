@@ -65,7 +65,16 @@ object GenreNames {
         "Villainess" to "Villana",
         "Virtual Reality" to "Realidad virtual",
         "Zombies" to "Zombis",
+        // Contenido
+        "Ecchi" to "Ecchi",
+        "Gore" to "Gore",
+        "Sexual Violence" to "Violencia sexual",
     )
+
+    /** Etiquetas que solo se muestran con el contenido +18 activado. */
+    private val adult = setOf("Gore", "Sexual Violence")
+
+    fun isAdult(englishName: String): Boolean = englishName in adult
 
     /** Devuelve el nombre en español, o null si la etiqueta no se muestra como género. */
     fun spanishOrNull(englishName: String): String? = spanish[englishName]

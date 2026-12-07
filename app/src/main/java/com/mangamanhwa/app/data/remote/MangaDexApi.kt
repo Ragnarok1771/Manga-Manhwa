@@ -2,6 +2,7 @@ package com.mangamanhwa.app.data.remote
 
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.Genre
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaPage
@@ -49,7 +50,7 @@ class MangaDexApi(
             .addQueryParameter("includes[]", "cover_art")
             .apply {
                 SPANISH.forEach { addQueryParameter("availableTranslatedLanguage[]", it) }
-                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                ContentPrefs.ratings().forEach { addQueryParameter("contentRating[]", it) }
                 kind.languages.forEach { addQueryParameter("originalLanguage[]", it) }
                 genreIds.forEach { addQueryParameter("includedTags[]", it) }
                 status.apiValue?.let { addQueryParameter("status[]", it) }
@@ -94,7 +95,7 @@ class MangaDexApi(
                 .addQueryParameter("order[chapter]", "desc")
                 .apply {
                     SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
-                    CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                    ALL_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
                 }
                 .build()
             val page: MdListResponse<MdChapter> = get(url)
@@ -116,7 +117,7 @@ class MangaDexApi(
             .addQueryParameter("order[readableAt]", "desc")
             .apply {
                 SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
-                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                ALL_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
             }
             .build()
         val page: MdListResponse<MdChapter> = get(url)
@@ -157,7 +158,7 @@ class MangaDexApi(
             .addQueryParameter("order[readableAt]", "desc")
             .apply {
                 SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
-                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                ContentPrefs.ratings().forEach { addQueryParameter("contentRating[]", it) }
             }
             .build()
         val page: MdListResponse<MdChapter> = get(url)
@@ -171,7 +172,7 @@ class MangaDexApi(
     suspend fun getMangaBatch(
         ids: List<String>,
         byPopularity: Boolean = false,
-        ratings: List<String> = CONTENT_RATINGS,
+        ratings: List<String> = ContentPrefs.ratings(),
     ): List<Manga> {
         if (ids.isEmpty()) return emptyList()
         val url = baseUrl.newBuilder()
@@ -205,11 +206,11 @@ class MangaDexApi(
         val url = baseUrl.newBuilder().addPathSegments("manga/tag").build()
         val response: MdListResponse<MdTag> = get(url)
         return response.data
-            .filter { it.attributes.group == "genre" || it.attributes.group == "theme" }
+            .filter { it.attributes.group == "genre" || it.attributes.group == "theme" || it.attributes.group == "content" }
             .mapNotNull { tag ->
                 val english = tag.attributes.name.localized("en") ?: return@mapNotNull null
                 val spanish = GenreNames.spanishOrNull(english) ?: return@mapNotNull null
-                Genre(tag.id, spanish)
+                Genre(tag.id, spanish, adult = GenreNames.isAdult(english))
             }
             .sortedBy { it.name }
     }
@@ -295,7 +296,8 @@ class MangaDexApi(
         const val PAGE_SIZE = 30
         private const val FEED_PAGE_SIZE = 500
         private val SPANISH = listOf("es-la", "es")
-        private val CONTENT_RATINGS = listOf("safe", "suggestive", "erotica")
+        /** Para los capítulos de una obra concreta (si ya la tienes, se lee aunque sea +18). */
+        private val ALL_RATINGS = ContentPrefs.ALL_RATINGS
 
         private fun JsonElement?.localized(lang: String): String? =
             (this as? JsonObject)?.get(lang)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }

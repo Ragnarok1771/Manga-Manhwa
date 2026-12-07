@@ -2,6 +2,7 @@ package com.mangamanhwa.app.data.backup
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.room.withTransaction
 import com.mangamanhwa.app.BuildConfig
 import com.mangamanhwa.app.data.SettingsRepository
@@ -50,11 +51,25 @@ data class ShioriBackup(
 ) {
     val isFull: Boolean get() = settings != null
 
+    /** Sin obras, progreso, historial ni repositorios: no hay nada que merezca guardarse. */
+    val isEmpty: Boolean
+        get() = library.isEmpty() && progress.isEmpty() && history.isEmpty() && sources?.repos.isNullOrEmpty()
+
     companion object {
         const val APP_ID = "Shiori"
         const val FORMAT = 1
     }
 }
+
+/** Una copia guardada (automática o manual). */
+data class BackupFile(
+    val name: String,
+    val uri: Uri,
+    val size: Long,
+    val modified: Long,
+    /** true = en la carpeta privada de la app (se pierde al desinstalarla). */
+    val inPrivateFolder: Boolean,
+)
 
 /** Lo que muestra la app mientras se crea o se restaura una copia. */
 data class BackupStatus(val running: Boolean = false, val title: String = "", val message: String? = null)
@@ -128,6 +143,117 @@ class BackupManager(
         } else {
             "Fuentes exportadas: ${backup.sources?.repos?.size ?: 0} repositorios y " +
                 "${backup.sources?.extensions?.size ?: 0} extensiones."
+        }
+    }
+
+    // ---- Copias automáticas ----
+
+    /** Carpeta privada (se borra al desinstalar la app). */
+    private val privateDir get() = java.io.File(context.filesDir, "backups").apply { mkdirs() }
+
+    /** La carpeta elegida, si aún hay permiso para usarla. */
+    private suspend fun folderUri(): Uri? {
+        val raw = settings.current().backupFolder ?: return null
+        val uri = Uri.parse(raw)
+        val granted = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        return uri.takeIf { granted }
+    }
+
+    /** Guarda la carpeta que eligió el usuario (con permiso permanente). */
+    suspend fun setFolder(uri: Uri) {
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+        settings.setBackupFolder(uri.toString())
+    }
+
+    /** Nombre visible de la carpeta elegida, o null si se usa la privada. */
+    suspend fun folderName(): String? {
+        val uri = folderUri() ?: return null
+        val doc = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        return runCatching {
+            context.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: "Carpeta elegida"
+    }
+
+    /** Copia completa automática (o "Hacer copia ahora"). Guarda las últimas [KEEP] y borra las más viejas. */
+    suspend fun writeAuto(skipIfEmpty: Boolean = false): BackupFile? = withContext(Dispatchers.IO) {
+        val backup = build(full = true)
+        // Una app recién instalada (o reinstalada) no tiene nada que guardar: si se copiara,
+        // las copias vacías acabarían desplazando a las buenas.
+        if (skipIfEmpty && backup.isEmpty) return@withContext null
+        val text = encode(backup)
+        val bytes = text.toByteArray()
+        val name = "$AUTO_PREFIX${java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))}.json"
+        val folder = folderUri()
+        val written = if (folder != null) {
+            val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+            val created = DocumentsContract.createDocument(context.contentResolver, parent, "application/json", name)
+                ?: throw IOException("No se pudo crear la copia en la carpeta elegida.")
+            context.contentResolver.openOutputStream(created, "wt")?.use { it.write(bytes) }
+                ?: throw IOException("No se pudo escribir la copia.")
+            BackupFile(name, created, bytes.size.toLong(), System.currentTimeMillis(), inPrivateFolder = false)
+        } else {
+            val file = java.io.File(privateDir, name)
+            file.writeBytes(bytes)
+            BackupFile(name, Uri.fromFile(file), file.length(), file.lastModified(), inPrivateFolder = true)
+        }
+        // Solo se borran copias automáticas, nunca las que el usuario guardó a mano.
+        listBackups().filter { it.name.startsWith(AUTO_PREFIX) && it.inPrivateFolder == written.inPrivateFolder }
+            .sortedByDescending { it.modified }
+            .drop(KEEP)
+            .forEach { delete(it) }
+        written
+    }
+
+    /** Copias en la carpeta elegida y en la privada, de la más nueva a la más vieja. */
+    suspend fun listBackups(): List<BackupFile> = withContext(Dispatchers.IO) {
+        val found = mutableListOf<BackupFile>()
+        privateDir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }.forEach { f ->
+            found += BackupFile(f.name, Uri.fromFile(f), f.length(), f.lastModified(), inPrivateFolder = true)
+        }
+        folderUri()?.let { tree ->
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val columns = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
+            runCatching {
+                context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(1) ?: continue
+                        if (!name.startsWith("shiori-") || !name.endsWith(".json")) continue
+                        found += BackupFile(
+                            name = name,
+                            uri = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)),
+                            size = c.getLong(2),
+                            modified = c.getLong(3),
+                            inPrivateFolder = false,
+                        )
+                    }
+                }
+            }
+        }
+        found.sortedByDescending { it.modified }
+    }
+
+    suspend fun delete(file: BackupFile) = withContext(Dispatchers.IO) {
+        runCatching {
+            if (file.inPrivateFolder) java.io.File(requireNotNull(file.uri.path)).delete()
+            else DocumentsContract.deleteDocument(context.contentResolver, file.uri)
+        }
+    }
+
+    /** "Hacer copia ahora" desde Ajustes. */
+    fun backupNow(onDone: () -> Unit = {}) = launch("Copia de seguridad") {
+        val file = requireNotNull(writeAuto())
+        onDone()
+        if (file.inPrivateFolder) {
+            "Copia guardada en la carpeta privada de Shiori. Elige una carpeta en Ajustes para que se conserve aunque desinstales la app."
+        } else {
+            "Copia guardada: ${file.name}"
         }
     }
 
@@ -212,6 +338,8 @@ class BackupManager(
 
     private companion object {
         const val MAX_BYTES = 64 * 1024 * 1024
+        const val AUTO_PREFIX = "shiori-auto-"
+        const val KEEP = 5
     }
 }
 

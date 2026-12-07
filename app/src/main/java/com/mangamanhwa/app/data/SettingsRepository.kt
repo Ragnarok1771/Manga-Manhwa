@@ -26,6 +26,12 @@ data class Settings(
     val showIncomplete: Boolean = false,
     /** Orden de las secciones de la biblioteca. */
     val statusOrder: List<ReadingStatus> = ReadingStatus.DEFAULT_ORDER,
+    /** El usuario confirmó que tiene 18 años o más y quiere ver contenido para adultos. */
+    val adultContent: Boolean = false,
+    /** Cada cuántas horas se hace una copia automática (0 = nunca). */
+    val autoBackupHours: Int = 24,
+    /** Carpeta elegida para las copias (URI de documentos); null = carpeta privada de la app. */
+    val backupFolder: String? = null,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -37,6 +43,9 @@ class SettingsRepository(private val context: Context) {
         val notifyNewChapters = booleanPreferencesKey("notify_new_chapters")
         val showIncomplete = booleanPreferencesKey("show_incomplete")
         val statusOrder = stringPreferencesKey("status_order")
+        val adultContent = booleanPreferencesKey("adult_content")
+        val autoBackupHours = stringPreferencesKey("auto_backup_hours")
+        val backupFolder = stringPreferencesKey("backup_folder")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -52,6 +61,9 @@ class SettingsRepository(private val context: Context) {
         notifyNewChapters = this[Keys.notifyNewChapters] ?: true,
         showIncomplete = this[Keys.showIncomplete] ?: false,
         statusOrder = ReadingStatus.parseOrder(this[Keys.statusOrder]),
+        adultContent = this[Keys.adultContent] ?: false,
+        autoBackupHours = this[Keys.autoBackupHours]?.toIntOrNull() ?: 24,
+        backupFolder = this[Keys.backupFolder],
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -59,6 +71,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCheckUpdates(enabled: Boolean) = edit { it[Keys.checkUpdates] = enabled }
     suspend fun setNotifyNewChapters(enabled: Boolean) = edit { it[Keys.notifyNewChapters] = enabled }
     suspend fun setShowIncomplete(enabled: Boolean) = edit { it[Keys.showIncomplete] = enabled }
+    suspend fun setAdultContent(enabled: Boolean) {
+        ContentPrefs.adult.value = enabled
+        edit { it[Keys.adultContent] = enabled }
+    }
+    suspend fun setAutoBackupHours(hours: Int) = edit { it[Keys.autoBackupHours] = hours.toString() }
+    suspend fun setBackupFolder(uri: String?) = edit {
+        if (uri == null) it.remove(Keys.backupFolder) else it[Keys.backupFolder] = uri
+    }
     suspend fun setStatusOrder(order: List<ReadingStatus>) =
         edit { it[Keys.statusOrder] = order.joinToString(",") { s -> s.name } }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
@@ -75,7 +95,7 @@ class SettingsRepository(private val context: Context) {
         val prefs = context.dataStore.data.first().asMap()
         return buildJsonObject {
             prefs.forEach { (key, value) ->
-                if (key.name == Keys.skippedVersion.name) return@forEach
+                if (key.name in DEVICE_ONLY) return@forEach
                 when (value) {
                     is Boolean -> put(key.name, JsonPrimitive(value))
                     is String -> put(key.name, JsonPrimitive(value))
@@ -88,7 +108,7 @@ class SettingsRepository(private val context: Context) {
     /** Aplica los ajustes de una copia (solo los de tipo texto o sí/no, que son los que usa Shiori). */
     suspend fun importAll(values: JsonObject) = edit { prefs ->
         values.forEach { (name, element) ->
-            if (name == Keys.skippedVersion.name) return@forEach
+            if (name in DEVICE_ONLY) return@forEach
             val primitive = element as? JsonPrimitive ?: return@forEach
             if (primitive.isString) {
                 prefs[stringPreferencesKey(name)] = primitive.content
@@ -97,6 +117,9 @@ class SettingsRepository(private val context: Context) {
             }
         }
     }
+
+    /** Ajustes que dependen de este móvil y no van en las copias. */
+    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder")
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

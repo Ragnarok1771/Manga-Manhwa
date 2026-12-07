@@ -173,7 +173,7 @@ private fun App() {
             }
             composable<ExtensionsRoute> {
                 ExtensionsScreen(
-                    viewModel = viewModel { ExtensionsViewModel(container.extensionManager) },
+                    viewModel = viewModel { ExtensionsViewModel(container.extensionManager, container.settings) },
                     backupManager = container.backupManager,
                     onBack = { navController.popBackStack() },
                 )

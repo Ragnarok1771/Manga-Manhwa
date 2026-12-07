@@ -11,6 +11,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.backup.BackupManager
@@ -26,6 +27,10 @@ import com.mangamanhwa.app.data.update.UpdateChecker
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import com.mangamanhwa.app.data.backup.AutoBackupWorker
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -68,6 +73,15 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.
         ExtensionHost.init(this)
         container = AppContainer(this)
+        // El filtro +18 se aplica en toda la app (búsquedas, extensiones, géneros).
+        ProcessScope.launch {
+            container.settings.settings.collect { ContentPrefs.adult.value = it.adultContent }
+        }
+        ProcessScope.launch {
+            container.settings.settings.map { it.autoBackupHours }.distinctUntilChanged().collect { hours ->
+                runCatching { AutoBackupWorker.schedule(this@MangaApp, hours) }
+            }
+        }
         container.extensionManager.start()
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
@@ -95,6 +109,9 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
     }
 }
+
+/** Tareas de fondo que duran lo que dura la app. */
+val ProcessScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
 
 val Context.appContainer: AppContainer
     get() = (applicationContext as MangaApp).container

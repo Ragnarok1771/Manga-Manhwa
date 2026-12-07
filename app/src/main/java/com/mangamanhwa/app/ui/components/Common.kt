@@ -185,3 +185,19 @@ fun statusColor(status: ReadingStatus): Color = when (status) {
     ReadingStatus.COMPLETED -> Color(0xFFAB47BC)
     ReadingStatus.DROPPED -> Color(0xFFEF5350)
 }
+
+/** Pregunta la edad antes de mostrar contenido para adultos. */
+@Composable
+fun AdultGateDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Contenido para adultos") },
+        text = {
+            Text(
+                "Vas a activar obras, géneros y extensiones solo para mayores de edad (+18).\n\n¿Tienes 18 años o más?",
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text("Sí, tengo 18 o más") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("No") } },
+    )
+}

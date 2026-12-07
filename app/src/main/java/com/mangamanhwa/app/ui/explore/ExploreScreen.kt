@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -60,7 +61,7 @@ fun ExploreScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Cada búsqueda o filtro nuevo empieza desde arriba.
-    val gridState = remember(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres) {
+    val gridState = remember(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres, state.filtersApplied) {
         LazyGridState()
     }
 
@@ -72,6 +73,20 @@ fun ExploreScreen(
         }
     }
     LaunchedEffect(nearEnd, state.items.size) { if (nearEnd) viewModel.loadMore() }
+    var showFilters by remember { mutableStateOf(false) }
+    val filters = state.extFilters
+    if (showFilters && filters != null && state.isExtSource) {
+        SourceFiltersSheet(
+            filters = filters,
+            onEdited = viewModel::onFiltersEdited,
+            onReset = viewModel::resetFilters,
+            onApply = {
+                showFilters = false
+                viewModel.applyFilters()
+            },
+            onDismiss = { showFilters = false },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -140,17 +155,26 @@ fun ExploreScreen(
             }
             if (state.showsMangaDexFilters) item {
                 GenreDropdown(
-                    genres = state.genres,
+                    genres = state.visibleGenres,
                     selected = state.selectedGenres,
                     onToggle = viewModel::toggleGenre,
                     onClear = viewModel::clearGenres,
                 )
             }
+            if (state.isExtSource) item {
+                val active = state.extFilters?.takeIf { state.filtersApplied }?.activeCount() ?: 0
+                FilterChip(
+                    selected = state.filtersApplied,
+                    onClick = { showFilters = true },
+                    label = { Text(if (active > 0) "Géneros y filtros ($active)" else "Géneros y filtros") },
+                    leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                )
+            }
             item {
                 DropdownFilter(
-                    label = if (state.query.isBlank()) state.order.label else "Relevancia",
+                    label = if (state.query.isBlank() && !(state.isExtSource && state.filtersApplied)) state.order.label else "Según filtros",
                     active = false,
-                    enabled = state.query.isBlank(),
+                    enabled = state.query.isBlank() && !(state.isExtSource && state.filtersApplied),
                     options = if (state.isExtSource) listOf(SortOrder.POPULAR, SortOrder.LATEST) else SortOrder.entries,
                     optionLabel = { it.label },
                     isSelected = { it == state.order },

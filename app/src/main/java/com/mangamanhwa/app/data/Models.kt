@@ -113,7 +113,22 @@ enum class ComicKind(val label: String, val languages: List<String>) {
     MANHUA("Manhua", listOf("zh", "zh-hk")),
 }
 
-data class Genre(val id: String, val name: String)
+/** [adult]: solo se muestra con el contenido +18 activado. */
+data class Genre(val id: String, val name: String, val adult: Boolean = false)
+
+/**
+ * Contenido para adultos: solo se muestra si el usuario confirmó que tiene 18 años o más (Ajustes).
+ * Se lee desde la red y las extensiones, por eso vive aquí y no solo en los ajustes.
+ */
+object ContentPrefs {
+    val adult = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")
+
+    /** Clasificaciones de MangaDex que se piden al buscar. */
+    fun ratings(): List<String> =
+        if (adult.value) ALL_RATINGS else listOf("safe", "suggestive")
+}
 
 data class MangaPage(val items: List<Manga>, val total: Int, val offset: Int) {
     val hasMore: Boolean get() = offset + items.size < total
