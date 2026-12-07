@@ -70,7 +70,12 @@ object ExtImages {
 data class ExtPage(val items: List<Manga>, val hasNextPage: Boolean)
 
 /** Una fuente activada, para elegirla en Explorar. */
-data class SourceInfo(val id: Long, val name: String)
+data class SourceInfo(
+    val id: Long,
+    val name: String,
+    /** Es de una extensión para adultos: en Explorar solo se ve con el botón "+18" activado. */
+    val adult: Boolean = false,
+)
 
 /**
  * Acceso a las fuentes de las extensiones con los mismos modelos que usa el resto de Shiori.
@@ -92,12 +97,12 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     val sources: Flow<List<SourceInfo>> = combine(manager.installed, manager.variants, manager.repos, ContentPrefs.adult) { list, _, _, adult ->
         // Las extensiones +18 solo aparecen si el usuario confirmó su edad.
         val all = list.filter { it.enabled && (adult || !manager.isAdult(it.pkg)) }
-            .flatMap { it.sources }
-            .filter { manager.allowsLang(it.lang) }
-        val repeated = all.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
-        all.map { src ->
+            .flatMap { ext -> ext.sources.map { it to manager.isAdult(ext.pkg) } }
+            .filter { (src, _) -> manager.allowsLang(src.lang) }
+        val repeated = all.groupingBy { it.first.name }.eachCount().filterValues { it > 1 }.keys
+        all.map { (src, isAdult) ->
             val label = if (src.name in repeated) "${src.name} (${if (src.lang == "es") "ES" else "LATAM"})" else src.name
-            SourceInfo(src.id, label)
+            SourceInfo(src.id, label, isAdult)
         }.sortedBy { it.name.lowercase() }
     }
 

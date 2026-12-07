@@ -1,5 +1,8 @@
 package com.mangamanhwa.app.ui.extensions
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import com.mangamanhwa.app.data.extensions.ExtensionKind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -103,39 +106,45 @@ data class ExtensionsUiState(
     val installing: Map<String, Float> = emptyMap(),
     val showAdult: Boolean = false,
     val onlyFavorites: Boolean = false,
+    /** Tipo de obra elegido en el filtro (null = todos). */
+    val kind: ExtensionKind? = null,
     val variants: Set<SpanishVariant> = SpanishVariant.entries.toSet(),
     val filter: String = "",
     val message: String? = null,
     val addingRepo: Boolean = false,
 ) {
-    private val installedByPkg get() = installed.associateBy { it.pkg }
+    // Se calculan una sola vez por estado (antes se repetían en cada redibujado, lento con cientos de extensiones).
+    private val installedByPkg by lazy { installed.associateBy { it.pkg } }
 
-    val available: List<AvailableExtension> get() = mergeAvailable(repos)
+    val available: List<AvailableExtension> by lazy { mergeAvailable(repos) }
 
     val anyLoading: Boolean get() = repos.any { it.loading }
 
-    val updates: List<AvailableExtension>
-        get() = available.filter { av -> installedByPkg[av.pkg]?.let { av.versionCode > it.versionCode } == true }
+    val updates: List<AvailableExtension> by lazy {
+        available.filter { av -> installedByPkg[av.pkg]?.let { av.versionCode > it.versionCode } == true }
+    }
 
-    val repoNames: Map<String, String>
-        get() = repos.mapNotNull { r -> r.url?.let { it to (r.info?.name ?: it) } }.toMap()
+    val repoNames: Map<String, String> by lazy {
+        repos.mapNotNull { r -> r.url?.let { it to (r.info?.name ?: it) } }.toMap()
+    }
 
-    val notInstalled: List<AvailableExtension>
-        get() {
-            val favorites = repos.filter { it.favorite }.mapNotNull { it.url }.toSet()
-            return available
+    val notInstalled: List<AvailableExtension> by lazy {
+        val favorites = repos.filter { it.favorite }.mapNotNull { it.url }.toSet()
+        available
                 .filter { it.pkg !in installedByPkg }
                 .filter { showAdult || !it.adult }
                 .filter { ext -> ext.sources.isEmpty() || ext.sources.any { SpanishVariant.of(it.lang) in variants } }
                 .filter { !onlyFavorites || it.repoUrl in favorites }
+                .filter { kind == null || kind in it.kinds }
                 .filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
-        }
+    }
 }
 
 private data class LocalState(
     val installing: Map<String, Float> = emptyMap(),
     val showAdult: Boolean = false,
     val onlyFavorites: Boolean = false,
+    val kind: ExtensionKind? = null,
     val filter: String = "",
     val message: String? = null,
     val addingRepo: Boolean = false,
@@ -155,6 +164,7 @@ class ExtensionsViewModel(
                 installing = l.installing,
                 showAdult = adult,
                 onlyFavorites = l.onlyFavorites,
+                kind = l.kind,
                 variants = variants,
                 filter = l.filter,
                 message = l.message,
@@ -261,6 +271,8 @@ class ExtensionsViewModel(
     }
 
     fun setOnlyFavorites(only: Boolean) = local.update { it.copy(onlyFavorites = only) }
+
+    fun setKind(kind: ExtensionKind?) = local.update { it.copy(kind = kind) }
 
     fun setFilter(text: String) = local.update { it.copy(filter = text) }
 
@@ -430,6 +442,24 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(6.dp))
+                        // Tipo de obras que publica cada extensión (según su nombre).
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            FilterChip(
+                                selected = state.kind == null,
+                                onClick = { viewModel.setKind(null) },
+                                label = { Text("Todas") },
+                            )
+                            ExtensionKind.entries.forEach { kind ->
+                                FilterChip(
+                                    selected = state.kind == kind,
+                                    onClick = { viewModel.setKind(if (state.kind == kind) null else kind) },
+                                    label = { Text(kind.label) },
+                                )
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = state.showAdult,
@@ -749,6 +779,7 @@ private fun AvailableRow(ext: AvailableExtension, repoName: String?, progress: F
             Text(
                 buildString {
                     append("v").append(ext.versionName)
+                    append(" · ").append(ext.kinds.joinToString("/") { it.label })
                     if (sources.size > 1 || sources.firstOrNull() != ext.name) append(" · ").append(sources.joinToString(", "))
                     if (repoName != null) append(" · ").append(repoName)
                 },

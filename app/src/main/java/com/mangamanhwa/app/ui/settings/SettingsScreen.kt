@@ -212,7 +212,8 @@ private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExte
     )
     SwitchRow(
         title = "Contenido para adultos (+18)",
-        subtitle = "Muestra obras, géneros y extensiones solo para mayores de edad. Pide confirmar tu edad.",
+        subtitle = "Añade un botón \"+18\" en Explorar (apagado cada vez que abres la app) y permite instalar extensiones para adultos. " +
+            "Inicio nunca muestra este contenido. Pide confirmar tu edad.",
         checked = settings.adultContent,
         onChange = { on -> if (on) askAge = true else scope.launch { repo.setAdultContent(false) } },
     )

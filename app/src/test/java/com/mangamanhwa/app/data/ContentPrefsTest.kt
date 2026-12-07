@@ -13,13 +13,19 @@ class ContentPrefsTest {
     @After
     fun reset() {
         ContentPrefs.adult.value = false
+        ContentPrefs.showAdult.value = false
     }
 
     @Test
-    fun adultContentOnlyWhenEnabled() {
+    fun adultContentNeedsAgeAndButton() {
         ContentPrefs.adult.value = false
+        ContentPrefs.showAdult.value = true
         assertEquals(listOf("safe", "suggestive"), ContentPrefs.ratings())
+        // Con la edad confirmada pero el botón "+18" apagado, sigue sin verse.
         ContentPrefs.adult.value = true
+        ContentPrefs.showAdult.value = false
+        assertEquals(listOf("safe", "suggestive"), ContentPrefs.ratings())
+        ContentPrefs.showAdult.value = true
         assertEquals(ContentPrefs.ALL_RATINGS, ContentPrefs.ratings())
     }
 

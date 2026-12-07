@@ -60,7 +60,40 @@ data class AvailableExtension(
     val sources: List<RepoSource>,
     /** Repositorio del que viene (lo rellena el gestor de extensiones). */
     val repoUrl: String = "",
-)
+) {
+    /** Tipo de obras que publica (se calcula una vez). */
+    val kinds: Set<ExtensionKind> by lazy { ExtensionKind.of(this) }
+}
+
+/**
+ * Qué publica una extensión, deducido de su nombre y el de sus fuentes (los repositorios no lo
+ * indican). Una web puede tener de todo: sin pistas en el nombre se considera "Varios".
+ */
+enum class ExtensionKind(val label: String) {
+    MANGA("Manga"),
+    MANHWA("Manhwa"),
+    MANHUA("Manhua"),
+    COMICS("Cómics"),
+    MIXED("Varios"),
+    ;
+
+    companion object {
+        fun of(ext: AvailableExtension): Set<ExtensionKind> =
+            fromNames(listOf(ext.name, ext.pkg) + ext.sources.map { it.name })
+
+        fun fromNames(names: List<String>): Set<ExtensionKind> {
+            val text = names.joinToString(" ").lowercase()
+            val kinds = buildSet {
+                if ("manhwa" in text || "webtoon" in text || "toon" in text) add(MANHWA)
+                if ("manhua" in text) add(MANHUA)
+                if ("manga" in text) add(MANGA)
+            }.toMutableSet()
+            // Solo se marca como de cómics si no hay pistas de manga, manhwa ni manhua.
+            if (kinds.isEmpty() && ("comic" in text || "cómic" in text)) kinds += COMICS
+            return kinds.ifEmpty { setOf(MIXED) }
+        }
+    }
+}
 
 data class RepoIndex(val info: RepoInfo, val extensions: List<AvailableExtension>)
 

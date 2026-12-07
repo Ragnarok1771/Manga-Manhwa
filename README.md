@@ -15,7 +15,9 @@ App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin
 - **Copias de seguridad**: crea y restaura un archivo con biblioteca, progreso, historial, estadísticas, ajustes, repositorios (con favoritos), extensiones e idiomas; o exporta/importa solo las fuentes. Las extensiones nunca van en el archivo: se vuelven a descargar de sus repositorios y se comprueba su firma; si la llave de un repositorio cambió desde la copia, no se añade. También funciona con la copia automática de Google al reinstalar.
 - **Inicio** personalizable (orden y secciones visibles): destacados con "Leer ahora" y "Mi lista", Continuar leyendo, Mi lista, Descubrimiento inteligente (Para ti según tus géneros, Gemas ocultas, Recién llegadas, Sorpréndeme), Top 10 de hoy, novedades y accesos por género.
 - **Copias automáticas** (cada 12 h, cada día o cada semana; se guardan las 5 últimas) en la carpeta que elijas, por ejemplo Documentos/Shiori, para que sobrevivan a desinstalar la app. Desde Ajustes → Copias de seguridad se ven, se restauran o se borran.
-- **Contenido +18** desactivado por defecto: al activarlo (Ajustes → Explorar y fuentes, o "Mostrar +18" en Extensiones) se pide confirmar la edad.
+- **Contenido +18** desactivado por defecto: al permitirlo (Ajustes → Explorar y fuentes, o "Mostrar +18" en Extensiones) se pide confirmar la edad. Aun así, en Explorar solo se ve al encender el botón rosa "+18", que vuelve a estar apagado cada vez que se abre la app; Inicio nunca lo muestra.
+- **Búsqueda**: la obra cuyo título (o título alternativo) coincide con lo escrito sale primero.
+- **Extensiones por tipo** (Manga, Manhwa, Manhua, Cómics, Varios), deducido de su nombre, para filtrar las que no interesan.
 - **Explorar**: cada extensión muestra sus propios géneros y filtros; "Todas las fuentes" mezcla obras de MangaDex y de todas las extensiones.
 - **Lector**:
   - Páginas de derecha a izquierda (manga) o de izquierda a derecha, con zoom.

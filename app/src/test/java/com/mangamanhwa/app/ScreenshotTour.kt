@@ -230,6 +230,13 @@ class ScreenshotTour {
         libraryFirstPage()
         settle(3000)
         shot("13_biblioteca_con_progreso")
+
+        // Con la edad confirmada aparece el botón "+18" en Explorar (apagado).
+        com.mangamanhwa.app.data.ContentPrefs.adult.value = true
+        tab("Explorar")
+        settle(4000)
+        shot("14_explorar_boton_18")
+        com.mangamanhwa.app.data.ContentPrefs.adult.value = false
     }
 
     /** Vuelve a la primera pestaña de la biblioteca (pasando por "Historial" y deslizando). */

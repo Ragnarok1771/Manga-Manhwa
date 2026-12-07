@@ -1,5 +1,6 @@
 package com.mangamanhwa.app.ui.explore
 
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -116,6 +117,24 @@ fun ExploreScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // "+18": solo si se confirmó la edad en Ajustes; apagado cada vez que se abre la app.
+            if (state.adult) item {
+                FilterChip(
+                    selected = state.showAdult,
+                    onClick = viewModel::toggleAdult,
+                    label = { Text("+18", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        labelColor = MaterialTheme.colorScheme.primary,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = state.showAdult,
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                )
+            }
             if (state.sources.isNotEmpty()) {
                 item {
                     val options = buildList {

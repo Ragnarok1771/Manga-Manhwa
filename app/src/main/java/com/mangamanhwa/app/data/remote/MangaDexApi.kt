@@ -45,6 +45,7 @@ class MangaDexApi(
         anyGenre: Boolean = false,
         /** Solo obras añadidas a MangaDex desde esta fecha (ISO, "2026-06-01T00:00:00"). */
         createdSince: String? = null,
+        ratings: List<String> = ContentPrefs.ratings(),
     ): MangaPage {
         val url = baseUrl.newBuilder()
             .addPathSegment("manga")
@@ -54,7 +55,7 @@ class MangaDexApi(
             .addQueryParameter("includes[]", "cover_art")
             .apply {
                 SPANISH.forEach { addQueryParameter("availableTranslatedLanguage[]", it) }
-                ContentPrefs.ratings().forEach { addQueryParameter("contentRating[]", it) }
+                ratings.forEach { addQueryParameter("contentRating[]", it) }
                 kind.languages.forEach { addQueryParameter("originalLanguage[]", it) }
                 genreIds.forEach { addQueryParameter("includedTags[]", it) }
                 if (anyGenre && genreIds.size > 1) addQueryParameter("includedTagsMode", "OR")
@@ -287,7 +288,20 @@ class MangaDexApi(
                 tag.attributes.name.localized("en")?.let(GenreNames::spanishOrNull)
             },
             authors = people,
+            altTitles = searchTitles(attributes),
         )
+    }
+
+    /** Título original y alternativos en español, inglés y romanizados (sin repetir, máx. 12). */
+    private fun searchTitles(attributes: MdMangaAttributes): List<String> {
+        val langs = setOf("es-la", "es", "en", "ja-ro", "ko-ro", "zh-ro")
+        val values = buildList {
+            (attributes.title as? JsonObject)?.values?.forEach { v -> v.jsonPrimitive.contentOrNull?.let(::add) }
+            attributes.altTitles.forEach { alt ->
+                (alt as? JsonObject)?.forEach { (lang, v) -> if (lang in langs) v.jsonPrimitive.contentOrNull?.let(::add) }
+            }
+        }
+        return values.filter { it.isNotBlank() }.distinct().take(12)
     }
 
     private fun MdChapter.toChapter(mangaId: String) = Chapter(

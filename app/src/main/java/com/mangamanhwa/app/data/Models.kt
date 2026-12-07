@@ -13,6 +13,8 @@ data class Manga(
     val authors: List<String>,
     /** Nombre de la fuente si viene de una extensión (null = MangaDex). */
     val sourceName: String? = null,
+    /** Otros títulos de la obra (en otros idiomas), para ordenar bien las búsquedas. */
+    val altTitles: List<String> = emptyList(),
 ) {
     /** Manga (japonés), Manhwa (coreano) o Manhua (chino); null si no se sabe. */
     val kind: String?
@@ -146,13 +148,23 @@ data class Genre(val id: String, val name: String, val adult: Boolean = false)
  * Se lee desde la red y las extensiones, por eso vive aquí y no solo en los ajustes.
  */
 object ContentPrefs {
+    /** El usuario confirmó en Ajustes que tiene 18 años o más (permite usar el botón "+18"). */
     val adult = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    /**
+     * Botón "+18" de Explorar: aunque esté permitido, el contenido para adultos solo se ve al
+     * activarlo. No se guarda: cada vez que se abre Shiori vuelve a estar apagado.
+     */
+    val showAdult = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")
+    val SAFE_RATINGS = listOf("safe", "suggestive")
+
+    /** Se está mostrando contenido para adultos ahora mismo. */
+    val adultNow: Boolean get() = adult.value && showAdult.value
 
     /** Clasificaciones de MangaDex que se piden al buscar. */
-    fun ratings(): List<String> =
-        if (adult.value) ALL_RATINGS else listOf("safe", "suggestive")
+    fun ratings(): List<String> = if (adultNow) ALL_RATINGS else SAFE_RATINGS
 }
 
 data class MangaPage(val items: List<Manga>, val total: Int, val offset: Int) {

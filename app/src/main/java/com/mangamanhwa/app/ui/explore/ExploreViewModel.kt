@@ -26,6 +26,7 @@ import java.text.Normalizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -35,8 +36,10 @@ const val SOURCE_ALL = -1L
 
 data class ExploreState(
     val source: Long = SOURCE_MANGADEX,
-    /** Fuentes de las extensiones activadas. */
+    /** Fuentes de las extensiones que se ven ahora (sin las +18 si el botón "+18" está apagado). */
     val sources: List<SourceInfo> = emptyList(),
+    /** Todas las fuentes activadas, también las +18. */
+    val allSources: List<SourceInfo> = emptyList(),
     val query: String = "",
     val kind: ComicKind = ComicKind.ALL,
     val order: SortOrder = SortOrder.POPULAR,
@@ -54,8 +57,10 @@ data class ExploreState(
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val error: String? = null,
-    /** Contenido +18 activado (muestra también los géneros para adultos). */
+    /** El usuario confirmó su edad en Ajustes: se muestra el botón "+18". */
     val adult: Boolean = false,
+    /** Botón "+18" encendido (apagado al abrir la app). */
+    val showAdult: Boolean = false,
     /** Filtros de la fuente de extensión elegida (null si no tiene o aún no se han cargado). */
     val extFilters: FilterList? = null,
     /** Cambia cada vez que se tocan los filtros (son objetos que se modifican en el sitio). */
@@ -67,7 +72,10 @@ data class ExploreState(
     /** Los filtros de tipo, estado y géneros son de MangaDex. */
     val showsMangaDexFilters: Boolean get() = !isExtSource
 
-    val visibleGenres: List<Genre> get() = if (adult) genres else genres.filterNot { it.adult }
+    /** Se está mostrando contenido para adultos ahora mismo. */
+    val adultNow: Boolean get() = adult && showAdult
+
+    val visibleGenres: List<Genre> get() = if (adultNow) genres else genres.filterNot { it.adult }
 
     /** Filtros de MangaDex distintos de los de por defecto (entonces "Todas" solo puede usar MangaDex). */
     val hasMangaDexFilters: Boolean
@@ -119,12 +127,13 @@ class ExploreViewModel(
             ExploreRequests.genre.collect { id -> if (id != null) takeGenreRequest() }
         }
         viewModelScope.launch {
-            ContentPrefs.adult.collect { adult ->
-                val changed = _state.value.adult != adult
-                _state.update {
-                    it.copy(adult = adult, selectedGenres = if (adult) it.selectedGenres else it.selectedGenres.filterTo(HashSet()) { id -> it.genres.none { g -> g.id == id && g.adult } })
-                }
-                if (changed) reload()
+            combine(ContentPrefs.adult, ContentPrefs.showAdult) { adult, show -> adult to (adult && show) }.collect { (adult, show) ->
+                val previous = _state.value
+                if (previous.adult == adult && previous.showAdult == show) return@collect
+                val wasShowing = previous.adultNow
+                _state.update { it.withAdult(adult, show) }
+                // Solo hace falta recargar si cambia lo que se ve.
+                if (wasShowing != _state.value.adultNow || previous.source != _state.value.source) reload()
             }
         }
         viewModelScope.launch {
@@ -132,19 +141,20 @@ class ExploreViewModel(
                 val previous = _state.value
                 // Con extensiones, por defecto se busca en todas las fuentes a la vez.
                 val source = when {
-                    previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
-                    previous.sources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX &&
+                    previous.allSources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX &&
                         previous.selectedGenres.isEmpty() -> SOURCE_ALL
+                    previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
                     sources.isEmpty() && previous.source == SOURCE_ALL -> SOURCE_MANGADEX
                     else -> previous.source
                 }
-                _state.update { it.copy(sources = sources, source = source) }
+                _state.update { it.copy(allSources = sources, source = source).withAdult(it.adult, it.showAdult) }
+                val now = _state.value
                 // "Todas las fuentes" cambia si se instalan o quitan fuentes.
-                val sourcesChanged = previous.sources.map { it.id } != sources.map { it.id }
+                val sourcesChanged = previous.sources.map { it.id } != now.sources.map { it.id }
                 when {
-                    source != previous.source -> reload()
+                    now.source != previous.source -> reload()
                     // Al instalar muchas de golpe llegan cambios seguidos: se espera a que terminen.
-                    source == SOURCE_ALL && sourcesChanged -> reload(debounceMs = 1500)
+                    now.source == SOURCE_ALL && sourcesChanged -> reload(debounceMs = 1500)
                 }
             }
         }
@@ -168,6 +178,37 @@ class ExploreViewModel(
         }
         reload()
         return true
+    }
+
+    /** Botón "+18" de Explorar. */
+    fun toggleAdult() {
+        if (!ContentPrefs.adult.value) return
+        ContentPrefs.showAdult.value = !ContentPrefs.showAdult.value
+    }
+
+    /**
+     * Aplica el permiso +18 y el botón: qué fuentes y géneros se ven. Si la fuente elegida
+     * era +18 y se apaga el botón, se pasa a "Todas las fuentes".
+     */
+    private fun ExploreState.withAdult(adult: Boolean, show: Boolean): ExploreState {
+        val now = adult && show
+        val visible = if (now) allSources else allSources.filterNot { it.adult }
+        val newSource = when {
+            source == SOURCE_MANGADEX || source == SOURCE_ALL -> source
+            visible.any { it.id == source } -> source
+            visible.isNotEmpty() -> SOURCE_ALL
+            else -> SOURCE_MANGADEX
+        }
+        val adultGenres = genres.filter { it.adult }.mapTo(HashSet()) { it.id }
+        return copy(
+            adult = adult,
+            showAdult = now,
+            sources = visible,
+            source = newSource,
+            selectedGenres = if (now) selectedGenres else selectedGenres - adultGenres,
+            extFilters = if (newSource == source) extFilters else null,
+            filtersApplied = if (newSource == source) filtersApplied else false,
+        )
     }
 
     fun onSourceChange(source: Long) {
@@ -328,7 +369,7 @@ class ExploreViewModel(
             s.order == SortOrder.LATEST -> repository.extensions.latest(s.source, page)
             else -> repository.extensions.popular(s.source, page)
         }
-        val items = result.items.filter { it.id !in known }
+        val items = result.items.filter { it.id !in known }.rankedFor(s.query) { it }
         return Batch(items.map { it to null }, offset + 1, result.hasNextPage && result.items.isNotEmpty())
     }
 
@@ -400,7 +441,8 @@ class ExploreViewModel(
             }
             caption?.let { manga.id to it }
         }.toMap()
-        Batch(merged.values.toList(), 0, hasMore = false, captions = captions)
+        // Lo que mejor coincide con lo escrito va primero, venga de la fuente que venga.
+        Batch(merged.values.toList().rankedFor(query) { it.first }, 0, hasMore = false, captions = captions)
     }
 
     /**
@@ -485,7 +527,7 @@ class ExploreViewModel(
             repository.filterReadable(page.items.filter { seen.add(it.id) }, showIncomplete).let(collected::addAll)
             pages++
         } while (more && collected.size < MIN_BATCH && pages < MAX_PAGES_PER_BATCH)
-        return Batch(collected, next, more)
+        return Batch(collected.rankedFor(s.query) { it.first }, next, more)
     }
 
     private fun List<Pair<Manga, Readability?>>.readableMap(): Map<String, Readability> =
@@ -516,8 +558,39 @@ fun Throwable.toUserMessage(): String = when (this) {
     else -> message ?: "Ocurrió un error inesperado."
 }
 
+/**
+ * Qué tan bien coincide una obra con lo buscado (0 = mejor): título idéntico, que empieza
+ * igual, que lo contiene, que tiene todas las palabras, o nada de eso. Mira también los
+ * títulos alternativos (en otros idiomas).
+ */
+fun matchScore(manga: Manga, query: String): Int {
+    val q = normalizeTitle(query)
+    if (q.isEmpty()) return 4
+    val words = query.lowercase().split(SPACES).map(::normalizeTitle).filter { it.isNotEmpty() }
+    return (listOf(manga.title) + manga.altTitles).minOf { title ->
+        val t = normalizeTitle(title)
+        when {
+            t == q -> 0
+            t.startsWith(q) -> 1
+            q in t -> 2
+            words.isNotEmpty() && words.all { it in t } -> 3
+            else -> 4
+        }
+    }
+}
+
+/** Ordena por coincidencia con lo buscado, manteniendo el orden original entre iguales. */
+fun <T> List<T>.rankedFor(query: String, manga: (T) -> Manga): List<T> {
+    if (query.isBlank() || size < 2) return this
+    // Cada puntuación se calcula una sola vez; sortedBy es estable (mantiene el orden entre iguales).
+    return map { it to matchScore(manga(it), query) }.sortedBy { it.second }.map { it.first }
+}
+
 /** Título para comparar obras entre fuentes: sin tildes, signos ni mayúsculas. */
 fun normalizeTitle(title: String): String =
     Normalizer.normalize(title.lowercase(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{Mn}+"), "")
+        .replace(ACCENT_MARKS, "")
         .filter { it.isLetterOrDigit() }
+
+private val ACCENT_MARKS = Regex("\\p{Mn}+")
+private val SPACES = Regex("\\s+")

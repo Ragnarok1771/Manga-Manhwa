@@ -80,6 +80,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShowIncomplete(enabled: Boolean) = edit { it[Keys.showIncomplete] = enabled }
     suspend fun setAdultContent(enabled: Boolean) {
         ContentPrefs.adult.value = enabled
+        if (!enabled) ContentPrefs.showAdult.value = false
         edit { it[Keys.adultContent] = enabled }
     }
     suspend fun setAutoBackupHours(hours: Int) = edit { it[Keys.autoBackupHours] = hours.toString() }

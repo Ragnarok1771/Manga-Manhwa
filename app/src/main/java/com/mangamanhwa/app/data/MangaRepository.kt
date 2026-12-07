@@ -201,7 +201,8 @@ class MangaRepository(
         val latestByManga = LinkedHashMap<String, RecentChapter>()
         recent.forEach { latestByManga.putIfAbsent(it.mangaId, it) }
         val ids = latestByManga.keys.toList().take(100)
-        val popular = api.getMangaBatch(ids, byPopularity = true).filter { it.originalLanguage in ASIAN_ORIGINS }
+        // Inicio nunca muestra contenido para adultos (se ve en la calle, en el autobús...).
+        val popular = api.getMangaBatch(ids, byPopularity = true, ratings = ContentPrefs.SAFE_RATINGS).filter { it.originalLanguage in ASIAN_ORIGINS }
         popular.forEach { mangaCache.putIfAbsent(it.id, it) }
         // Destacados: solo obras para todo público, variadas y distintas cada día.
         val safe = runCatching { api.getMangaBatch(ids, byPopularity = true, ratings = listOf("safe")) }
@@ -245,10 +246,10 @@ class MangaRepository(
                     .associateBy { genreKey(it.name) }
                 val top = counts.entries.sortedByDescending { it.value }.mapNotNull { all[it.key] }.take(3)
                 if (top.isEmpty()) {
-                    api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, 0, limit = 40).items
+                    api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, 0, limit = 40, ratings = ContentPrefs.SAFE_RATINGS).items
                 } else {
                     val keys = top.mapTo(HashSet()) { genreKey(it.name) }
-                    api.searchManga("", top.map { it.id }, ComicKind.ALL, SortOrder.POPULAR, 0, limit = 60, anyGenre = true)
+                    api.searchManga("", top.map { it.id }, ComicKind.ALL, SortOrder.POPULAR, 0, limit = 60, anyGenre = true, ratings = ContentPrefs.SAFE_RATINGS)
                         .items
                         // Primero las que comparten más géneros con lo que lees (el orden es estable).
                         .sortedByDescending { m -> m.genres.count { genreKey(it) in keys } }
@@ -258,7 +259,7 @@ class MangaRepository(
                 // Bien valoradas pero con pocos seguidores (sin datos de seguidores: se descartan).
                 val gems = mutableListOf<Manga>()
                 for (offset in listOf(0, 100)) {
-                    val rated = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, offset, limit = 100).items
+                    val rated = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.RATING, offset, limit = 100, ratings = ContentPrefs.SAFE_RATINGS).items
                     val follows = runCatching { api.getFollows(rated.map { it.id }) }.getOrDefault(emptyMap())
                     gems += rated.filter { (follows[it.id] ?: Int.MAX_VALUE) in 300..25_000 && it.id !in owned }
                     if (gems.size >= DISCOVER_CHECK || rated.size < 100) break
@@ -269,13 +270,13 @@ class MangaRepository(
                 // MangaDex exige la fecha completa con segundos ("2026-08-07T00:00:00").
                 val since = java.time.LocalDate.now().minusMonths(4).atStartOfDay()
                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-                api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40, createdSince = since).items
+                api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40, createdSince = since, ratings = ContentPrefs.SAFE_RATINGS).items
             }
             Discovery.SURPRISE -> {
                 val random = java.util.Random(seed.toLong() * 7919 + java.time.LocalDate.now().toEpochDay())
-                val page = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, random.nextInt(600), limit = 40)
+                val page = api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, random.nextInt(600), limit = 40, ratings = ContentPrefs.SAFE_RATINGS)
                 // Por si hubiera menos obras de las que se pensaba: entonces se empieza por el principio.
-                page.items.ifEmpty { api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40).items }
+                page.items.ifEmpty { api.searchManga("", emptyList(), ComicKind.ALL, SortOrder.POPULAR, 0, limit = 40, ratings = ContentPrefs.SAFE_RATINGS).items }
                     .shuffled(random)
             }
         }
