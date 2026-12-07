@@ -104,6 +104,44 @@ class ScreenshotTour {
         tab("Biblioteca")
         settle(6000)
         shot("1_biblioteca")
+        rule.onNodeWithText("Gestionar lista").performClick()
+        settle(800)
+        rule.onNodeWithText("Todas").performClick()
+        settle(1000)
+        shot("1_biblioteca_gestionar")
+        rule.onNodeWithContentDescription("Terminar").performClick()
+        settle(800)
+
+        // Actividad simulada de los últimos meses para ver el mapa de actividad y las estadísticas.
+        runBlocking {
+            val stats = container.database.statsDao()
+            val random = java.util.Random(7)
+            val today = java.time.LocalDate.now()
+            for (daysAgo in 0..150) {
+                if (random.nextInt(10) < 4) continue
+                val day = today.minusDays(daysAgo.toLong())
+                val chapters = listOf(1, 2, 4, 8, 15, 40)[random.nextInt(6)]
+                repeat(chapters) { n ->
+                    val at = day.atTime(20, n % 60).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    stats.upsertRead(com.mangamanhwa.app.data.local.ChapterReadEntity("demo_${daysAgo}_$n", "demo", at))
+                }
+                stats.ensureDay(day.toEpochDay())
+                stats.addToDay(day.toEpochDay(), chapters * 4 * 60_000L)
+            }
+        }
+        rule.onNodeWithText("Historial").performClick()
+        settle(1500)
+        shot("1_historial_vacio")
+        rule.onNodeWithText("Resumen").performClick()
+        settle(2500)
+        shot("1d_resumen")
+        rule.onRoot().performTouchInput { swipeUp(startY = bottom * 0.85f, endY = bottom * 0.2f) }
+        settle(1500)
+        shot("1e_resumen_abajo")
+        rule.onNodeWithText("Descargas").performClick()
+        settle(1500)
+        shot("1f_descargas")
+        libraryFirstPage()
 
         tab("Calendario")
         settle(8000)
@@ -171,6 +209,23 @@ class ScreenshotTour {
         tab("Inicio")
         settle(4000)
         shot("11_inicio_con_lecturas")
+
+        tab("Biblioteca")
+        settle(1500)
+        rule.onNodeWithText("Historial").performClick()
+        settle(3000)
+        shot("12_historial")
+        libraryFirstPage()
+        settle(3000)
+        shot("13_biblioteca_con_progreso")
+    }
+
+    /** Vuelve a la primera pestaña de la biblioteca (pasando por "Historial" y deslizando). */
+    private fun libraryFirstPage() {
+        rule.onNodeWithText("Historial").performClick()
+        settle(1200)
+        rule.onRoot().performTouchInput { swipeRight(startX = width * 0.1f, endX = width * 0.9f) }
+        settle(1500)
     }
 
     /** Obras con capítulos en español publicados en los últimos días. */
@@ -195,7 +250,8 @@ class ScreenshotTour {
         runBlocking { container.repository.setStatus(manga, ReadingStatus.READING) }
         tab("Biblioteca")
         settle(1500)
-        // La obra está en "Leyendo" (la primera pestaña).
+        libraryFirstPage()
+        // La obra está en "Leyendo" (la primera sección).
         rule.onAllNodesWithText(manga.title).onFirst().performClick()
         settle(1500)
     }

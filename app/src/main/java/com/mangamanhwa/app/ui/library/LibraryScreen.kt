@@ -1,140 +1,571 @@
 package com.mangamanhwa.app.ui.library
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import com.mangamanhwa.app.data.MangaRepository
+import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.kindOf
-import com.mangamanhwa.app.data.local.LibraryEntity
-import com.mangamanhwa.app.ui.components.MangaCoverCard
 import com.mangamanhwa.app.ui.components.MessageBox
+import com.mangamanhwa.app.ui.components.NewBadgeColor
 import com.mangamanhwa.app.ui.components.newBadgeText
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.mangamanhwa.app.ui.components.statusColor
 import kotlinx.coroutines.launch
 
-class LibraryViewModel(private val repository: MangaRepository) : ViewModel() {
-    /** Obras agrupadas por estado de lectura; las que tienen capítulos nuevos van primero. */
-    val byStatus: StateFlow<Map<ReadingStatus, List<LibraryEntity>>> = repository.observeLibrary()
-        .map { list ->
-            list.sortedWith(compareByDescending<LibraryEntity> { it.newCount > 0 }.thenByDescending { it.updatedAt })
-                .groupBy { ReadingStatus.from(it.status) }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
-
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
-
-    /** Busca capítulos nuevos ahora mismo (deslizando hacia abajo). */
-    fun refresh() {
-        if (_refreshing.value) return
-        viewModelScope.launch {
-            _refreshing.value = true
-            runCatching { repository.checkUpdates() }
-            _refreshing.value = false
-        }
-    }
-}
+private val TABS = listOf("Biblioteca", "Historial", "Descargas", "Resumen")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenManga: (String) -> Unit,
+    /** Abre el lector; advance = si ese capítulo ya está leído, pasar al siguiente. */
+    onRead: (mangaId: String, chapterId: String, advance: Boolean) -> Unit,
 ) {
-    val byStatus by viewModel.byStatus.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
-    val tabs = ReadingStatus.entries
-    val pagerState = rememberPagerState { tabs.size }
+    val pagerState = rememberPagerState { TABS.size }
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(
-            selectedTabIndex = pagerState.currentPage,
-            edgePadding = 12.dp,
-        ) {
-            tabs.forEachIndexed { index, status ->
-                val items = byStatus[status].orEmpty()
-                val withNews = items.count { it.newCount > 0 }
+        PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+            TABS.forEachIndexed { index, label ->
                 Tab(
                     selected = pagerState.currentPage == index,
                     onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                    text = {
-                        Text(
-                            when {
-                                items.isEmpty() -> status.label
-                                withNews > 0 -> "${status.label} (${items.size}) •"
-                                else -> "${status.label} (${items.size})"
-                            },
-                        )
-                    },
+                    text = { Text(label, maxLines = 1) },
                 )
             }
         }
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            when (page) {
+                0 -> LibraryTab(viewModel, onOpenManga, onRead)
+                1 -> HistoryTab(viewModel, onOpenManga, onRead)
+                2 -> DownloadsTab()
+                else -> StatsTab(viewModel)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Biblioteca
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryTab(
+    viewModel: LibraryViewModel,
+    onOpenManga: (String) -> Unit,
+    onRead: (String, String, Boolean) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val collapsed = remember { mutableStateListOf<ReadingStatus>() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val selecting = selection != null
+    BackHandler(enabled = selecting) { viewModel.endSelection() }
+
+    Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
         ) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                val items = byStatus[tabs[page]].orEmpty()
-                if (items.isEmpty()) {
-                    // Desplazable para que también funcione "deslizar para actualizar".
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 150.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (selecting) 96.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+                    SearchField(state.filters.query, viewModel::setQuery)
+                }
+                item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        DropdownChip(
+                            label = state.filters.status?.label ?: "Todos los estados",
+                            selected = state.filters.status != null,
+                            options = listOf<ReadingStatus?>(null) + state.order,
+                            optionLabel = { it?.label ?: "Todos los estados" },
+                            onSelect = viewModel::setStatusFilter,
+                        )
+                        DropdownChip(
+                            label = state.filters.kind.label,
+                            selected = state.filters.kind != KindFilter.ALL,
+                            options = KindFilter.entries,
+                            optionLabel = { it.label },
+                            onSelect = viewModel::setKind,
+                        )
+                        DropdownChip(
+                            label = state.filters.sort.label,
+                            selected = false,
+                            options = LibrarySort.entries,
+                            optionLabel = { it.label },
+                            onSelect = viewModel::setSort,
+                        )
+                    }
+                }
+                item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when (state.resultCount) {
+                                1 -> "1 resultado"
+                                else -> "${state.resultCount} resultados"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!selecting && state.totalInLibrary > 0) {
+                            TextButton(onClick = { viewModel.startSelection() }) { Text("Gestionar lista") }
+                        }
+                    }
+                }
+
+                if (state.loaded && state.sections.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         MessageBox(
-                            if (byStatus.isEmpty()) {
+                            if (state.totalInLibrary == 0) {
                                 "Tu biblioteca está vacía.\nBusca algo en Explorar y añádelo."
                             } else {
-                                "No hay nada en \"${tabs[page].label}\"."
+                                "No hay obras con estos filtros."
+                            },
+                            icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                            modifier = Modifier.height(320.dp),
+                        )
+                    }
+                }
+
+                state.sections.forEach { section ->
+                    val isCollapsed = section.status in collapsed
+                    item(key = "header_${section.status.name}", span = { GridItemSpan(maxLineSpan) }) {
+                        SectionHeader(
+                            status = section.status,
+                            count = section.items.size,
+                            collapsed = isCollapsed,
+                            onToggle = {
+                                if (isCollapsed) collapsed.remove(section.status) else collapsed.add(section.status)
                             },
                         )
                     }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 110.dp),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(items, key = { it.mangaId }) { entry ->
-                            MangaCoverCard(
-                                title = entry.title,
-                                coverUrl = entry.coverUrl,
-                                badge = kindOf(entry.originalLanguage),
-                                highlight = newBadgeText(entry.newCount),
-                                onClick = { onOpenManga(entry.mangaId) },
+                    if (!isCollapsed) {
+                        items(section.items, key = { it.entry.mangaId }) { item ->
+                            val id = item.entry.mangaId
+                            LibraryCard(
+                                item = item,
+                                order = state.order,
+                                selected = selection?.contains(id),
+                                onClick = {
+                                    if (selecting) viewModel.toggleSelected(id) else onOpenManga(id)
+                                },
+                                onLongClick = {
+                                    if (selecting) viewModel.toggleSelected(id) else viewModel.startSelection(id)
+                                },
+                                onContinue = {
+                                    val progress = item.progress
+                                    if (progress != null) onRead(id, progress.chapterId, true) else onOpenManga(id)
+                                },
+                                onStatusChange = { viewModel.setStatus(id, it) },
                             )
                         }
                     }
                 }
             }
         }
+
+        val current = selection
+        if (current != null) {
+            SelectionBar(
+                count = current.size,
+                order = state.order,
+                onSelectAll = viewModel::selectAllVisible,
+                onMove = viewModel::moveSelected,
+                onDelete = { confirmDelete = true },
+                onClose = viewModel::endSelection,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+
+    if (confirmDelete) {
+        val count = selection?.size ?: 0
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (count == 1) "¿Quitar 1 obra?" else "¿Quitar $count obras?") },
+            text = { Text("Se quitarán de la biblioteca. Tu progreso de lectura y el historial se conservan.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    viewModel.deleteSelected()
+                }) { Text("Quitar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+        )
     }
 }
+
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = { Text("Buscar en tu biblioteca") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Borrar búsqueda") }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(28.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+internal fun <T> DropdownChip(
+    label: String,
+    selected: Boolean,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected,
+            onClick = { expanded = true },
+            label = { Text(label, maxLines = 1) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(status: ReadingStatus, count: Int, collapsed: Boolean, onToggle: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(top = 8.dp, bottom = 2.dp),
+    ) {
+        Box(
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(statusColor(status)),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(status.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(10.dp)) {
+            Text(
+                count.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Icon(
+            if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+            contentDescription = if (collapsed) "Mostrar ${status.label}" else "Ocultar ${status.label}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun LibraryCard(
+    item: LibraryItem,
+    order: List<ReadingStatus>,
+    /** null = no se está gestionando la lista. */
+    selected: Boolean?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onContinue: () -> Unit,
+    onStatusChange: (ReadingStatus) -> Unit,
+) {
+    val entry = item.entry
+    Column(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.7f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            AsyncImage(
+                model = entry.coverUrl,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+            ) {
+                kindOf(entry.originalLanguage)?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
+                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, Color.Black) }
+            }
+            if (selected != null) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.15f)),
+                )
+                Icon(
+                    if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (selected) "Seleccionada" else "Sin seleccionar",
+                    tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                        .padding(2.dp),
+                )
+            }
+        }
+        Text(
+            entry.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
+            item.progressText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (selected == null) {
+            Text(
+                if (item.progress != null) "Continuar leyendo ›" else "Empezar a leer ›",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onContinue)
+                    .padding(vertical = 6.dp),
+            )
+            StatusDropdown(item.status, order, onStatusChange)
+        }
+    }
+}
+
+@Composable
+private fun StatusDropdown(status: ReadingStatus, order: List<ReadingStatus>, onChange: (ReadingStatus) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor(status)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(status.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Cambiar estado")
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            order.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label, fontWeight = if (option == status) FontWeight.Bold else null) },
+                    leadingIcon = {
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(statusColor(option)),
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        if (option != status) onChange(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionBar(
+    count: Int,
+    order: List<ReadingStatus>,
+    onSelectAll: () -> Unit,
+    onMove: (ReadingStatus) -> Unit,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var moveMenu by remember { mutableStateOf(false) }
+    Surface(
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        ) {
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Terminar") }
+            Text(
+                if (count == 1) "1 seleccionada" else "$count seleccionadas",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onSelectAll) { Text("Todas") }
+            Box {
+                TextButton(onClick = { moveMenu = true }, enabled = count > 0) { Text("Mover") }
+                DropdownMenu(expanded = moveMenu, onDismissRequest = { moveMenu = false }) {
+                    order.forEach { status ->
+                        DropdownMenuItem(
+                            text = { Text(status.label) },
+                            onClick = {
+                                moveMenu = false
+                                onMove(status)
+                            },
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onDelete, enabled = count > 0) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Quitar de la biblioteca")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Pill(text: String, background: Color, content: Color) {
+    Surface(color = background, shape = RoundedCornerShape(6.dp), shadowElevation = 2.dp) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = content,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Descargas
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun DownloadsTab() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        MessageBox(
+            "Aquí verás tus descargas, de la A a la Z, con cuántos capítulos tienes de cada obra y cuánto ocupan.\n\n" +
+                "Las descargas llegan en la próxima actualización.",
+            icon = Icons.Outlined.Download,
+            modifier = Modifier.height(420.dp),
+        )
+    }
+}
+

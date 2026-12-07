@@ -32,7 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import coil3.compose.AsyncImage
+import com.mangamanhwa.app.data.ReadingStatus
 
 /** Portada con el título superpuesto, como en las apps de manga habituales. */
 @Composable
@@ -146,6 +148,7 @@ fun MessageBox(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    icon: ImageVector = Icons.Outlined.CloudOff,
 ) {
     Column(
         modifier = modifier
@@ -155,7 +158,7 @@ fun MessageBox(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            Icons.Outlined.CloudOff,
+            icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -173,3 +176,12 @@ fun MessageBox(
 }
 
 val GridPadding = PaddingValues(12.dp)
+
+/** Color de cada estado de lectura (puntos de las secciones y del selector). */
+fun statusColor(status: ReadingStatus): Color = when (status) {
+    ReadingStatus.READING -> Color(0xFF4CAF50)
+    ReadingStatus.PAUSED -> Color(0xFFFFB300)
+    ReadingStatus.PLANNED -> Color(0xFF42A5F5)
+    ReadingStatus.COMPLETED -> Color(0xFFAB47BC)
+    ReadingStatus.DROPPED -> Color(0xFFEF5350)
+}

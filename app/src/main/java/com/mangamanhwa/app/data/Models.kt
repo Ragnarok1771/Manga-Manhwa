@@ -58,13 +58,22 @@ data class Chapter(
 enum class ReadingStatus(val label: String) {
     READING("Leyendo"),
     PLANNED("Plan para leer"),
-    COMPLETED("Terminado"),
+    COMPLETED("Completado"),
     PAUSED("Pausado"),
     DROPPED("Abandonado");
 
     companion object {
         fun from(name: String?): ReadingStatus =
             entries.firstOrNull { it.name == name } ?: PLANNED
+
+        /** Orden por defecto de las secciones de la biblioteca. */
+        val DEFAULT_ORDER = listOf(READING, PAUSED, PLANNED, COMPLETED, DROPPED)
+
+        /** Lee un orden guardado ("READING,PAUSED,..."); completa lo que falte con el orden por defecto. */
+        fun parseOrder(saved: String?): List<ReadingStatus> {
+            val parsed = saved.orEmpty().split(',').mapNotNull { n -> entries.firstOrNull { it.name == n.trim() } }.distinct()
+            return parsed + DEFAULT_ORDER.filter { it !in parsed }
+        }
     }
 }
 

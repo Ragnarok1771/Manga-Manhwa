@@ -8,7 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import com.mangamanhwa.app.BuildConfig
 import com.mangamanhwa.app.data.ReaderMode
+import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.Settings
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.ui.update.UpdateViewModel
@@ -96,6 +102,34 @@ fun SettingsScreen(
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Section("Biblioteca")
+        var orderDialog by remember { mutableStateOf(false) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { orderDialog = true }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Orden de las secciones")
+                Text(
+                    settings.statusOrder.joinToString(" · ") { it.label },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
+        if (orderDialog) {
+            StatusOrderDialog(
+                initial = settings.statusOrder,
+                onDismiss = { orderDialog = false },
+                onSave = {
+                    orderDialog = false
+                    scope.launch { settingsRepository.setStatusOrder(it) }
+                },
+            )
+        }
         SwitchRow(
             title = "Avisar de capítulos nuevos",
             subtitle = "Revisa cada 6 horas tu biblioteca y envía una notificación si hay capítulos nuevos.",
@@ -195,6 +229,43 @@ fun SettingsScreen(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         )
     }
+}
+
+/** Elegir en qué orden salen las secciones de la biblioteca (Leyendo, Pausado, ...). */
+@Composable
+private fun StatusOrderDialog(
+    initial: List<ReadingStatus>,
+    onDismiss: () -> Unit,
+    onSave: (List<ReadingStatus>) -> Unit,
+) {
+    var order by remember { mutableStateOf(initial) }
+    fun move(from: Int, to: Int) {
+        if (to !in order.indices) return
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Orden de las secciones") },
+        text = {
+            Column {
+                order.forEachIndexed { index, status ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${index + 1}.", modifier = Modifier.padding(end = 8.dp))
+                        Text(status.label, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { move(index, index - 1) }, enabled = index > 0) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Subir ${status.label}")
+                        }
+                        IconButton(onClick = { move(index, index + 1) }, enabled = index < order.lastIndex) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Bajar ${status.label}")
+                        }
+                    }
+                }
+                TextButton(onClick = { order = ReadingStatus.DEFAULT_ORDER }) { Text("Restablecer") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(order) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable

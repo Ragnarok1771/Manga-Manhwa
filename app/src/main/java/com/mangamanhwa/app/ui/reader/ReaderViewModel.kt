@@ -3,6 +3,7 @@ package com.mangamanhwa.app.ui.reader
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReaderMode
 import com.mangamanhwa.app.data.SettingsRepository
@@ -37,12 +38,20 @@ class ReaderViewModel(
     initialChapterId: String,
     private val repository: MangaRepository,
     private val settings: SettingsRepository,
+    /** Si el capítulo ya estaba leído, abrir el siguiente ("Continuar leyendo" desde la biblioteca). */
+    private val advanceIfRead: Boolean = false,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = _state.asStateFlow()
 
     private var chapters: List<Chapter> = emptyList()
+    private var manga: Manga? = null
     private var originalLanguage: String? = null
+    private var firstOpen = true
+
+    // Tiempo de lectura: se cuenta el tiempo entre cambios de página, con un tope por si se deja el móvil.
+    private var activeSince: Long? = null
+    private var pendingMillis = 0L
     private var loadJob: Job? = null
     private var requestedChapterId: String = initialChapterId
 
@@ -57,17 +66,25 @@ class ReaderViewModel(
             _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
             try {
                 if (chapters.isEmpty()) {
-                    val manga = repository.manga(mangaId)
-                    originalLanguage = manga.originalLanguage
-                    _state.update { it.copy(mangaTitle = manga.title) }
+                    val loaded = repository.manga(mangaId)
+                    manga = loaded
+                    originalLanguage = loaded.originalLanguage
+                    _state.update { it.copy(mangaTitle = loaded.title) }
                     chapters = repository.chapters(mangaId)
                 }
-                val chapter = chapters.firstOrNull { it.id == chapterId }
+                var chapter = chapters.firstOrNull { it.id == chapterId }
                     ?: error("No se encontró el capítulo.")
+                if (firstOpen && advanceIfRead && repository.progress(chapter.id)?.completed == true) {
+                    Chapters.next(chapters, chapter)?.let {
+                        chapter = it
+                        requestedChapterId = it.id
+                    }
+                }
+                firstOpen = false
                 val userSettings = settings.current()
                 val selected = settings.mangaReaderMode(mangaId) ?: userSettings.readerMode
-                val pages = repository.pageUrls(chapterId, userSettings.dataSaver)
-                val saved = repository.progress(chapterId)
+                val pages = repository.pageUrls(chapter.id, userSettings.dataSaver)
+                val saved = repository.progress(chapter.id)
                 val start = if (saved != null && !saved.completed) saved.lastPage.coerceIn(0, pages.lastIndex) else 0
                 _state.update {
                     it.copy(
@@ -82,7 +99,8 @@ class ReaderViewModel(
                         loading = false,
                     )
                 }
-                repository.saveProgress(chapter, start, pages.size)
+                markActive()
+                repository.saveProgress(chapter, start, pages.size, manga)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -100,12 +118,53 @@ class ReaderViewModel(
         if (s.pages.isEmpty() || page == s.currentPage) return
         val clamped = page.coerceIn(0, s.pages.lastIndex)
         _state.update { it.copy(currentPage = clamped) }
-        viewModelScope.launch { repository.saveProgress(chapter, clamped, s.pages.size) }
+        markActive()
+        viewModelScope.launch { repository.saveProgress(chapter, clamped, s.pages.size, manga) }
+    }
+
+    /** La pantalla vuelve a verse: empieza a contar desde ahora. */
+    fun onResume() {
+        activeSince = System.currentTimeMillis()
+    }
+
+    /** La pantalla deja de verse: guarda el tiempo leído. */
+    fun onPause() {
+        markActive()
+        activeSince = null
+        flushReadingTime()
+    }
+
+    private fun markActive() {
+        val now = System.currentTimeMillis()
+        activeSince?.let { pendingMillis += (now - it).coerceIn(0, MAX_IDLE_MS) }
+        activeSince = now
+        if (pendingMillis >= FLUSH_EVERY_MS) flushReadingTime()
+    }
+
+    private fun flushReadingTime() {
+        val millis = pendingMillis
+        if (millis <= 0) return
+        pendingMillis = 0
+        // Fuera de viewModelScope: también debe guardarse al cerrar el lector.
+        timeScope.launch { repository.addReadingTime(millis) }
+    }
+
+    override fun onCleared() {
+        markActive()
+        flushReadingTime()
+        super.onCleared()
     }
 
     fun setMode(mode: ReaderMode) {
         _state.update { it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage) }
         viewModelScope.launch { settings.setMangaReaderMode(mangaId, mode) }
+    }
+
+    private companion object {
+        /** Tope por intervalo entre páginas (3 min): si se deja el móvil encendido no cuenta todo. */
+        const val MAX_IDLE_MS = 3 * 60_000L
+        const val FLUSH_EVERY_MS = 60_000L
+        val timeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     }
 
     private fun resolve(mode: ReaderMode): ReaderMode = when (mode) {

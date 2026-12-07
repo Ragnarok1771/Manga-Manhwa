@@ -92,7 +92,10 @@ class DetailViewModel(
         viewModelScope.launch {
             remote.update { it.copy(error = null, loading = it.manga == null) }
             runCatching { repository.manga(mangaId, refresh) }
-                .onSuccess { manga -> remote.update { it.copy(manga = manga, loading = false) } }
+                .onSuccess { manga ->
+                    remote.update { it.copy(manga = manga, loading = false) }
+                    runCatching { repository.rememberGenres(manga) }
+                }
                 .onFailure { e -> remote.update { it.copy(loading = false, error = e.toUserMessage()) } }
         }
         viewModelScope.launch {

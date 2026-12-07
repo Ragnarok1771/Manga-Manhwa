@@ -20,6 +20,8 @@ data class Settings(
     val notifyNewChapters: Boolean = true,
     /** Mostrar obras a las que les faltan muchos capítulos en español (p. ej. solo quedan del 115 al 122). */
     val showIncomplete: Boolean = false,
+    /** Orden de las secciones de la biblioteca. */
+    val statusOrder: List<ReadingStatus> = ReadingStatus.DEFAULT_ORDER,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -30,6 +32,7 @@ class SettingsRepository(private val context: Context) {
         val skippedVersion = stringPreferencesKey("skipped_version")
         val notifyNewChapters = booleanPreferencesKey("notify_new_chapters")
         val showIncomplete = booleanPreferencesKey("show_incomplete")
+        val statusOrder = stringPreferencesKey("status_order")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -44,6 +47,7 @@ class SettingsRepository(private val context: Context) {
         skippedVersion = this[Keys.skippedVersion],
         notifyNewChapters = this[Keys.notifyNewChapters] ?: true,
         showIncomplete = this[Keys.showIncomplete] ?: false,
+        statusOrder = ReadingStatus.parseOrder(this[Keys.statusOrder]),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -51,6 +55,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCheckUpdates(enabled: Boolean) = edit { it[Keys.checkUpdates] = enabled }
     suspend fun setNotifyNewChapters(enabled: Boolean) = edit { it[Keys.notifyNewChapters] = enabled }
     suspend fun setShowIncomplete(enabled: Boolean) = edit { it[Keys.showIncomplete] = enabled }
+    suspend fun setStatusOrder(order: List<ReadingStatus>) =
+        edit { it[Keys.statusOrder] = order.joinToString(",") { s -> s.name } }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

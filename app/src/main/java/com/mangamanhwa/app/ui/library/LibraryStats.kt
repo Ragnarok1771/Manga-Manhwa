@@ -1,0 +1,142 @@
+package com.mangamanhwa.app.ui.library
+
+import com.mangamanhwa.app.data.ReadingStats
+import com.mangamanhwa.app.data.ReadingStatus
+import com.mangamanhwa.app.data.kindOf
+import com.mangamanhwa.app.data.local.LibraryEntity
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Lo que muestra la pestaña "Resumen". */
+data class StatsSummary(
+    val totalWorks: Int = 0,
+    val byStatus: List<Pair<ReadingStatus, Int>> = emptyList(),
+    val byKind: List<Pair<String, Int>> = emptyList(),
+    val topGenres: List<Pair<String, Int>> = emptyList(),
+    val completedChapters: Int = 0,
+    val readingMillis: Long = 0,
+    /** Días distintos en los que se leyó algo. */
+    val readingDays: Int = 0,
+    /** Días desde que se instaló Shiori. */
+    val daysWithApp: Int? = null,
+    /** De las obras empezadas, qué porcentaje se terminó (null si aún no hay ninguna empezada). */
+    val completionRate: Int? = null,
+    val currentStreak: Int = 0,
+    val bestStreak: Int = 0,
+    val chaptersThisWeek: Int = 0,
+    val chaptersThisMonth: Int = 0,
+    /** Capítulos terminados cada día. */
+    val chaptersByDay: Map<LocalDate, Int> = emptyMap(),
+    /** Tiempo leído cada día (ms). */
+    val timeByDay: Map<LocalDate, Long> = emptyMap(),
+)
+
+/** 1 de enero de 2024: Shiori no existía antes. */
+private const val MIN_INSTALL_TIME = 1_704_067_200_000L
+
+/** Palabras que las webs usan como "género" pero que son el formato de la obra. */
+private val FORMAT_WORDS = setOf(
+    "manga", "manhwa", "manhua", "webtoon", "webtoons", "long strip", "full color", "a color",
+    "web comic", "oneshot", "one shot", "doujinshi", "novela", "novel", "comic", "cómic",
+)
+
+fun computeStats(
+    library: List<LibraryEntity>,
+    stats: ReadingStats,
+    order: List<ReadingStatus>,
+    installedAt: Long?,
+    today: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): StatsSummary {
+    val statusCounts = library.groupingBy { ReadingStatus.from(it.status) }.eachCount()
+    val kindCounts = library.groupingBy { kindOf(it.originalLanguage) ?: "Otros" }.eachCount()
+    val kindOrder = listOf("Manga", "Manhwa", "Manhua", "Otros")
+
+    // Géneros: se cuenta cada obra una vez por género, sin distinguir mayúsculas.
+    val genreCounts = HashMap<String, Int>()
+    val genreLabel = HashMap<String, String>()
+    library.forEach { entry ->
+        entry.genreList.map { it.trim() }
+            .filter { it.isNotEmpty() && it.lowercase() !in FORMAT_WORDS }
+            .distinctBy { it.lowercase() }
+            .forEach { genre ->
+                val key = genre.lowercase()
+                genreCounts[key] = (genreCounts[key] ?: 0) + 1
+                genreLabel.putIfAbsent(key, genre.replaceFirstChar { it.uppercase() })
+            }
+    }
+
+    val chaptersByDay = stats.readTimes
+        .groupingBy { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        .eachCount()
+    val timeByDay = stats.timeByDay.filterValues { it > 0 }.mapKeys { LocalDate.ofEpochDay(it.key) }
+    val activeDays = (chaptersByDay.keys + timeByDay.keys).toSortedSet()
+
+    // Rachas de días seguidos leyendo. La actual sigue viva si se leyó hoy o ayer.
+    var best = 0
+    var run = 0
+    var previous: LocalDate? = null
+    activeDays.forEach { day ->
+        run = if (previous?.plusDays(1) == day) run + 1 else 1
+        best = maxOf(best, run)
+        previous = day
+    }
+    var current = 0
+    var cursor = if (today in activeDays) today else today.minusDays(1)
+    while (cursor in activeDays) {
+        current++
+        cursor = cursor.minusDays(1)
+    }
+
+    val started = listOf(ReadingStatus.READING, ReadingStatus.PAUSED, ReadingStatus.COMPLETED, ReadingStatus.DROPPED)
+        .sumOf { statusCounts[it] ?: 0 }
+    val completed = statusCounts[ReadingStatus.COMPLETED] ?: 0
+    val weekStart = today.minusDays((today.dayOfWeek.value - 1).toLong())
+
+    return StatsSummary(
+        totalWorks = library.size,
+        byStatus = order.map { it to (statusCounts[it] ?: 0) },
+        byKind = kindOrder.mapNotNull { k -> kindCounts[k]?.let { k to it } },
+        topGenres = genreCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(10)
+            .map { genreLabel.getValue(it.key) to it.value },
+        // Incluye los marcados a mano como leídos (y nunca menos que los leídos en el lector).
+        completedChapters = maxOf(stats.completedChapters, stats.readTimes.size),
+        readingMillis = stats.timeByDay.values.sum(),
+        readingDays = activeDays.size,
+        // Fechas imposibles (0 o anteriores a 2024) = no se sabe.
+        daysWithApp = installedAt?.takeIf { it >= MIN_INSTALL_TIME }?.let {
+            val installed = Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+            (today.toEpochDay() - installed.toEpochDay()).toInt().coerceAtLeast(0) + 1
+        },
+        completionRate = if (started > 0) (completed * 100 + started / 2) / started else null,
+        currentStreak = current,
+        bestStreak = best,
+        chaptersThisWeek = chaptersByDay.filterKeys { !it.isBefore(weekStart) }.values.sum(),
+        chaptersThisMonth = chaptersByDay.filterKeys { it.year == today.year && it.month == today.month }.values.sum(),
+        chaptersByDay = chaptersByDay,
+        timeByDay = timeByDay,
+    )
+}
+
+/** "2 h 15 min", "45 min", "menos de 1 min". */
+fun formatDuration(millis: Long): String {
+    val minutes = millis / 60_000
+    return when {
+        minutes <= 0 -> if (millis > 0) "menos de 1 min" else "0 min"
+        minutes < 60 -> "$minutes min"
+        minutes % 60 == 0L -> "${minutes / 60} h"
+        else -> "${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
+/** Intensidad (0–4) de un día en el mapa de actividad según los capítulos leídos. */
+fun activityLevel(chapters: Int): Int = when {
+    chapters <= 0 -> 0
+    chapters <= 2 -> 1
+    chapters <= 9 -> 2
+    chapters <= 29 -> 3
+    else -> 4
+}

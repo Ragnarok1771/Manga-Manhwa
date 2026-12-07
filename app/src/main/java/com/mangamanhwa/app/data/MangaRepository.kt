@@ -2,6 +2,8 @@ package com.mangamanhwa.app.data
 
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
+import com.mangamanhwa.app.data.local.ChapterReadEntity
+import com.mangamanhwa.app.data.local.HistoryEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.local.ReadabilityEntity
@@ -12,6 +14,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +37,15 @@ data class RecentUpdate(val manga: Manga, val chapterNumber: String?, val publis
 
 /** Lo que muestra la pantalla de Inicio desde MangaDex. */
 data class HomeFeed(val featured: List<Manga>, val updates: List<RecentUpdate>)
+
+/** Todo lo necesario para la pestaña "Resumen" de la biblioteca. */
+data class ReadingStats(
+    val completedChapters: Int,
+    /** Momentos (ms) en que se terminó cada capítulo leído en el lector. */
+    val readTimes: List<Long>,
+    /** Milisegundos leídos por día (días desde 1970). */
+    val timeByDay: Map<Long, Long>,
+)
 
 /** Última lectura de una obra de la biblioteca (sección "Últimos leídos"). */
 data class LastRead(val entry: LibraryEntity, val progress: ChapterProgressEntity)
@@ -203,15 +215,23 @@ class MangaRepository(
 
     fun observeLibraryEntry(mangaId: String): Flow<LibraryEntity?> = db.libraryDao().observe(mangaId)
 
+    /** Último capítulo abierto de cada obra (para "Cap. X · Pág. Y"). */
+    fun observeLatestProgress(): Flow<Map<String, ChapterProgressEntity>> =
+        db.progressDao().observeLatestPerManga().map { list ->
+            list.groupBy { it.mangaId }.mapValues { (_, v) -> v.maxBy { it.updatedAt } }
+        }
+
     suspend fun setStatus(manga: Manga, status: ReadingStatus) {
         val now = System.currentTimeMillis()
         val existing = db.libraryDao().get(manga.id)
+        val genres = manga.genres.joinToString("|")
         val entry = existing?.copy(
             title = manga.title,
             coverUrl = manga.coverUrl,
             originalLanguage = manga.originalLanguage,
             status = status.name,
             updatedAt = now,
+            genres = genres.ifEmpty { existing.genres },
         ) ?: LibraryEntity(
             mangaId = manga.id,
             title = manga.title,
@@ -220,6 +240,7 @@ class MangaRepository(
             status = status.name,
             addedAt = now,
             updatedAt = now,
+            genres = genres,
         )
         db.libraryDao().upsert(entry)
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
@@ -227,6 +248,56 @@ class MangaRepository(
     }
 
     suspend fun removeFromLibrary(mangaId: String) = db.libraryDao().delete(mangaId)
+
+    suspend fun removeFromLibrary(mangaIds: Collection<String>) {
+        mangaIds.chunked(500).forEach { db.libraryDao().deleteAll(it) }
+    }
+
+    suspend fun setStatus(mangaIds: Collection<String>, status: ReadingStatus) {
+        val now = System.currentTimeMillis()
+        mangaIds.chunked(500).forEach { db.libraryDao().setStatus(it, status.name, now) }
+    }
+
+    /** Guarda los géneros de una obra de la biblioteca (al abrir su ficha). */
+    suspend fun rememberGenres(manga: Manga) {
+        if (manga.genres.isEmpty()) return
+        val entry = db.libraryDao().get(manga.id) ?: return
+        val genres = manga.genres.joinToString("|")
+        if (entry.genres != genres) db.libraryDao().setGenres(manga.id, genres)
+    }
+
+    /** Completa los géneros de las obras de MangaDex que se añadieron antes de guardarlos. */
+    suspend fun backfillGenres() {
+        val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && !ExtIds.isExt(it.mangaId) }
+        missing.map { it.mangaId }.chunked(100).forEach { ids ->
+            val found = runCatching { api.getMangaBatch(ids) }.getOrNull() ?: return
+            found.forEach { m -> if (m.genres.isNotEmpty()) db.libraryDao().setGenres(m.id, m.genres.joinToString("|")) }
+        }
+    }
+
+    // ---- Historial y estadísticas ----
+
+    fun observeHistory(): Flow<List<HistoryEntity>> = db.historyDao().observe()
+
+    suspend fun removeHistory(chapterIds: Collection<String>) = chapterIds.forEach { db.historyDao().delete(it) }
+
+    suspend fun clearHistory() = db.historyDao().clear()
+
+    fun observeStats(): Flow<ReadingStats> = combine(
+        db.statsDao().observeCompletedChapters(),
+        db.statsDao().observeReadTimes(),
+        db.statsDao().observeReadingTime(),
+    ) { completed, reads, time ->
+        ReadingStats(completed, reads, time.associate { it.day to it.millis })
+    }
+
+    /** Suma tiempo de lectura al día de hoy. */
+    suspend fun addReadingTime(millis: Long) {
+        if (millis <= 0) return
+        val day = java.time.LocalDate.now().toEpochDay()
+        db.statsDao().ensureDay(day)
+        db.statsDao().addToDay(day, millis)
+    }
 
     /** Quita la etiqueta "NUEVO": el usuario ya ha visto la lista de capítulos. */
     suspend fun markSeen(mangaId: String, latestNumber: Double? = null) {
@@ -287,10 +358,14 @@ class MangaRepository(
 
     suspend fun progress(chapterId: String): ChapterProgressEntity? = db.progressDao().get(chapterId)
 
-    suspend fun saveProgress(chapter: Chapter, page: Int, totalPages: Int) {
+    /** [manga]: la obra que se está leyendo (para el historial y por si hay que añadirla a la biblioteca). */
+    suspend fun saveProgress(chapter: Chapter, page: Int, totalPages: Int, manga: Manga? = null) {
         val previous = db.progressDao().get(chapter.id)
         val reachedEnd = totalPages > 0 && page >= totalPages - 1
         val now = System.currentTimeMillis()
+        if (reachedEnd && db.statsDao().getRead(chapter.id) == null) {
+            db.statsDao().upsertRead(ChapterReadEntity(chapter.id, chapter.mangaId, now))
+        }
         db.progressDao().upsert(
             ChapterProgressEntity(
                 chapterId = chapter.id,
@@ -303,10 +378,26 @@ class MangaRepository(
             ),
         )
         // Al leer, la obra pasa sola a "Leyendo": si no estaba en la biblioteca se añade, y si estaba
-        // en "Plan para leer", "Pausado" o "Abandonado" se mueve. "Terminado" se respeta (relectura).
+        // en "Plan para leer", "Pausado" o "Abandonado" se mueve. "Completado" se respeta (relectura).
         val entry = db.libraryDao().get(chapter.mangaId)
+        val title = manga?.title ?: entry?.title
+        if (title != null) {
+            db.historyDao().upsert(
+                HistoryEntity(
+                    chapterId = chapter.id,
+                    mangaId = chapter.mangaId,
+                    title = title,
+                    coverUrl = manga?.coverUrl ?: entry?.coverUrl,
+                    originalLanguage = manga?.originalLanguage ?: entry?.originalLanguage,
+                    chapterNumber = chapter.number,
+                    lastPage = page,
+                    totalPages = totalPages,
+                    readAt = now,
+                ),
+            )
+        }
         when {
-            entry == null -> runCatching { setStatus(manga(chapter.mangaId), ReadingStatus.READING) }
+            entry == null -> runCatching { setStatus(manga ?: manga(chapter.mangaId), ReadingStatus.READING) }
             entry.status != ReadingStatus.READING.name && entry.status != ReadingStatus.COMPLETED.name ->
                 db.libraryDao().upsert(entry.copy(status = ReadingStatus.READING.name, updatedAt = now))
             else -> db.libraryDao().touch(chapter.mangaId, now)
@@ -330,7 +421,10 @@ class MangaRepository(
                 },
             )
         } else {
-            db.progressDao().deleteAll(chapters.map { it.id })
+            chapters.map { it.id }.chunked(500).forEach { ids ->
+                db.progressDao().deleteAll(ids)
+                db.statsDao().deleteReads(ids)
+            }
         }
     }
 }

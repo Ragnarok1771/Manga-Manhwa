@@ -70,7 +70,7 @@ import kotlinx.serialization.Serializable
 @Serializable object SettingsRoute
 @Serializable object ExtensionsRoute
 @Serializable data class DetailRoute(val mangaId: String)
-@Serializable data class ReaderRoute(val mangaId: String, val chapterId: String)
+@Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val advance: Boolean = false)
 
 private data class TopLevel(
     val route: Any,
@@ -177,8 +177,16 @@ private fun App() {
             }
             composable<LibraryRoute> {
                 LibraryScreen(
-                    viewModel = viewModel { LibraryViewModel(container.repository) },
+                    viewModel = viewModel {
+                        val installedAt = runCatching {
+                            context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+                        }.getOrNull()
+                        LibraryViewModel(container.repository, container.settings, installedAt)
+                    },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onRead = { mangaId, chapterId, advance ->
+                        navController.navigate(ReaderRoute(mangaId, chapterId, advance))
+                    },
                 )
             }
             composable<ExploreRoute> {
@@ -212,7 +220,7 @@ private fun App() {
                 val route = entry.toRoute<ReaderRoute>()
                 ReaderScreen(
                     viewModel = viewModel {
-                        ReaderViewModel(route.mangaId, route.chapterId, container.repository, container.settings)
+                        ReaderViewModel(route.mangaId, route.chapterId, container.repository, container.settings, route.advance)
                     },
                     onBack = { navController.popBackStack() },
                 )

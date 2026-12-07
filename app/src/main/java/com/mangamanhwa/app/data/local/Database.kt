@@ -13,7 +13,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** Obra guardada en la biblioteca con su estado (Leyendo, Terminado, ...). */
+/** Obra guardada en la biblioteca con su estado (Leyendo, Completado, ...). */
 @Entity(tableName = "library")
 data class LibraryEntity(
     @PrimaryKey val mangaId: String,
@@ -36,6 +36,42 @@ data class LibraryEntity(
     /** Fecha (epoch ms) del capítulo más reciente en español. */
     val lastChapterAt: Long? = null,
     @ColumnInfo(defaultValue = "0") val lastCheckedAt: Long = 0,
+    /** Géneros separados por "|" (para las estadísticas). */
+    @ColumnInfo(defaultValue = "") val genres: String = "",
+) {
+    val genreList: List<String> get() = genres.split('|').filter { it.isNotBlank() }
+}
+
+/**
+ * Historial: cada capítulo abierto, con la última vez que se leyó. Guarda título y portada para que
+ * funcione sin internet y aunque la obra se quite de la biblioteca.
+ */
+@Entity(tableName = "history", indices = [Index("mangaId"), Index("readAt")])
+data class HistoryEntity(
+    @PrimaryKey val chapterId: String,
+    val mangaId: String,
+    val title: String,
+    val coverUrl: String?,
+    val originalLanguage: String?,
+    val chapterNumber: String?,
+    val lastPage: Int,
+    val totalPages: Int,
+    val readAt: Long,
+)
+
+/** Capítulo terminado y cuándo (la primera vez): para el mapa de actividad. */
+@Entity(tableName = "chapter_reads", indices = [Index("readAt")])
+data class ChapterReadEntity(
+    @PrimaryKey val chapterId: String,
+    val mangaId: String,
+    val readAt: Long,
+)
+
+/** Tiempo de lectura por día (día = días desde 1970 en la zona horaria local). */
+@Entity(tableName = "reading_time")
+data class ReadingTimeEntity(
+    @PrimaryKey val day: Long,
+    val millis: Long,
 )
 
 /** Progreso de lectura de cada capítulo: última página vista y si se terminó. */
@@ -59,6 +95,51 @@ data class ReadabilityEntity(
     val lastChapter: Double?,
     val checkedAt: Long,
 )
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history ORDER BY readAt DESC LIMIT :limit")
+    fun observe(limit: Int = 1000): Flow<List<HistoryEntity>>
+
+    @Upsert
+    suspend fun upsert(entity: HistoryEntity)
+
+    @Query("DELETE FROM history WHERE chapterId = :chapterId")
+    suspend fun delete(chapterId: String)
+
+    @Query("DELETE FROM history WHERE mangaId = :mangaId")
+    suspend fun deleteForManga(mangaId: String)
+
+    @Query("DELETE FROM history")
+    suspend fun clear()
+}
+
+@Dao
+interface StatsDao {
+    @Query("SELECT readAt FROM chapter_reads")
+    fun observeReadTimes(): Flow<List<Long>>
+
+    @Query("SELECT * FROM chapter_reads WHERE chapterId = :chapterId")
+    suspend fun getRead(chapterId: String): ChapterReadEntity?
+
+    @Upsert
+    suspend fun upsertRead(entity: ChapterReadEntity)
+
+    @Query("SELECT * FROM reading_time")
+    fun observeReadingTime(): Flow<List<ReadingTimeEntity>>
+
+    @Query("INSERT OR IGNORE INTO reading_time (day, millis) VALUES (:day, 0)")
+    suspend fun ensureDay(day: Long)
+
+    @Query("UPDATE reading_time SET millis = millis + :millis WHERE day = :day")
+    suspend fun addToDay(day: Long, millis: Long)
+
+    @Query("DELETE FROM chapter_reads WHERE chapterId IN (:chapterIds)")
+    suspend fun deleteReads(chapterIds: List<String>)
+
+    @Query("SELECT COUNT(*) FROM chapter_progress WHERE completed = 1")
+    fun observeCompletedChapters(): Flow<Int>
+}
 
 @Dao
 interface ReadabilityDao {
@@ -91,6 +172,15 @@ interface LibraryDao {
 
     @Query("DELETE FROM library WHERE mangaId = :mangaId")
     suspend fun delete(mangaId: String)
+
+    @Query("DELETE FROM library WHERE mangaId IN (:mangaIds)")
+    suspend fun deleteAll(mangaIds: List<String>)
+
+    @Query("UPDATE library SET status = :status, updatedAt = :time WHERE mangaId IN (:mangaIds)")
+    suspend fun setStatus(mangaIds: List<String>, status: String, time: Long)
+
+    @Query("UPDATE library SET genres = :genres WHERE mangaId = :mangaId")
+    suspend fun setGenres(mangaId: String, genres: String)
 
     /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
     @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
@@ -128,17 +218,33 @@ interface ProgressDao {
 
     @Query("DELETE FROM chapter_progress WHERE chapterId IN (:chapterIds)")
     suspend fun deleteAll(chapterIds: List<String>)
+
+    /** Último capítulo leído de cada obra (para "Cap. X · Pág. Y" en la biblioteca). */
+    @Query(
+        "SELECT * FROM chapter_progress p WHERE updatedAt = " +
+            "(SELECT MAX(updatedAt) FROM chapter_progress q WHERE q.mangaId = p.mangaId)",
+    )
+    fun observeLatestPerManga(): Flow<List<ChapterProgressEntity>>
 }
 
 @Database(
-    entities = [LibraryEntity::class, ChapterProgressEntity::class, ReadabilityEntity::class],
-    version = 3,
+    entities = [
+        LibraryEntity::class,
+        ChapterProgressEntity::class,
+        ReadabilityEntity::class,
+        HistoryEntity::class,
+        ChapterReadEntity::class,
+        ReadingTimeEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun progressDao(): ProgressDao
     abstract fun readabilityDao(): ReadabilityDao
+    abstract fun historyDao(): HistoryDao
+    abstract fun statsDao(): StatsDao
 
     companion object {
         /** v2: datos para la etiqueta "NUEVO" y el calendario de actualizaciones. */
@@ -162,6 +268,43 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `readability` (`mangaId` TEXT NOT NULL, `chapters` INTEGER NOT NULL, " +
                         "`firstChapter` REAL, `lastChapter` REAL, `checkedAt` INTEGER NOT NULL, PRIMARY KEY(`mangaId`))",
+                )
+            }
+        }
+
+        /**
+         * v4: historial, capítulos leídos por día, tiempo de lectura y géneros de cada obra.
+         * Lo ya leído se copia al historial y al mapa de actividad (con la fecha de la última lectura).
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE library ADD COLUMN `genres` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `history` (`chapterId` TEXT NOT NULL, `mangaId` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, `coverUrl` TEXT, `originalLanguage` TEXT, `chapterNumber` TEXT, " +
+                        "`lastPage` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL, `readAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`chapterId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_history_mangaId` ON `history` (`mangaId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_history_readAt` ON `history` (`readAt`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `chapter_reads` (`chapterId` TEXT NOT NULL, `mangaId` TEXT NOT NULL, " +
+                        "`readAt` INTEGER NOT NULL, PRIMARY KEY(`chapterId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapter_reads_readAt` ON `chapter_reads` (`readAt`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `reading_time` (`day` INTEGER NOT NULL, `millis` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`day`))",
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO history (chapterId, mangaId, title, coverUrl, originalLanguage, chapterNumber, " +
+                        "lastPage, totalPages, readAt) SELECT p.chapterId, p.mangaId, l.title, l.coverUrl, l.originalLanguage, " +
+                        "p.chapterNumber, p.lastPage, p.totalPages, p.updatedAt FROM chapter_progress p " +
+                        "JOIN library l ON l.mangaId = p.mangaId",
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO chapter_reads (chapterId, mangaId, readAt) " +
+                        "SELECT chapterId, mangaId, updatedAt FROM chapter_progress WHERE completed = 1",
                 )
             }
         }
