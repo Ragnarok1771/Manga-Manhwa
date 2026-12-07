@@ -1,4 +1,6 @@
-# Manga Manhwa
+# Shiori
+
+*Shiori (栞) significa "marcapáginas" en japonés.*
 
 App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin con Jetpack Compose.
 
@@ -37,8 +39,13 @@ GitHub Actions compila en cada push. En `main`, si están configurados los secre
 (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`),
 publica una Release `v1.0.<n>` con el APK.
 
+## Hecho en la Fase 2
+
+- Aviso de capítulos nuevos (revisión cada 6 horas, con notificación) y etiqueta **NUEVO · N** en la biblioteca.
+- Calendario semanal: qué día suele actualizarse cada obra de tu biblioteca (estimado con las fechas
+  de los capítulos en español).
+
 ## Próximas fases
 
-- Fase 2: descargas por capítulo en segundo plano, comprimidas y en almacenamiento privado
+- Fase 3: descargas por capítulo en segundo plano, comprimidas y en almacenamiento privado
   (no aparecen en la galería), lectura sin conexión.
-- Fase 3: aviso de capítulos nuevos, ajustes del lector, importación de archivos.

@@ -12,7 +12,7 @@ import org.junit.Test
 class MangaDexLiveTest {
     private val api = MangaDexApi(
         OkHttpClient.Builder().addInterceptor {
-            it.proceed(it.request().newBuilder().header("User-Agent", "MangaManhwa-tests").build())
+            it.proceed(it.request().newBuilder().header("User-Agent", "Shiori-tests").build())
         }.build(),
         Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true },
     )

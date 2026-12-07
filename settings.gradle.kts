@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MangaManhwa"
+rootProject.name = "Shiori"
 include(":app")

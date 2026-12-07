@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
         .addInterceptor { chain ->
             chain.proceed(
                 chain.request().newBuilder()
-                    .header("User-Agent", "MangaManhwa/${BuildConfig.VERSION_NAME} (Android)")
+                    .header("User-Agent", "Shiori/${BuildConfig.VERSION_NAME} (Android)")
                     .build(),
             )
         }
