@@ -165,7 +165,11 @@ class MangaDexApi(
     }
 
     /** Varias obras de una vez (máx. 100), opcionalmente ordenadas por número de seguidores. */
-    suspend fun getMangaBatch(ids: List<String>, byPopularity: Boolean = false): List<Manga> {
+    suspend fun getMangaBatch(
+        ids: List<String>,
+        byPopularity: Boolean = false,
+        ratings: List<String> = CONTENT_RATINGS,
+    ): List<Manga> {
         if (ids.isEmpty()) return emptyList()
         val url = baseUrl.newBuilder()
             .addPathSegment("manga")
@@ -173,7 +177,7 @@ class MangaDexApi(
             .addQueryParameter("includes[]", "cover_art")
             .apply {
                 ids.take(100).forEach { addQueryParameter("ids[]", it) }
-                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+                ratings.forEach { addQueryParameter("contentRating[]", it) }
                 if (byPopularity) addQueryParameter("order[followedCount]", "desc")
             }
             .build()

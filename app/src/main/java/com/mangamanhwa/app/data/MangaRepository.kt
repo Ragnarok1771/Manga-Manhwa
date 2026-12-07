@@ -140,11 +140,17 @@ class MangaRepository(
         val ids = latestByManga.keys.toList().take(100)
         val popular = api.getMangaBatch(ids, byPopularity = true)
         popular.forEach { mangaCache.putIfAbsent(it.id, it) }
+        // Destacados: solo obras para todo público, variadas y distintas cada día.
+        val safe = runCatching { api.getMangaBatch(ids, byPopularity = true, ratings = listOf("safe")) }
+            .getOrDefault(emptyList())
         val info = readability(ids)
         fun ok(id: String) = info[id]?.isShown(showIncomplete = false) ?: true
         val byId = popular.associateBy { it.id }
         val feed = HomeFeed(
-            featured = popular.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }.take(8),
+            featured = safe.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }
+                .take(24)
+                .shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay()))
+                .take(8),
             updates = ids.filter(::ok).mapNotNull { id ->
                 val manga = byId[id] ?: return@mapNotNull null
                 val chapter = latestByManga.getValue(id)
