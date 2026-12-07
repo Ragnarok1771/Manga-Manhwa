@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -64,10 +64,11 @@ fun ExploreScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showGenres by rememberSaveable { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
-    val gridState = rememberLazyGridState()
+    // Cada búsqueda o filtro nuevo empieza desde arriba.
+    val gridState = remember(state.query, state.kind, state.order, state.selectedGenres) { LazyGridState() }
 
     // Carga más resultados al acercarse al final de la lista.
-    val nearEnd by remember {
+    val nearEnd by remember(gridState) {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             last >= gridState.layoutInfo.totalItemsCount - 9
