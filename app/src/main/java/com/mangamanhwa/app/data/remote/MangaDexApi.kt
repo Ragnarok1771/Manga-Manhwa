@@ -5,6 +5,7 @@ import com.mangamanhwa.app.data.ComicKind
 import com.mangamanhwa.app.data.Genre
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaPage
+import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.Readability
 import com.mangamanhwa.app.data.RecentChapter
 import com.mangamanhwa.app.data.SortOrder
@@ -37,6 +38,7 @@ class MangaDexApi(
         kind: ComicKind,
         order: SortOrder,
         offset: Int,
+        status: PublicationStatus = PublicationStatus.ANY,
         limit: Int = PAGE_SIZE,
     ): MangaPage {
         val url = baseUrl.newBuilder()
@@ -50,11 +52,12 @@ class MangaDexApi(
                 CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
                 kind.languages.forEach { addQueryParameter("originalLanguage[]", it) }
                 genreIds.forEach { addQueryParameter("includedTags[]", it) }
+                status.apiValue?.let { addQueryParameter("status[]", it) }
                 if (query.isNotBlank()) {
                     addQueryParameter("title", query.trim())
                     addQueryParameter("order[relevance]", "desc")
                 } else {
-                    addQueryParameter("order[${order.param}]", "desc")
+                    addQueryParameter("order[${order.param}]", if (order.descending) "desc" else "asc")
                 }
             }
             .build()

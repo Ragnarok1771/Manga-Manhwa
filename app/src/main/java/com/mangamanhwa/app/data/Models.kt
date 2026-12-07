@@ -21,6 +21,9 @@ data class Manga(
         get() = isVerticalLanguage(originalLanguage)
 }
 
+/** Idiomas originales de manga, manhwa y manhua (lo único que muestra Shiori). */
+val ASIAN_ORIGINS = setOf("ja", "ko", "zh", "zh-hk")
+
 fun kindOf(originalLanguage: String?): String = when (originalLanguage) {
     "ja" -> "Manga"
     "ko" -> "Manhwa"
@@ -78,15 +81,26 @@ enum class ReaderMode(val label: String) {
     }
 }
 
-enum class SortOrder(val label: String, val param: String) {
+enum class SortOrder(val label: String, val param: String, val descending: Boolean = true) {
     POPULAR("Populares", "followedCount"),
     LATEST("Actualizados", "latestUploadedChapter"),
     RATING("Mejor valorados", "rating"),
     NEWEST("Nuevos", "createdAt"),
+    ALPHABETICAL("A–Z", "title", descending = false),
+}
+
+/** Estado de publicación de la obra (filtro de Explorar). */
+enum class PublicationStatus(val label: String, val apiValue: String?) {
+    ANY("Cualquier estado", null),
+    ONGOING("En emisión", "ongoing"),
+    COMPLETED("Completado", "completed"),
+    HIATUS("En pausa", "hiatus"),
+    CANCELLED("Cancelado", "cancelled"),
 }
 
 enum class ComicKind(val label: String, val languages: List<String>) {
-    ALL("Todos", emptyList()),
+    // "Todos" = manga + manhwa + manhua: los cómics occidentales no se muestran.
+    ALL("Todos", listOf("ja", "ko", "zh", "zh-hk")),
     MANGA("Manga", listOf("ja")),
     MANHWA("Manhwa", listOf("ko")),
     MANHUA("Manhua", listOf("zh", "zh-hk")),

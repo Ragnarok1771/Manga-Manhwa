@@ -114,7 +114,7 @@ class ScreenshotTour {
         settle(9000)
         shot("2_explorar")
 
-        rule.onNodeWithContentDescription("Géneros").performClick()
+        rule.onAllNodesWithText("Géneros", substring = true).onFirst().performClick()
         settle(4000)
         shot("3_generos")
         rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }

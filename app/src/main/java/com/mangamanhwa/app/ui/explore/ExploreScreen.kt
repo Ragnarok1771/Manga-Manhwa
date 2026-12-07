@@ -1,14 +1,13 @@
 package com.mangamanhwa.app.ui.explore
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -18,12 +17,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,10 +30,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -50,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.SortOrder
 import com.mangamanhwa.app.ui.components.LoadingBox
 import com.mangamanhwa.app.ui.components.MangaCoverCard
@@ -62,10 +59,8 @@ fun ExploreScreen(
     onOpenManga: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showGenres by rememberSaveable { mutableStateOf(false) }
-    var showSort by remember { mutableStateOf(false) }
     // Cada búsqueda o filtro nuevo empieza desde arriba.
-    val gridState = remember(state.query, state.kind, state.order, state.selectedGenres) { LazyGridState() }
+    val gridState = remember(state.query, state.kind, state.order, state.status, state.selectedGenres) { LazyGridState() }
 
     // Carga más resultados al acercarse al final de la lista.
     val nearEnd by remember(gridState) {
@@ -97,45 +92,50 @@ fun ExploreScreen(
                 shape = MaterialTheme.shapes.extraLarge,
                 modifier = Modifier.weight(1f),
             )
-            BadgedBox(badge = {
-                if (state.selectedGenres.isNotEmpty()) Badge { Text("${state.selectedGenres.size}") }
-            }) {
-                IconButton(onClick = { showGenres = true }) {
-                    Icon(Icons.Default.Tune, contentDescription = "Géneros")
-                }
-            }
-            Box {
-                IconButton(onClick = { showSort = true }, enabled = state.query.isBlank()) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Ordenar")
-                }
-                DropdownMenu(expanded = showSort, onDismissRequest = { showSort = false }) {
-                    SortOrder.entries.forEach { order ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    order.label,
-                                    fontWeight = if (order == state.order) FontWeight.Bold else null,
-                                )
-                            },
-                            onClick = {
-                                showSort = false
-                                viewModel.onOrderChange(order)
-                            },
-                        )
-                    }
-                }
-            }
         }
 
+        // Filtros como desplegables: tipo, estado, géneros y orden.
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(ComicKind.entries) { kind ->
-                FilterChip(
-                    selected = state.kind == kind,
-                    onClick = { viewModel.onKindChange(kind) },
-                    label = { Text(kind.label) },
+            item {
+                DropdownFilter(
+                    label = state.kind.label,
+                    active = state.kind != ComicKind.ALL,
+                    options = ComicKind.entries,
+                    optionLabel = { it.label },
+                    isSelected = { it == state.kind },
+                    onSelect = viewModel::onKindChange,
+                )
+            }
+            item {
+                DropdownFilter(
+                    label = state.status.label,
+                    active = state.status != PublicationStatus.ANY,
+                    options = PublicationStatus.entries,
+                    optionLabel = { it.label },
+                    isSelected = { it == state.status },
+                    onSelect = viewModel::onStatusChange,
+                )
+            }
+            item {
+                GenreDropdown(
+                    genres = state.genres,
+                    selected = state.selectedGenres,
+                    onToggle = viewModel::toggleGenre,
+                    onClear = viewModel::clearGenres,
+                )
+            }
+            item {
+                DropdownFilter(
+                    label = if (state.query.isBlank()) state.order.label else "Relevancia",
+                    active = false,
+                    enabled = state.query.isBlank(),
+                    options = SortOrder.entries,
+                    optionLabel = { it.label },
+                    isSelected = { it == state.order },
+                    onSelect = viewModel::onOrderChange,
                 )
             }
         }
@@ -174,51 +174,81 @@ fun ExploreScreen(
         }
     }
 
-    if (showGenres) {
-        ModalBottomSheet(onDismissRequest = { showGenres = false }) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) {
-                Text("Géneros", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (state.selectedGenres.isNotEmpty()) {
-                    TextButton(onClick = viewModel::clearGenres) { Text("Limpiar") }
-                }
-            }
-            if (state.genres.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                GenreFlow(
-                    genres = state.genres,
-                    selected = state.selectedGenres,
-                    onToggle = viewModel::toggleGenre,
+}
+
+/** Botón con flecha que abre una lista para elegir una opción. */
+@Composable
+private fun <T> DropdownFilter(
+    label: String,
+    active: Boolean,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = active,
+            enabled = enabled,
+            onClick = { open = true },
+            label = { Text(label) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option), fontWeight = if (isSelected(option)) FontWeight.Bold else null) },
+                    leadingIcon = { if (isSelected(option)) Icon(Icons.Default.Check, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onSelect(option)
+                    },
                 )
             }
         }
     }
 }
 
+/** Desplegable de géneros: se pueden marcar varios a la vez. */
 @Composable
-private fun GenreFlow(
+private fun GenreDropdown(
     genres: List<com.mangamanhwa.app.data.Genre>,
     selected: Set<String>,
     onToggle: (String) -> Unit,
+    onClear: () -> Unit,
 ) {
-    androidx.compose.foundation.layout.FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
-    ) {
-        genres.forEach { genre ->
-            FilterChip(
-                selected = genre.id in selected,
-                onClick = { onToggle(genre.id) },
-                label = { Text(genre.name) },
-            )
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected.isNotEmpty(),
+            onClick = { open = true },
+            label = { Text(if (selected.isEmpty()) "Géneros" else "Géneros (${selected.size})") },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 420.dp),
+        ) {
+            if (genres.isEmpty()) {
+                DropdownMenuItem(text = { Text("Cargando géneros…") }, onClick = {}, enabled = false)
+            }
+            if (selected.isNotEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("Quitar todos", color = MaterialTheme.colorScheme.primary) },
+                    onClick = onClear,
+                )
+            }
+            genres.forEach { genre ->
+                DropdownMenuItem(
+                    text = { Text(genre.name) },
+                    leadingIcon = { Checkbox(checked = genre.id in selected, onCheckedChange = null) },
+                    // El menú sigue abierto para poder marcar varios.
+                    onClick = { onToggle(genre.id) },
+                )
+            }
         }
     }
 }

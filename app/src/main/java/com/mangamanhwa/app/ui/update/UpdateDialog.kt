@@ -90,15 +90,15 @@ class UpdateViewModel(
 
     fun updateNow(context: Context) {
         val update = _state.value.available ?: return
+        if (_state.value.downloadProgress != null) return // ya se está descargando
         viewModelScope.launch {
             _state.update { it.copy(downloadProgress = 0f) }
             runCatching { checker.download(context, update) { p -> _state.update { it.copy(downloadProgress = p) } } }
-                .onSuccess { apk ->
-                    _state.update { it.copy(downloadProgress = null, available = null) }
-                    checker.install(context, apk)
-                }
+                .mapCatching { apk -> checker.install(context, apk) }
+                .onSuccess { _state.update { it.copy(downloadProgress = null, available = null) } }
                 .onFailure { e ->
-                    _state.update { it.copy(downloadProgress = null, message = "Error al descargar: ${e.toUserMessage()}") }
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    _state.update { it.copy(downloadProgress = null, message = "No se pudo actualizar: ${e.toUserMessage()}") }
                 }
         }
     }
@@ -127,6 +127,10 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                             .heightIn(max = 200.dp)
                             .verticalScroll(rememberScrollState()),
                     )
+                }
+                state.message?.let { message ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 if (downloading) {
                     Spacer(Modifier.height(12.dp))

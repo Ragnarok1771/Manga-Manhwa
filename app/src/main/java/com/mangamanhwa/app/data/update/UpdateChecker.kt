@@ -1,8 +1,11 @@
 package com.mangamanhwa.app.data.update
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
 import com.mangamanhwa.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,19 +77,24 @@ class UpdateChecker(
         )
     }
 
-    /** Descarga el APK a la caché privada de la app informando del progreso (0..1). */
+    /**
+     * Descarga el APK a la caché privada de la app informando del progreso (0..1).
+     * Comprueba que llegó completo y que es una versión válida de esta misma app antes de devolverlo.
+     */
     suspend fun download(context: Context, update: AppUpdate, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val target = File(dir, "manga-manhwa-${update.tag}.apk")
+            val target = File(dir, "shiori-${update.tag}.apk")
+            // Se borran las descargas antiguas (nunca la que se va a instalar ahora).
+            dir.listFiles()?.filter { it != target }?.forEach { it.delete() }
+            val partial = File(dir, "${target.name}.part").apply { delete() }
             val request = Request.Builder().url(update.apkUrl).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("No se pudo descargar (${response.code})")
                 val body = response.body
                 val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
                 body.byteStream().use { input ->
-                    target.outputStream().use { output ->
+                    partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var read: Int
                         var done = 0L
@@ -98,17 +106,68 @@ class UpdateChecker(
                     }
                 }
             }
+            if (update.sizeBytes > 0 && partial.length() != update.sizeBytes) {
+                partial.delete()
+                throw IOException("La descarga llegó incompleta. Inténtalo de nuevo.")
+            }
+            target.delete()
+            if (!partial.renameTo(target)) throw IOException("No se pudo guardar la descarga.")
+            verify(context, target)
             target
         }
 
-    /** Abre el instalador de Android con el APK descargado. */
-    fun install(context: Context, apk: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    /** Revisa que el APK sea de Shiori, más nuevo que el instalado y firmado con la misma clave. */
+    private fun verify(context: Context, apk: File) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+        val archive = pm.getPackageArchiveInfo(apk.path, flags)
+            ?: throw IOException("El archivo descargado no es un APK válido. Inténtalo de nuevo.")
+        if (archive.packageName != context.packageName) throw IOException("El APK descargado no es de Shiori.")
+        val newCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archive)
+        if (newCode <= BuildConfig.VERSION_CODE) throw IOException("La versión descargada no es más nueva.")
+        if (Build.VERSION.SDK_INT >= 28) {
+            val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val mine = installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+            val theirs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+            if (mine.isNotEmpty() && theirs.isNotEmpty() && mine != theirs) {
+                throw IOException(
+                    "La actualización está firmada con otra clave. Desinstala esta versión de prueba " +
+                        "e instala la de GitHub una vez; desde ahí las actualizaciones funcionarán solas.",
+                )
+            }
         }
-        context.startActivity(intent)
+    }
+
+    /**
+     * Instala con el instalador oficial de Android (PackageInstaller). Android muestra su
+     * confirmación y, si algo falla, [InstallResultReceiver] avisa con el motivo.
+     */
+    fun install(context: Context, apk: File) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(apk.length())
+            // Desde Android 12, si Shiori ya se actualizó a sí misma antes, no hace falta confirmar.
+            if (Build.VERSION.SDK_INT >= 31) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+        }
+        val sessionId = installer.createSession(params)
+        installer.openSession(sessionId).use { session ->
+            session.openWrite("shiori.apk", 0, apk.length()).use { out ->
+                apk.inputStream().use { it.copyTo(out) }
+                session.fsync(out)
+            }
+            val callback = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
+            val pending = PendingIntent.getBroadcast(
+                context,
+                sessionId,
+                callback,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
+            )
+            session.commit(pending.intentSender)
+        }
     }
 
     companion object {

@@ -55,7 +55,8 @@ class MangaRepository(
         kind: ComicKind,
         order: SortOrder,
         offset: Int,
-    ): MangaPage = api.searchManga(query, genreIds, kind, order, offset).also { page ->
+        status: PublicationStatus = PublicationStatus.ANY,
+    ): MangaPage = api.searchManga(query, genreIds, kind, order, offset, status).also { page ->
         page.items.forEach { mangaCache.putIfAbsent(it.id, it) }
     }
 
@@ -138,11 +139,12 @@ class MangaRepository(
         val latestByManga = LinkedHashMap<String, RecentChapter>()
         recent.forEach { latestByManga.putIfAbsent(it.mangaId, it) }
         val ids = latestByManga.keys.toList().take(100)
-        val popular = api.getMangaBatch(ids, byPopularity = true)
+        val popular = api.getMangaBatch(ids, byPopularity = true).filter { it.originalLanguage in ASIAN_ORIGINS }
         popular.forEach { mangaCache.putIfAbsent(it.id, it) }
         // Destacados: solo obras para todo público, variadas y distintas cada día.
         val safe = runCatching { api.getMangaBatch(ids, byPopularity = true, ratings = listOf("safe")) }
             .getOrDefault(emptyList())
+            .filter { it.originalLanguage in ASIAN_ORIGINS }
         val info = readability(ids)
         fun ok(id: String) = info[id]?.isShown(showIncomplete = false) ?: true
         val byId = popular.associateBy { it.id }

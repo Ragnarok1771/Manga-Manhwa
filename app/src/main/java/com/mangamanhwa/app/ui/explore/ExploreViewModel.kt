@@ -6,6 +6,7 @@ import com.mangamanhwa.app.data.ComicKind
 import com.mangamanhwa.app.data.Genre
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
+import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.Readability
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.SortOrder
@@ -21,6 +22,7 @@ data class ExploreState(
     val query: String = "",
     val kind: ComicKind = ComicKind.ALL,
     val order: SortOrder = SortOrder.POPULAR,
+    val status: PublicationStatus = PublicationStatus.ANY,
     val genres: List<Genre> = emptyList(),
     val selectedGenres: Set<String> = emptySet(),
     val items: List<Manga> = emptyList(),
@@ -63,6 +65,11 @@ class ExploreViewModel(
 
     fun onOrderChange(order: SortOrder) {
         _state.update { it.copy(order = order) }
+        reload()
+    }
+
+    fun onStatusChange(status: PublicationStatus) {
+        _state.update { it.copy(status = status) }
         reload()
     }
 
@@ -147,7 +154,7 @@ class ExploreViewModel(
         var more: Boolean
         var pages = 0
         do {
-            val page = repository.search(s.query, s.selectedGenres, s.kind, s.order, offset = next)
+            val page = repository.search(s.query, s.selectedGenres, s.kind, s.order, offset = next, status = s.status)
             next += page.items.size
             more = page.hasMore && page.items.isNotEmpty()
             repository.filterReadable(page.items.filter { seen.add(it.id) }, showIncomplete).let(collected::addAll)
