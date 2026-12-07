@@ -160,14 +160,14 @@ fun HomeScreen(
                                 caption = buildString {
                                     append(p.chapterNumber?.let { "Cap. $it" } ?: "Capítulo único")
                                     if (p.completed) append(" ✓") else if (p.totalPages > 0) {
-                                        append(" · pág. ${p.lastPage + 1}/${p.totalPages}")
+                                        append(" · ${p.lastPage + 1}/${p.totalPages}")
                                     }
                                 },
                                 // Si se dejó a medias, se abre directamente donde se quedó.
                                 onClick = {
                                     if (p.completed) onOpenManga(p.mangaId) else onRead(p.mangaId, p.chapterId)
                                 },
-                                modifier = Modifier.width(112.dp),
+                                modifier = Modifier.width(COMPACT_WIDTH),
                             )
                         }
                     }
@@ -218,9 +218,9 @@ fun HomeScreen(
                             coverUrl = entry.coverUrl,
                             badge = kindOf(entry.originalLanguage),
                             highlight = newBadgeText(entry.newCount),
-                            caption = entry.latestChapter?.let { "Hasta el cap. ${formatNumber(it)}" },
+                            caption = entry.latestChapter?.let { "Cap. ${formatNumber(it)}" },
                             onClick = { onOpenManga(entry.mangaId) },
-                            modifier = Modifier.width(112.dp),
+                            modifier = Modifier.width(COMPACT_WIDTH),
                         )
                     }
                 }
@@ -426,3 +426,6 @@ private fun formatNumber(value: Double): String =
     if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
 
 private val CAROUSEL_HEIGHT = 330.dp
+
+/** Secciones secundarias (Últimos leídos, Nuevos capítulos): portadas más pequeñas que Novedades. */
+private val COMPACT_WIDTH = 86.dp
