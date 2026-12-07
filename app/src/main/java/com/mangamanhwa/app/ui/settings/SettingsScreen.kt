@@ -10,7 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,6 +43,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     settingsRepository: SettingsRepository,
     updateViewModel: UpdateViewModel,
+    onOpenExtensions: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -108,6 +112,23 @@ fun SettingsScreen(
             checked = settings.showIncomplete,
             onChange = { scope.launch { settingsRepository.setShowIncomplete(it) } },
         )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenExtensions)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Extensiones")
+                Text(
+                    "Añade fuentes compatibles con Mihon (solo en español)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Section("Almacenamiento")

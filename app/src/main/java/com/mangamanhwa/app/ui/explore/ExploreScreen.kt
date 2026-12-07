@@ -60,7 +60,9 @@ fun ExploreScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Cada búsqueda o filtro nuevo empieza desde arriba.
-    val gridState = remember(state.query, state.kind, state.order, state.status, state.selectedGenres) { LazyGridState() }
+    val gridState = remember(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres) {
+        LazyGridState()
+    }
 
     // Carga más resultados al acercarse al final de la lista.
     val nearEnd by remember(gridState) {
@@ -99,7 +101,24 @@ fun ExploreScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
+            if (state.sources.isNotEmpty()) {
+                item {
+                    val options = buildList {
+                        add(SOURCE_ALL to "Todas las fuentes")
+                        add(SOURCE_MANGADEX to "MangaDex")
+                        state.sources.forEach { add(it.id to it.name) }
+                    }
+                    DropdownFilter(
+                        label = state.sourceLabel,
+                        active = state.source != SOURCE_ALL,
+                        options = options,
+                        optionLabel = { it.second },
+                        isSelected = { it.first == state.source },
+                        onSelect = { viewModel.onSourceChange(it.first) },
+                    )
+                }
+            }
+            if (state.showsMangaDexFilters) item {
                 DropdownFilter(
                     label = state.kind.label,
                     active = state.kind != ComicKind.ALL,
@@ -109,7 +128,7 @@ fun ExploreScreen(
                     onSelect = viewModel::onKindChange,
                 )
             }
-            item {
+            if (state.showsMangaDexFilters) item {
                 DropdownFilter(
                     label = state.status.label,
                     active = state.status != PublicationStatus.ANY,
@@ -119,7 +138,7 @@ fun ExploreScreen(
                     onSelect = viewModel::onStatusChange,
                 )
             }
-            item {
+            if (state.showsMangaDexFilters) item {
                 GenreDropdown(
                     genres = state.genres,
                     selected = state.selectedGenres,
@@ -132,7 +151,7 @@ fun ExploreScreen(
                     label = if (state.query.isBlank()) state.order.label else "Relevancia",
                     active = false,
                     enabled = state.query.isBlank(),
-                    options = SortOrder.entries,
+                    options = if (state.isExtSource) listOf(SortOrder.POPULAR, SortOrder.LATEST) else SortOrder.entries,
                     optionLabel = { it.label },
                     isSelected = { it == state.order },
                     onSelect = viewModel::onOrderChange,
@@ -143,7 +162,9 @@ fun ExploreScreen(
         when {
             state.loading -> LoadingBox()
             state.error != null -> MessageBox(state.error!!, actionLabel = "Reintentar", onAction = viewModel::retry)
-            state.items.isEmpty() -> MessageBox("No se encontraron resultados en español.")
+            state.items.isEmpty() -> MessageBox(
+                if (state.isExtSource) "No se encontraron resultados en ${state.sourceLabel}." else "No se encontraron resultados en español.",
+            )
             else -> LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(minSize = 110.dp),
@@ -157,9 +178,10 @@ fun ExploreScreen(
                         title = manga.title,
                         coverUrl = manga.coverUrl,
                         badge = manga.kind,
-                        caption = state.readable[manga.id]?.let { r ->
-                            if (r.isIncomplete) "${r.label} · incompleta" else r.label
-                        },
+                        caption = listOfNotNull(
+                            state.readable[manga.id]?.let { r -> if (r.isIncomplete) "${r.label} · incompleta" else r.label },
+                            state.captions[manga.id],
+                        ).joinToString(" · ").ifEmpty { null },
                         onClick = { onOpenManga(manga.id) },
                     )
                 }

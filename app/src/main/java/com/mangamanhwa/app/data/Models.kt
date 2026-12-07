@@ -11,24 +11,22 @@ data class Manga(
     val originalLanguage: String?,
     val genres: List<String>,
     val authors: List<String>,
+    /** Nombre de la fuente si viene de una extensión (null = MangaDex). */
+    val sourceName: String? = null,
 ) {
-    /** Manga (japonés), Manhwa (coreano) o Manhua (chino). */
-    val kind: String
+    /** Manga (japonés), Manhwa (coreano) o Manhua (chino); null si no se sabe. */
+    val kind: String?
         get() = kindOf(originalLanguage)
-
-    /** Los manhwa/manhua suelen ser tiras verticales; el manga se lee de derecha a izquierda. */
-    val prefersVertical: Boolean
-        get() = isVerticalLanguage(originalLanguage)
 }
 
 /** Idiomas originales de manga, manhwa y manhua (lo único que muestra Shiori). */
 val ASIAN_ORIGINS = setOf("ja", "ko", "zh", "zh-hk")
 
-fun kindOf(originalLanguage: String?): String = when (originalLanguage) {
+fun kindOf(originalLanguage: String?): String? = when (originalLanguage) {
     "ja" -> "Manga"
     "ko" -> "Manhwa"
     "zh", "zh-hk" -> "Manhua"
-    else -> "Cómic"
+    else -> null
 }
 
 fun isVerticalLanguage(originalLanguage: String?): Boolean =
@@ -54,7 +52,7 @@ data class Chapter(
         }
 
     val languageLabel: String
-        get() = if (language == "es-la") "ES-LA" else "ES"
+        get() = if (language == "es-la" || language == "es-419") "ES-LA" else "ES"
 }
 
 enum class ReadingStatus(val label: String) {

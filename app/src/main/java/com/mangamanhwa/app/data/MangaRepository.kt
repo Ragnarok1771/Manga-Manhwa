@@ -5,6 +5,8 @@ import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.local.ReadabilityEntity
+import com.mangamanhwa.app.data.extensions.ExtIds
+import com.mangamanhwa.app.data.extensions.ExtensionCatalog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +41,8 @@ data class LastRead(val entry: LibraryEntity, val progress: ChapterProgressEntit
 class MangaRepository(
     private val api: MangaDexApi,
     private val db: AppDatabase,
+    /** Obras de las extensiones instaladas (sus identificadores empiezan por "ext:"). */
+    val extensions: ExtensionCatalog,
 ) {
     private val mangaCache = ConcurrentHashMap<String, Manga>()
     private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
@@ -61,19 +65,40 @@ class MangaRepository(
     }
 
     suspend fun manga(id: String, refresh: Boolean = false): Manga {
+        if (ExtIds.isExt(id)) return extensions.details(id, hint = libraryHint(id), refresh = refresh)
         if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { return it }
         return api.getManga(id).also { mangaCache[id] = it }
     }
 
-    fun cachedManga(id: String): Manga? = mangaCache[id]
+    fun cachedManga(id: String): Manga? = if (ExtIds.isExt(id)) extensions.cached(id) else mangaCache[id]
+
+    /** Lo que se guardó de una obra al añadirla a la biblioteca (por si la fuente no lo devuelve). */
+    private suspend fun libraryHint(id: String): Manga? = db.libraryDao().get(id)?.let { e ->
+        Manga(
+            id = e.mangaId,
+            title = e.title,
+            coverUrl = e.coverUrl,
+            description = "",
+            status = null,
+            year = null,
+            originalLanguage = e.originalLanguage,
+            genres = emptyList(),
+            authors = emptyList(),
+        )
+    }
 
     suspend fun chapters(mangaId: String, refresh: Boolean = false): List<Chapter> {
         if (!refresh) chapterCache[mangaId]?.let { return it }
-        return api.getChapters(mangaId).also { chapterCache[mangaId] = it }
+        val list = if (ExtIds.isExt(mangaId)) {
+            extensions.chapters(mangaId).sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending)
+        } else {
+            api.getChapters(mangaId)
+        }
+        return list.also { chapterCache[mangaId] = it }
     }
 
     suspend fun pageUrls(chapterId: String, dataSaver: Boolean): List<String> =
-        api.getPageUrls(chapterId, dataSaver)
+        if (ExtIds.isExt(chapterId)) extensions.pageUrls(chapterId) else api.getPageUrls(chapterId, dataSaver)
 
     suspend fun genres(): List<Genre> = genreMutex.withLock {
         genreCache ?: api.getGenres().also { genreCache = it }
@@ -86,7 +111,9 @@ class MangaRepository(
      * (una semana si tiene capítulos, dos días si no) para no repetir peticiones.
      * Las obras que no se pudieron comprobar (sin conexión, error) no aparecen en el resultado.
      */
-    suspend fun readability(ids: List<String>): Map<String, Readability> = coroutineScope {
+    suspend fun readability(allIds: List<String>): Map<String, Readability> = coroutineScope {
+        // Las obras de extensiones no se comprueban: esas webs ya son en español.
+        val ids = allIds.filterNot(ExtIds::isExt)
         val now = System.currentTimeMillis()
         val result = HashMap<String, Readability>()
         ids.forEach { id -> readabilityCache[id]?.let { result[id] = it } }
@@ -220,7 +247,9 @@ class MangaRepository(
         val zone = java.time.ZoneId.systemDefault()
         for ((index, entry) in entries.withIndex()) {
             if (index > 0) kotlinx.coroutines.delay(REQUEST_SPACING_MS) // respetar el límite de MangaDex
-            val chapters = runCatching { api.getLatestChapters(entry.mangaId) }.getOrNull() ?: continue
+            val chapters = runCatching {
+                if (ExtIds.isExt(entry.mangaId)) extensions.chapters(entry.mangaId) else api.getLatestChapters(entry.mangaId)
+            }.getOrNull() ?: continue
             val numbers = chapters.mapNotNull { it.numberValue }.distinct()
             val latest = numbers.maxOrNull()
             val schedule = UpdateSchedule.estimate(chapters, now, zone)

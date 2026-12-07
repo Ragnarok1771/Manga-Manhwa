@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -119,6 +120,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenManga: (String) -> Unit,
     onRead: (mangaId: String, chapterId: String) -> Unit,
+    onOpenExtensions: () -> Unit = {},
 ) {
     val feedState by viewModel.feed.collectAsStateWithLifecycle()
     val lastRead by viewModel.lastRead.collectAsStateWithLifecycle()
@@ -135,15 +137,23 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "carousel") {
-                when {
-                    feed != null && feed.featured.isNotEmpty() -> FeaturedCarousel(feed.featured, onOpenManga)
-                    else -> CarouselPlaceholder(
-                        message = when {
-                            feedState.loading -> null
-                            feedState.error != null -> feedState.error
-                            else -> "No hay destacados ahora mismo."
-                        },
-                        onRetry = viewModel::retry,
+                val hasCarousel = feed != null && feed.featured.isNotEmpty()
+                Box {
+                    if (hasCarousel) {
+                        FeaturedCarousel(feed.featured, onOpenManga)
+                    } else {
+                        CarouselPlaceholder(
+                            message = when {
+                                feedState.loading -> null
+                                feedState.error != null -> feedState.error
+                                else -> "No hay destacados ahora mismo."
+                            },
+                            onRetry = viewModel::retry,
+                        )
+                    }
+                    HomeHeader(
+                        onImage = hasCarousel,
+                        onOpenExtensions = onOpenExtensions,
                     )
                 }
             }
@@ -229,6 +239,39 @@ fun HomeScreen(
     }
 }
 
+/** "Shiori" arriba a la izquierda y el botón "+" (extensiones) arriba a la derecha. */
+@Composable
+private fun HomeHeader(onImage: Boolean, onOpenExtensions: () -> Unit) {
+    val content = if (onImage) Color.White else MaterialTheme.colorScheme.onSurface
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+    ) {
+        Text(
+            "Shiori",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = content,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.FilledTonalIconButton(
+            onClick = onOpenExtensions,
+            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = if (onImage) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = content,
+            ),
+        ) {
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Filled.Add,
+                contentDescription = "Extensiones",
+            )
+        }
+    }
+}
+
 /** Ruleta de destacados: cambia sola cada pocos segundos y también se puede deslizar. */
 @Composable
 private fun FeaturedCarousel(items: List<Manga>, onOpenManga: (String) -> Unit) {
@@ -238,15 +281,6 @@ private fun FeaturedCarousel(items: List<Manga>, onOpenManga: (String) -> Unit) 
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             FeaturedPage(items[page], onClick = { onOpenManga(items[page].id) })
         }
-        Text(
-            "Shiori",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
         PageDots(
             count = items.size,
             current = pagerState.currentPage,
@@ -311,7 +345,7 @@ private fun FeaturedPage(manga: Manga, onClick: () -> Unit) {
             Column(Modifier.weight(1f).animateContentSize()) {
                 Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(6.dp)) {
                     Text(
-                        manga.kind,
+                        manga.kind ?: "Obra",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

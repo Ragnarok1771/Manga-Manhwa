@@ -102,6 +102,19 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
+    // Lo que reciben las extensiones de Mihon (extensions-lib 1.6): deben estar en la app.
+    implementation("io.reactivex:rxjava:1.3.8")
+    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("uy.kohesive.injekt:injekt-core:1.16.1")
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("app.cash.quickjs:quickjs-android:0.9.2")
+    implementation("com.squareup.logcat:logcat:0.4")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.13.0")
+    implementation("com.squareup.okhttp3:okhttp-brotli:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-zstd:5.5.1")
+
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("me.saket.telephoto:zoomable-image-coil3:0.19.0")

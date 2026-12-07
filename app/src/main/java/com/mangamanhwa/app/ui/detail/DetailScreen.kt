@@ -233,7 +233,7 @@ private fun Header(manga: Manga, scheduleText: String?) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                listOfNotNull(manga.kind, statusLabel(manga.status), manga.year?.toString()).joinToString(" · "),
+                listOfNotNull(manga.kind, statusLabel(manga.status), manga.year?.toString(), manga.sourceName).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )

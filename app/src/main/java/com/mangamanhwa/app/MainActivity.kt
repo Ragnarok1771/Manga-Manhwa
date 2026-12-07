@@ -48,6 +48,8 @@ import com.mangamanhwa.app.ui.calendar.CalendarViewModel
 import com.mangamanhwa.app.ui.detail.DetailScreen
 import com.mangamanhwa.app.ui.detail.DetailViewModel
 import com.mangamanhwa.app.ui.explore.ExploreScreen
+import com.mangamanhwa.app.ui.extensions.ExtensionsScreen
+import com.mangamanhwa.app.ui.extensions.ExtensionsViewModel
 import com.mangamanhwa.app.ui.home.HomeScreen
 import com.mangamanhwa.app.ui.home.HomeViewModel
 import com.mangamanhwa.app.ui.explore.ExploreViewModel
@@ -66,6 +68,7 @@ import kotlinx.serialization.Serializable
 @Serializable object ExploreRoute
 @Serializable object CalendarRoute
 @Serializable object SettingsRoute
+@Serializable object ExtensionsRoute
 @Serializable data class DetailRoute(val mangaId: String)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String)
 
@@ -163,6 +166,13 @@ private fun App() {
                     viewModel = viewModel { HomeViewModel(container.repository) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
                     onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
+                    onOpenExtensions = { navController.navigate(ExtensionsRoute) },
+                )
+            }
+            composable<ExtensionsRoute> {
+                ExtensionsScreen(
+                    viewModel = viewModel { ExtensionsViewModel(container.extensionManager) },
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable<LibraryRoute> {
@@ -184,7 +194,11 @@ private fun App() {
                 )
             }
             composable<SettingsRoute> {
-                SettingsScreen(container.settings, updateViewModel)
+                SettingsScreen(
+                    settingsRepository = container.settings,
+                    updateViewModel = updateViewModel,
+                    onOpenExtensions = { navController.navigate(ExtensionsRoute) },
+                )
             }
             composable<DetailRoute> { entry ->
                 val route = entry.toRoute<DetailRoute>()

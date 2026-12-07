@@ -1,0 +1,250 @@
+package com.mangamanhwa.app.data.extensions
+
+import android.net.Uri
+import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.Manga
+import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Identificadores de obras y capítulos de extensiones: "ext:<idDeFuente>:<url en la fuente>".
+ * (Las de MangaDex siguen usando su UUID, así que nunca se confunden.)
+ */
+object ExtIds {
+    private const val PREFIX = "ext:"
+
+    fun of(sourceId: Long, url: String) = "$PREFIX$sourceId:$url"
+
+    fun isExt(id: String) = id.startsWith(PREFIX)
+
+    fun parse(id: String): Pair<Long, String>? {
+        if (!isExt(id)) return null
+        val rest = id.removePrefix(PREFIX)
+        val sep = rest.indexOf(':')
+        if (sep <= 0) return null
+        val sourceId = rest.substring(0, sep).toLongOrNull() ?: return null
+        return sourceId to rest.substring(sep + 1)
+    }
+
+    fun sourceId(id: String): Long? = parse(id)?.first
+}
+
+/** Direcciones de imágenes que se cargan a través de la extensión (con sus cabeceras y su cliente). */
+object ExtImages {
+    const val SCHEME = "shiori-ext"
+
+    fun cover(sourceId: Long, url: String): String =
+        Uri.Builder().scheme(SCHEME).authority("cover").appendPath(sourceId.toString())
+            .appendQueryParameter("u", url).build().toString()
+
+    fun page(sourceId: Long, page: Page): String =
+        Uri.Builder().scheme(SCHEME).authority("page").appendPath(sourceId.toString())
+            .appendQueryParameter("i", page.index.toString())
+            .appendQueryParameter("p", page.url)
+            .appendQueryParameter("u", page.imageUrl.orEmpty())
+            .build().toString()
+
+    /** La dirección original de una portada (para volver a pedírsela a la fuente). */
+    fun originalCover(url: String?): String? {
+        if (url == null || !url.startsWith("$SCHEME://")) return url
+        return Uri.parse(url).getQueryParameter("u")
+    }
+}
+
+/** Una página de resultados de una fuente de extensión. */
+data class ExtPage(val items: List<Manga>, val hasNextPage: Boolean)
+
+/** Una fuente activada, para elegirla en Explorar. */
+data class SourceInfo(val id: Long, val name: String)
+
+/**
+ * Acceso a las fuentes de las extensiones con los mismos modelos que usa el resto de Shiori.
+ */
+class ExtensionCatalog(private val manager: ExtensionManager) {
+    private val mangaCache = ConcurrentHashMap<String, Manga>()
+    private val detailsLoaded = ConcurrentHashMap.newKeySet<String>()
+
+    suspend fun source(id: Long): CatalogueSource {
+        manager.ready.first { it }
+        return manager.source(id)
+            ?: throw IOException("La extensión de esta obra no está instalada o está desactivada.")
+    }
+
+    fun cached(id: String): Manga? = mangaCache[id]
+
+    /** Fuentes en español de las extensiones activadas (si dos se llaman igual, se añade el idioma). */
+    val sources: Flow<List<SourceInfo>> = manager.installed.map { list ->
+        val all = list.filter { it.enabled }.flatMap { it.sources }
+        val repeated = all.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        all.map { src ->
+            val label = if (src.name in repeated) "${src.name} (${if (src.lang == "es") "ES" else "LATAM"})" else src.name
+            SourceInfo(src.id, label)
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    fun sourceName(id: Long): String? = manager.source(id)?.name
+
+    fun remember(manga: Manga) {
+        if (ExtIds.isExt(manga.id)) mangaCache.putIfAbsent(manga.id, manga)
+    }
+
+    suspend fun popular(sourceId: Long, page: Int): ExtPage = browse(sourceId) { it.getPopularManga(page) }
+
+    suspend fun latest(sourceId: Long, page: Int): ExtPage = browse(sourceId) { src ->
+        if (src.supportsLatest) src.getLatestUpdates(page) else src.getPopularManga(page)
+    }
+
+    suspend fun search(sourceId: Long, query: String, page: Int): ExtPage = browse(sourceId) { src ->
+        src.getSearchManga(page, query, src.getFilterList())
+    }
+
+    private suspend fun browse(sourceId: Long, call: suspend (CatalogueSource) -> MangasPage): ExtPage {
+        val src = source(sourceId)
+        val result = withContext(Dispatchers.IO) { call(src) }
+        val items = result.mangas.mapNotNull { m -> runCatching { m.toManga(src) }.getOrNull() }
+            .distinctBy { it.id }
+        items.forEach { m -> mangaCache.merge(m.id, m) { old, new -> if (old.description.isNotEmpty()) old else new } }
+        return ExtPage(items, result.hasNextPage)
+    }
+
+    /** Ficha completa de la obra. [hint]: lo que ya se sabe de ella (título y portada de la biblioteca). */
+    suspend fun details(id: String, hint: Manga? = null, refresh: Boolean = false): Manga {
+        if (!refresh && id in detailsLoaded) mangaCache[id]?.let { return it }
+        val (sourceId, url) = ExtIds.parse(id) ?: throw IOException("Obra no válida.")
+        val src = source(sourceId)
+        val known = mangaCache[id] ?: hint
+        val update = withContext(Dispatchers.IO) {
+            src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+        }
+        val fresh = runCatching { update.manga.toManga(src, fallbackUrl = url, fallback = known) }.getOrNull()
+            ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
+        // El identificador no cambia aunque la fuente devuelva otra dirección.
+        val manga = fresh.copy(id = id)
+        mangaCache[id] = manga
+        detailsLoaded += id
+        return manga
+    }
+
+    suspend fun chapters(mangaId: String): List<Chapter> {
+        val (sourceId, url) = ExtIds.parse(mangaId) ?: throw IOException("Obra no válida.")
+        val src = source(sourceId)
+        val known = mangaCache[mangaId]
+        val update = withContext(Dispatchers.IO) {
+            src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
+        }
+        val language = if (src.lang.lowercase() == "es") "es" else "es-la"
+        return update.chapters.mapNotNull { c -> runCatching { c.toChapter(src.id, mangaId, language) }.getOrNull() }
+            .distinctBy { it.id }
+    }
+
+    suspend fun pageUrls(chapterId: String): List<String> {
+        val (sourceId, url) = ExtIds.parse(chapterId) ?: throw IOException("Capítulo no válido.")
+        val src = source(sourceId)
+        val chapter = SChapter.create().apply {
+            this.url = url
+            name = ""
+        }
+        val pages = withContext(Dispatchers.IO) { src.getPageList(chapter) }
+        if (pages.isEmpty()) throw IOException("Este capítulo no tiene páginas en la fuente.")
+        return pages.map { ExtImages.page(sourceId, it) }
+    }
+
+    private fun Manga?.toSManga(url: String): SManga = SManga.create().also { s ->
+        s.url = url
+        s.title = this?.title.orEmpty()
+        s.thumbnail_url = ExtImages.originalCover(this?.coverUrl)
+        s.description = this?.description
+        s.initialized = false
+    }
+}
+
+// ---- Conversión de modelos de Mihon a los de Shiori ----
+
+private fun SManga.safeTitle(): String? = runCatching { title }.getOrNull()?.takeIf { it.isNotBlank() }
+
+private fun SManga.safeUrl(): String? = runCatching { url }.getOrNull()?.takeIf { it.isNotBlank() }
+
+internal fun SManga.toManga(
+    source: CatalogueSource,
+    fallbackUrl: String? = null,
+    fallback: Manga? = null,
+): Manga {
+    val url = safeUrl() ?: fallbackUrl ?: error("Obra sin dirección")
+    val genres = getGenres().orEmpty()
+    val people = listOfNotNull(author, artist)
+        .flatMap { it.split(",") }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    return Manga(
+        id = ExtIds.of(source.id, url),
+        title = safeTitle() ?: fallback?.title ?: error("Obra sin título"),
+        coverUrl = thumbnail_url?.takeIf { it.isNotBlank() }?.let { ExtImages.cover(source.id, it) } ?: fallback?.coverUrl,
+        description = description?.trim().orEmpty().ifEmpty { fallback?.description.orEmpty() },
+        status = statusName(status) ?: fallback?.status,
+        year = null,
+        originalLanguage = guessOrigin(genres) ?: fallback?.originalLanguage,
+        genres = genres.ifEmpty { fallback?.genres.orEmpty() },
+        authors = people.ifEmpty { fallback?.authors.orEmpty() },
+        sourceName = source.name,
+    )
+}
+
+private fun statusName(status: Int): String? = when (status) {
+    SManga.ONGOING -> "ongoing"
+    SManga.COMPLETED, SManga.PUBLISHING_FINISHED -> "completed"
+    SManga.ON_HIATUS -> "hiatus"
+    SManga.CANCELLED -> "cancelled"
+    else -> null
+}
+
+/** Las webs suelen indicar el tipo como género ("Manhwa", "Manhua"...). */
+private fun guessOrigin(genres: List<String>): String? {
+    val lower = genres.map { it.lowercase() }
+    return when {
+        lower.any { "manhwa" in it || "webtoon" in it } -> "ko"
+        lower.any { "manhua" in it } -> "zh"
+        lower.any { it == "manga" || it.startsWith("manga ") } -> "ja"
+        else -> null
+    }
+}
+
+private val CHAPTER_WORD = Regex("""(?i)\b(cap[ií]tulo|cap\.?|ch\.?|chapter|episodio|ep\.?)\s*(\d+(?:[.,]\d+)?)""")
+private val ANY_NUMBER = Regex("""(\d+(?:[.,]\d+)?)""")
+
+internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: String): Chapter {
+    val rawName = runCatching { name }.getOrNull().orEmpty().trim()
+    val number = chapter_number.takeIf { it >= 0f }?.toDouble()
+        ?: (CHAPTER_WORD.find(rawName)?.groupValues?.get(2) ?: ANY_NUMBER.find(rawName)?.value)
+            ?.replace(',', '.')?.toDoubleOrNull()
+    val numberText = number?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
+    // "Capítulo 12: El regreso" -> título "El regreso" (el número ya se muestra aparte).
+    val title = CHAPTER_WORD.find(rawName)
+        ?.takeIf { it.range.first <= 2 }
+        ?.let { rawName.substring(it.range.last + 1) }
+        ?.trim(' ', ':', '-', '–', '·', '.', '|')
+        ?: rawName
+    return Chapter(
+        id = ExtIds.of(sourceId, url),
+        mangaId = mangaId,
+        number = numberText,
+        volume = null,
+        title = if (numberText == null) rawName.ifBlank { null } else title.ifBlank { null },
+        language = language,
+        groups = scanlator?.split(",", "&")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+        pages = 0,
+        publishedAt = date_upload.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).toString() },
+    )
+}

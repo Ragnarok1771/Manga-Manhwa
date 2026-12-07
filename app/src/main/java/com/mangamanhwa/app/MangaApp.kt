@@ -13,6 +13,11 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.extensions.ExtensionCatalog
+import com.mangamanhwa.app.data.extensions.ExtensionHost
+import com.mangamanhwa.app.data.extensions.ExtensionImageFetcher
+import com.mangamanhwa.app.data.extensions.ExtensionManager
+import com.mangamanhwa.app.data.extensions.ExtensionRepoClient
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.update.LibraryUpdateWorker
@@ -46,7 +51,9 @@ class AppContainer(context: Context) {
         .build()
 
     val settings = SettingsRepository(context)
-    val repository = MangaRepository(MangaDexApi(httpClient, json), database)
+    val extensionManager = ExtensionManager(context, ExtensionRepoClient(httpClient, json), httpClient)
+    val extensionCatalog = ExtensionCatalog(extensionManager)
+    val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog)
     val updateChecker = UpdateChecker(httpClient, json)
 }
 
@@ -56,7 +63,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.
+        ExtensionHost.init(this)
         container = AppContainer(this)
+        container.extensionManager.start()
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
         runCatching { LibraryUpdateWorker.schedule(this) }
@@ -65,7 +75,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
     /** Cargador de imágenes con caché limitada para que la app no crezca sin control. */
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+            .components {
+                add(ExtensionImageFetcher.Factory { container.extensionCatalog })
+                add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient }))
+            }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
             .diskCache {
                 DiskCache.Builder()

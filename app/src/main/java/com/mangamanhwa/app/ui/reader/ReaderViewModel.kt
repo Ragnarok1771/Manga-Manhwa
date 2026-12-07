@@ -109,7 +109,8 @@ class ReaderViewModel(
     }
 
     private fun resolve(mode: ReaderMode): ReaderMode = when (mode) {
-        ReaderMode.AUTO -> if (isVerticalLanguage(originalLanguage)) ReaderMode.VERTICAL else ReaderMode.PAGED_RTL
+        // Sin idioma original conocido (obras de extensiones) se usa el scroll vertical, que sirve para todo.
+        ReaderMode.AUTO -> if (originalLanguage == null || isVerticalLanguage(originalLanguage)) ReaderMode.VERTICAL else ReaderMode.PAGED_RTL
         else -> mode
     }
 }

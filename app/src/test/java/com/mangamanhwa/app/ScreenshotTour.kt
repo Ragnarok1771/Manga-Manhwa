@@ -92,6 +92,11 @@ class ScreenshotTour {
             settle(1000)
         }
         shot("0_inicio")
+        // Botón "+" de Inicio: pantalla de extensiones (sin repositorio, como al instalar la app).
+        rule.onNodeWithContentDescription("Extensiones").performClick()
+        settle(1500)
+        shot("0a_extensiones")
+        back(); settle(1500)
         rule.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.3f) }
         settle(3000)
         shot("0b_inicio_abajo")

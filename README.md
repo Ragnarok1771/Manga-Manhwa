@@ -45,6 +45,18 @@ publica una Release `v1.0.<n>` con el APK.
 - Calendario semanal: qué día suele actualizarse cada obra de tu biblioteca (estimado con las fechas
   de los capítulos en español).
 
+## Extensiones (compatibles con Mihon)
+
+- Botón **+** en Inicio (o Ajustes → Extensiones). Shiori no trae ningún repositorio: el usuario pega
+  una vez la dirección del repositorio compatible con Mihon que quiera usar.
+- Solo se listan las extensiones con fuentes en español (`es`, `es-419`).
+- Se instalan en la carpeta privada de la app (sin root ni Shizuku) y solo si están firmadas con la
+  llave que publica el repositorio. Se pueden actualizar, desactivar o desinstalar una a una.
+- Sus obras aparecen en **Explorar** (selector de fuente; "Todas las fuentes" busca a la vez en
+  MangaDex y en las extensiones y junta las obras repetidas).
+- La API para extensiones (`eu.kanade.tachiyomi.*`, extensions-lib 1.6) está adaptada de
+  [Mihon](https://github.com/mihonapp/mihon) bajo licencia Apache 2.0.
+
 ## Próximas fases
 
 - Fase 3: descargas por capítulo en segundo plano, comprimidas y en almacenamiento privado
