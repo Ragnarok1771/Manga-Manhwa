@@ -31,6 +31,8 @@ class LibraryUpdateWorker(context: Context, params: WorkerParameters) : Coroutin
         val container = applicationContext.appContainer
         val found = runCatching { container.repository.checkUpdates() }.getOrElse { return Result.retry() }
         if (found.isNotEmpty() && container.settings.current().notifyNewChapters) notify(applicationContext, found)
+        // Aprovecha la misma revisión (ya con internet) para sincronizar con MyAnimeList.
+        if (container.malSync.autoSync) container.malSync.syncIfDue(maxAgeMs = 5 * 60 * 60 * 1000L)
         return Result.success()
     }
 

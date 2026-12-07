@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copia automática de Android (hasta Android 11): todo salvo los archivos de las extensiones,
-     que se vuelven a descargar de sus repositorios (con la comprobación de firma) al restaurar. -->
+<!-- Copia automática de Android (hasta Android 11): todo salvo los archivos de las extensiones
+     (se vuelven a descargar de sus repositorios, con la comprobación de firma, al restaurar), los
+     capítulos descargados (ocupan demasiado) y la sesión de MyAnimeList (se vuelve a conectar). -->
 <full-backup-content>
     <exclude domain="file" path="exts/" />
+    <exclude domain="file" path="downloads/" />
+    <exclude domain="sharedpref" path="mal_auth.xml" />
 </full-backup-content>

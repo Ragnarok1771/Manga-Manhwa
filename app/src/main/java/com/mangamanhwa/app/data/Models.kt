@@ -16,6 +16,8 @@ data class Manga(
     val sourceName: String? = null,
     /** Otros títulos de la obra (en otros idiomas), para ordenar bien las búsquedas. */
     val altTitles: List<String> = emptyList(),
+    /** Número de la obra en MyAnimeList (MangaDex lo indica en muchas obras). */
+    val malId: Int? = null,
 ) {
     /** Manga (japonés), Manhwa (coreano) o Manhua (chino); null si no se sabe. */
     val kind: String?

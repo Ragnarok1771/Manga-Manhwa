@@ -15,6 +15,8 @@ import com.mangamanhwa.app.ui.theme.ThemeColor
 import com.mangamanhwa.app.ui.theme.ThemeColors
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Sync
+import com.mangamanhwa.app.data.mal.MalSync
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,6 +91,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
     READER("Lector", "Modo de lectura y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
     LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
     DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
+    MAL("MyAnimeList", "Sincroniza tu lista de lectura", Icons.Outlined.Sync),
     EXPLORE("Explorar y fuentes", "Extensiones, contenido +18 y obras incompletas", Icons.Outlined.Explore),
     BACKUP("Copias de seguridad", "Automáticas, restaurar, exportar e importar", Icons.Outlined.Backup),
     STORAGE("Almacenamiento", "Caché de imágenes y espacio de las descargas", Icons.Outlined.Storage),
@@ -103,6 +106,7 @@ fun SettingsScreen(
     onOpenExtensions: () -> Unit = {},
     backupManager: BackupManager? = null,
     onOpenDownloads: () -> Unit = {},
+    malSync: MalSync? = null,
 ) {
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
@@ -117,6 +121,7 @@ fun SettingsScreen(
         if (page == null) {
             SettingsPage.entries.forEach { p ->
                 if (p == SettingsPage.BACKUP && backupManager == null) return@forEach
+                if (p == SettingsPage.MAL && malSync == null) return@forEach
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -150,6 +155,7 @@ fun SettingsScreen(
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
             SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
             SettingsPage.DOWNLOADS -> Unit
+            SettingsPage.MAL -> malSync?.let { MalPage(it) }
             SettingsPage.UPDATES -> UpdatesPage(settings, settingsRepository, updateViewModel)
             SettingsPage.ABOUT -> Text(
                 "Catálogo, portadas y capítulos de MangaDex (mangadex.org) y de las extensiones que tú añadas. " +
@@ -566,6 +572,131 @@ private fun StatusOrderDialog(
         },
         confirmButton = { TextButton(onClick = { onSave(order) }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Conexión con MyAnimeList: conectar, sincronizar, importar la lista y desconectar. */
+@Composable
+private fun MalPage(sync: MalSync) {
+    val context = LocalContext.current
+    val account by sync.client.account.collectAsStateWithLifecycle()
+    val state by sync.state.collectAsStateWithLifecycle()
+    var confirmLogout by remember { mutableStateOf(false) }
+
+    if (!sync.client.configured) {
+        Text(
+            "Esta versión de Shiori se compiló sin la clave de MyAnimeList, así que la conexión no está disponible.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+        )
+        return
+    }
+    val current = account
+    if (current == null) {
+        Text(
+            "Conecta tu cuenta para que lo que leas en Shiori se apunte solo en tu lista de MyAnimeList " +
+                "(estado y capítulos leídos), y para traer a Shiori lo que ya tienes allí. " +
+                "Se abrirá el navegador para que inicies sesión en MyAnimeList; Shiori nunca ve tu contraseña.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+        )
+        ActionRow("Conectar con MyAnimeList", "Abre MyAnimeList en el navegador") {
+            runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(sync.client.authorizeUrl())))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "No hay ningún navegador para abrir MyAnimeList.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        state.message?.let { StatusText(it) }
+        return
+    }
+
+    Section("Cuenta")
+    Text("Conectado como ${current.name}", modifier = Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.Bold)
+    Text(
+        if (state.lastSync > 0) {
+            "Última sincronización: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.lastSync))
+        } else {
+            "Aún no se ha sincronizado."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+    if (state.running) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(state.progress ?: "Sincronizando…", style = MaterialTheme.typography.bodyMedium)
+        }
+    } else {
+        state.message?.let { StatusText(it) }
+    }
+
+    Section("Sincronización")
+    ActionRow(
+        "Sincronizar ahora",
+        "Envía tus estados y capítulos leídos, y trae lo que cambiaste en MyAnimeList",
+    ) { sync.syncNow() }
+    ActionRow(
+        "Importar mi lista de MyAnimeList",
+        "Añade a la biblioteca las obras de tu lista que aún no están en Shiori (buscándolas en MangaDex)",
+    ) { sync.importNow() }
+    SwitchRow(
+        "Sincronizar sola",
+        "Cada pocas horas, al abrir la app y al revisar capítulos nuevos. Los cambios que hagas se envían al momento.",
+        state.autoSync,
+    ) { sync.autoSync = it }
+    Text(
+        "Las obras se vinculan solas (por MangaDex o por el título). Si alguna no se encuentra o es otra, " +
+            "puedes vincularla a mano desde su ficha. Los capítulos leídos solo avanzan: nunca se borran.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+    )
+
+    Section("Desconectar")
+    ActionRow("Desconectar", "Shiori deja de enviar cambios a MyAnimeList. Tu lista allí no cambia.") { confirmLogout = true }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("¿Desconectar MyAnimeList?") },
+            text = { Text("Tu biblioteca de Shiori y tu lista de MyAnimeList se quedan como están.") },
+            confirmButton = {
+                TextButton(onClick = { confirmLogout = false; sync.disconnect() }) { Text("Desconectar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancelar") } },
+        )
+    }
+    state.notFound.takeIf { it.isNotEmpty() }?.let { titles ->
+        AlertDialog(
+            onDismissRequest = { sync.clearNotFound() },
+            title = { Text("No encontradas en MangaDex") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Estas obras no se encontraron. Puedes buscarlas en Explorar (con tus extensiones) y añadirlas a mano:",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    titles.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { sync.clearNotFound() }) { Text("Entendido") } },
+        )
+    }
+}
+
+@Composable
+private fun StatusText(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 

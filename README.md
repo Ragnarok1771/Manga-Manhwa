@@ -29,7 +29,8 @@ App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin
   - Guarda capítulo y página: si sales a mitad del capítulo 8, vuelves a la misma página.
   - Botón "Continuar" en la ficha y paso automático al siguiente capítulo.
 - **Actualizaciones** desde GitHub Releases: aviso con "Actualizar ahora", "Más tarde" u "Omitir esta versión"; muestra el porcentaje y los MB descargados, luego "Instalando…", y al terminar llega una notificación para volver a abrir Shiori.
-- Sin cuentas ni claves: instalar y usar.
+- **MyAnimeList** (opcional, Ajustes → MyAnimeList): se conecta en el navegador (Shiori nunca ve la contraseña). Lo que cambias en Shiori (estado y capítulos leídos) se envía solo a los pocos segundos; cada pocas horas se sincroniza en los dos sentidos (gana el lado que cambió; los capítulos leídos solo avanzan) y lo leído en MyAnimeList se marca al abrir la ficha. "Importar mi lista" añade a la biblioteca las obras de tu lista que estén en MangaDex. Las obras se vinculan solas (por MangaDex o por el título, también en inglés) y en la ficha se pueden vincular a mano. La sesión no entra en ninguna copia de seguridad.
+- Sin cuentas obligatorias: instalar y usar.
 
 ## Fuente de contenido
 
@@ -49,6 +50,8 @@ Requiere JDK 21 y el SDK de Android (plataforma 37.1).
 GitHub Actions compila en cada push. En `main`, si están configurados los secretos de firma
 (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`),
 publica una Release `v1.0.<n>` con el APK.
+Con el secreto `MAL_CLIENT_ID` (Client ID de una app registrada en MyAnimeList, tipo "Android",
+con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList; sin él, Ajustes lo indica.
 
 ## Hecho en la Fase 2
 
@@ -70,4 +73,5 @@ publica una Release `v1.0.<n>` con el APK.
 
 ## Próximas fases
 
-- Conexión con MyAnimeList.
+- Cambiar de fuente una obra (pasar el progreso de una extensión a otra).
+- Ajustes propios de cada extensión y resolver el bloqueo de Cloudflare desde la app.

@@ -51,6 +51,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -134,6 +136,27 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             MangaTheme(colors) { App() }
+        }
+        handleLink(intent)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** "shiori://mal-callback?…": MyAnimeList vuelve tras aceptar (o rechazar) la conexión. */
+    private fun handleLink(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "shiori" || uri.host != "mal-callback") return
+        intent.data = null // que no se repita al girar la pantalla
+        val sync = appContainer.malSync
+        lifecycleScope.launch {
+            val message = runCatching { sync.finishLogin(uri) }.fold(
+                onSuccess = { "Conectado con MyAnimeList. Sincronizando tu biblioteca…" },
+                onFailure = { "No se pudo conectar con MyAnimeList: ${it.message}" },
+            )
+            android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -254,6 +277,7 @@ private fun App() {
                     onOpenExtensions = { navController.navigate(ExtensionsRoute) },
                     backupManager = container.backupManager,
                     onOpenDownloads = { navController.navigate(DownloadsRoute) },
+                    malSync = container.malSync,
                 )
             }
             composable<DownloadsRoute> {
@@ -267,7 +291,7 @@ private fun App() {
             composable<DetailRoute> { entry ->
                 val route = entry.toRoute<DetailRoute>()
                 DetailScreen(
-                    viewModel = viewModel { DetailViewModel(route.mangaId, container.repository) },
+                    viewModel = viewModel { DetailViewModel(route.mangaId, container.repository, container.malSync) },
                     onBack = { navController.popBackStack() },
                     onRead = { chapterId -> navController.navigate(ReaderRoute(route.mangaId, chapterId)) },
                 )

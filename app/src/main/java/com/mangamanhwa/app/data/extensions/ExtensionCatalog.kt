@@ -275,15 +275,20 @@ private fun statusName(status: Int): String? = when (status) {
 }
 
 /** Las webs suelen indicar el tipo como género ("Manhwa", "Manhua"...). */
-private fun guessOrigin(genres: List<String>): String? {
-    val lower = genres.map { it.lowercase() }
+internal fun guessOrigin(genres: List<String>): String? {
+    val lower = genres.map { it.lowercase().trim() }
     return when {
-        lower.any { "manhwa" in it || "webtoon" in it } -> "ko"
-        lower.any { "manhua" in it } -> "zh"
-        lower.any { it == "manga" || it.startsWith("manga ") } -> "ja"
+        lower.any { "manhwa" in it || "webtoon" in it || it in KOREAN } -> "ko"
+        lower.any { "manhua" in it || it in CHINESE } -> "zh"
+        lower.any { it == "manga" || it.startsWith("manga ") || it in JAPANESE } -> "ja"
         else -> null
     }
 }
+
+// Muchas fuentes en español ponen el país de origen como un género más.
+private val KOREAN = setOf("coreano", "corea", "korean", "korea", "corea del sur")
+private val CHINESE = setOf("chino", "china", "chinese", "donghua")
+private val JAPANESE = setOf("japonés", "japones", "japón", "japon", "japanese", "japan")
 
 private val sourceOrigins = ConcurrentHashMap<String, String>()
 

@@ -201,6 +201,9 @@ interface LibraryDao {
     @Query("UPDATE library SET genres = :genres WHERE mangaId = :mangaId")
     suspend fun setGenres(mangaId: String, genres: String)
 
+    @Query("UPDATE library SET originalLanguage = :language WHERE mangaId = :mangaId")
+    suspend fun setOrigin(mangaId: String, language: String)
+
     /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
     @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
     suspend fun markSeen(mangaId: String)
@@ -238,6 +241,9 @@ interface ProgressDao {
     @Query("DELETE FROM chapter_progress WHERE chapterId IN (:chapterIds)")
     suspend fun deleteAll(chapterIds: List<String>)
 
+    @Query("SELECT * FROM chapter_progress WHERE mangaId = :mangaId AND completed = 1")
+    suspend fun completedFor(mangaId: String): List<ChapterProgressEntity>
+
     @Query("SELECT * FROM chapter_progress")
     suspend fun getAllProgress(): List<ChapterProgressEntity>
 
@@ -258,8 +264,9 @@ interface ProgressDao {
         ChapterReadEntity::class,
         ReadingTimeEntity::class,
         com.mangamanhwa.app.data.download.DownloadEntity::class,
+        com.mangamanhwa.app.data.mal.MalLinkEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -269,8 +276,20 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
     abstract fun statsDao(): StatsDao
     abstract fun downloadDao(): com.mangamanhwa.app.data.download.DownloadDao
+    abstract fun malLinkDao(): com.mangamanhwa.app.data.mal.MalLinkDao
 
     companion object {
+        /** v6: qué obra de MyAnimeList corresponde a cada obra de la biblioteca. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `mal_links` (`mangaId` TEXT NOT NULL, `malId` INTEGER NOT NULL, " +
+                        "`malTitle` TEXT NOT NULL, `malChaptersRead` INTEGER NOT NULL, `checkedAt` INTEGER NOT NULL, " +
+                        "`dirty` INTEGER NOT NULL, `appliedRead` INTEGER NOT NULL DEFAULT 0, `syncedStatus` TEXT, PRIMARY KEY(`mangaId`))",
+                )
+            }
+        }
+
         /** v5: capítulos descargados para leer sin conexión. */
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

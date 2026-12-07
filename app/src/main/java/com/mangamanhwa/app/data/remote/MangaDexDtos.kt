@@ -46,6 +46,8 @@ data class MdMangaAttributes(
     val contentRating: String? = null,
     val tags: List<MdTag> = emptyList(),
     val lastChapter: String? = null,
+    /** Enlaces a otras webs; "mal" es el número de la obra en MyAnimeList. */
+    val links: JsonElement? = null,
 )
 
 @Serializable

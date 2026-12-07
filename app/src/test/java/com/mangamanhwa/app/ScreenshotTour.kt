@@ -249,6 +249,10 @@ class ScreenshotTour {
         rule.onNodeWithText("Shiori").performClick()
         settle(1200)
         back(); settle(800)
+        rule.onNodeWithText("MyAnimeList").performClick()
+        settle(1200)
+        shot("17_myanimelist")
+        back(); settle(800)
 
         tab("Inicio")
         settle(4000)

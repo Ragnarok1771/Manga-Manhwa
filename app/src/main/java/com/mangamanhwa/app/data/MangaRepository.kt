@@ -359,7 +359,13 @@ class MangaRepository(
             list.groupBy { it.mangaId }.mapValues { (_, v) -> v.maxBy { it.updatedAt } }
         }
 
-    suspend fun setStatus(manga: Manga, status: ReadingStatus) {
+    /**
+     * Se avisa cuando el usuario cambia el estado o los capítulos leídos de obras de la biblioteca
+     * (para enviarlo a MyAnimeList).
+     */
+    var onLibraryChanged: ((Collection<String>) -> Unit)? = null
+
+    suspend fun setStatus(manga: Manga, status: ReadingStatus, notify: Boolean = true) {
         val now = System.currentTimeMillis()
         val existing = db.libraryDao().get(manga.id)
         val genres = manga.genres.joinToString("|")
@@ -381,6 +387,7 @@ class MangaRepository(
             genres = genres,
         )
         db.libraryDao().upsert(entry)
+        if (notify) onLibraryChanged?.invoke(listOf(manga.id))
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
         if (existing == null) runCatching { checkUpdates(listOf(manga.id)) }
     }
@@ -394,14 +401,18 @@ class MangaRepository(
     suspend fun setStatus(mangaIds: Collection<String>, status: ReadingStatus) {
         val now = System.currentTimeMillis()
         mangaIds.chunked(500).forEach { db.libraryDao().setStatus(it, status.name, now) }
+        onLibraryChanged?.invoke(mangaIds)
     }
 
     /** Guarda los géneros de una obra de la biblioteca (al abrir su ficha). */
     suspend fun rememberGenres(manga: Manga) {
-        if (manga.genres.isEmpty()) return
         val entry = db.libraryDao().get(manga.id) ?: return
         val genres = manga.genres.joinToString("|")
-        if (entry.genres != genres) db.libraryDao().setGenres(manga.id, genres)
+        if (genres.isNotEmpty() && entry.genres != genres) db.libraryDao().setGenres(manga.id, genres)
+        // Obras de extensiones guardadas sin saber su tipo: se completa en cuanto se sabe (etiqueta Manhwa…).
+        if (entry.originalLanguage == null && manga.originalLanguage != null) {
+            db.libraryDao().setOrigin(manga.id, manga.originalLanguage)
+        }
     }
 
     /** Completa los géneros de las obras de MangaDex que se añadieron antes de guardarlos. */
@@ -536,13 +547,19 @@ class MangaRepository(
         }
         when {
             entry == null -> runCatching { setStatus(manga ?: manga(chapter.mangaId), ReadingStatus.READING) }
-            entry.status != ReadingStatus.READING.name && entry.status != ReadingStatus.COMPLETED.name ->
+            entry.status != ReadingStatus.READING.name && entry.status != ReadingStatus.COMPLETED.name -> {
                 db.libraryDao().upsert(entry.copy(status = ReadingStatus.READING.name, updatedAt = now))
-            else -> db.libraryDao().touch(chapter.mangaId, now)
+                onLibraryChanged?.invoke(listOf(chapter.mangaId))
+            }
+            else -> {
+                db.libraryDao().touch(chapter.mangaId, now)
+                // Capítulo terminado por primera vez: cuenta para MyAnimeList.
+                if (reachedEnd && previous?.completed != true) onLibraryChanged?.invoke(listOf(chapter.mangaId))
+            }
         }
     }
 
-    suspend fun setChaptersRead(chapters: List<Chapter>, read: Boolean) {
+    suspend fun setChaptersRead(chapters: List<Chapter>, read: Boolean, notify: Boolean = true) {
         if (read) {
             val now = System.currentTimeMillis()
             db.progressDao().upsertAll(
@@ -563,6 +580,9 @@ class MangaRepository(
                 db.progressDao().deleteAll(ids)
                 db.statsDao().deleteReads(ids)
             }
+        }
+        if (notify && read && chapters.isNotEmpty() && db.libraryDao().get(chapters.first().mangaId) != null) {
+            onLibraryChanged?.invoke(chapters.map { it.mangaId }.distinct())
         }
     }
 }

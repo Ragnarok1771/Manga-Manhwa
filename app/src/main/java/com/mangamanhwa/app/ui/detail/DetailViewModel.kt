@@ -11,7 +11,12 @@ import com.mangamanhwa.app.data.download.DownloadState
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.remote.Chapters
 import com.mangamanhwa.app.ui.explore.toUserMessage
+import com.mangamanhwa.app.data.mal.MalEntry
+import com.mangamanhwa.app.data.mal.MalLinkEntity
+import com.mangamanhwa.app.data.mal.MalSync
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -36,6 +41,12 @@ data class DetailState(
     val progress: Map<String, ChapterProgressEntity> = emptyMap(),
     /** Descargas de esta obra por capítulo (en cola, descargando, listas o fallidas). */
     val downloads: Map<String, DownloadEntity> = emptyMap(),
+    /** Vínculo con MyAnimeList (solo si la cuenta está conectada). */
+    val malConnected: Boolean = false,
+    val malLink: MalLinkEntity? = null,
+    val malResults: List<MalEntry>? = null,
+    val malSearching: Boolean = false,
+    val malError: String? = null,
 ) {
     val downloadedCount: Int get() = downloads.values.count { it.downloadState == DownloadState.DONE }
 
@@ -69,9 +80,11 @@ private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): S
     }
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DetailViewModel(
     private val mangaId: String,
     private val repository: MangaRepository,
+    private val mal: MalSync? = null,
 ) : ViewModel() {
     private val remote = MutableStateFlow(
         DetailState(manga = repository.cachedManga(mangaId), loading = repository.cachedManga(mangaId) == null),
@@ -83,12 +96,17 @@ class DetailViewModel(
         repository.observeProgress(mangaId).map { list -> list.associateBy { it.chapterId } },
         repository.downloads?.observeManga(mangaId)?.map { list -> list.associateBy { it.chapterId } }
             ?: kotlinx.coroutines.flow.flowOf(emptyMap()),
-    ) { base, entry, progress, downloads ->
+        mal?.client?.account?.flatMapLatest { account ->
+            if (account == null) flowOf(false to null) else mal.observeLink(mangaId).map { true to it }
+        } ?: flowOf(false to null),
+    ) { base, entry, progress, downloads, (malConnected, malLink) ->
         base.copy(
             status = entry?.let { ReadingStatus.from(it.status) },
             scheduleText = entry?.let(::scheduleText),
             progress = progress,
             downloads = downloads,
+            malConnected = malConnected,
+            malLink = malLink,
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), remote.value)
@@ -114,10 +132,31 @@ class DetailViewModel(
                     remote.update { it.copy(chapters = chapters, chaptersLoading = false) }
                     // Al ver la lista de capítulos, desaparece la etiqueta "NUEVO" de la biblioteca.
                     repository.markSeen(mangaId, chapters.mapNotNull { it.numberValue }.maxOrNull())
+                    // Lo leído en MyAnimeList se marca también aquí (solo avanza).
+                    runCatching { mal?.applyProgress(mangaId, chapters) }
                 }
                 .onFailure { e -> remote.update { it.copy(chaptersLoading = false, chaptersError = e.toUserMessage()) } }
         }
     }
+
+    /** Busca en MyAnimeList para vincular la obra a mano. */
+    fun malSearch(query: String) {
+        val sync = mal ?: return
+        viewModelScope.launch {
+            remote.update { it.copy(malSearching = true, malError = null) }
+            runCatching { sync.search(query) }
+                .onSuccess { list -> remote.update { it.copy(malResults = list, malSearching = false) } }
+                .onFailure { e -> remote.update { it.copy(malSearching = false, malError = e.toUserMessage()) } }
+        }
+    }
+
+    fun malLink(entry: MalEntry) {
+        val sync = mal ?: return
+        remote.update { it.copy(malResults = null) }
+        viewModelScope.launch { runCatching { sync.link(mangaId, entry) } }
+    }
+
+    fun malDismiss() = remote.update { it.copy(malResults = null, malError = null, malSearching = false) }
 
     fun setStatus(status: ReadingStatus) {
         val manga = state.value.manga ?: return

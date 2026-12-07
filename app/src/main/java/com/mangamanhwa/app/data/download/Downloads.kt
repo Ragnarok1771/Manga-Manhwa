@@ -310,7 +310,13 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
 
     /** Si al abrir la app quedó algo a medias (se cerró descargando), sigue con la cola. */
     suspend fun resume() {
-        if (dao.all().any { it.downloadState == DownloadState.QUEUED || it.downloadState == DownloadState.RUNNING }) {
+        val all = dao.all()
+        // Tras restaurar una copia en otro móvil quedan filas "descargadas" sin su archivo: se quitan.
+        val missing = withContext(Dispatchers.IO) {
+            all.filter { it.downloadState == DownloadState.DONE && !fileFor(it.mangaId, it.chapterId).exists() }
+        }
+        if (missing.isNotEmpty()) missing.map { it.chapterId }.chunked(500).forEach { dao.delete(it) }
+        if (all.any { it.downloadState == DownloadState.QUEUED || it.downloadState == DownloadState.RUNNING }) {
             DownloadWorker.start(context)
         }
     }

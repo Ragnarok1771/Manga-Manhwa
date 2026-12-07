@@ -85,6 +85,7 @@ fun DetailScreen(
     var showStatusSheet by remember { mutableStateOf(false) }
     var downloadMenu by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var malDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -156,6 +157,14 @@ fun DetailScreen(
                         onRead = onRead,
                     )
                 }
+                if (state.malConnected && state.status != null) {
+                    item {
+                        MalRow(state.malLink) {
+                            malDialog = true
+                            viewModel.malSearch(manga.title)
+                        }
+                    }
+                }
                 item { Description(manga) }
                 item {
                     Text(
@@ -221,6 +230,18 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    if (malDialog) {
+        MalLinkDialog(
+            initialQuery = state.manga?.title.orEmpty(),
+            results = state.malResults,
+            searching = state.malSearching,
+            error = state.malError,
+            onSearch = viewModel::malSearch,
+            onPick = { malDialog = false; viewModel.malLink(it) },
+            onDismiss = { malDialog = false; viewModel.malDismiss() },
+        )
     }
 
     if (confirmDeleteAll) {

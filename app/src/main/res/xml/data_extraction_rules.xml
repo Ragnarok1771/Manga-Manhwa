@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copia automática de Android 12+ (nube y paso a otro móvil): biblioteca, progreso, ajustes y
-     repositorios sí; los archivos de las extensiones no, se vuelven a descargar y comprobar al restaurar. -->
+     repositorios sí; los archivos de las extensiones no (se vuelven a descargar y comprobar al
+     restaurar), ni los capítulos descargados (ocupan demasiado), ni la sesión de MyAnimeList. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="exts/" />
+        <exclude domain="file" path="downloads/" />
+        <exclude domain="sharedpref" path="mal_auth.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="exts/" />
+        <exclude domain="file" path="downloads/" />
+        <exclude domain="sharedpref" path="mal_auth.xml" />
     </device-transfer>
 </data-extraction-rules>

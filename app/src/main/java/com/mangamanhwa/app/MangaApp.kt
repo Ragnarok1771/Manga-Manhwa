@@ -23,6 +23,8 @@ import com.mangamanhwa.app.data.extensions.ExtensionImageFetcher
 import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.ExtensionRepoClient
 import com.mangamanhwa.app.data.local.AppDatabase
+import com.mangamanhwa.app.data.mal.MalClient
+import com.mangamanhwa.app.data.mal.MalSync
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.update.LibraryUpdateWorker
 import com.mangamanhwa.app.data.update.UpdateChecker
@@ -60,6 +62,7 @@ class AppContainer(context: Context) {
             AppDatabase.MIGRATION_2_3,
             AppDatabase.MIGRATION_3_4,
             AppDatabase.MIGRATION_4_5,
+            AppDatabase.MIGRATION_5_6,
         )
         .build()
 
@@ -70,6 +73,11 @@ class AppContainer(context: Context) {
     val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads)
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager)
+    val mal = MalClient(context, httpClient)
+    val malSync = MalSync(context, mal, database, repository, ProcessScope).also { sync ->
+        // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
+        repository.onLibraryChanged = { ids -> sync.schedulePush(ids) }
+    }
 }
 
 class MangaApp : Application(), SingletonImageLoader.Factory {
@@ -94,6 +102,11 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         container.extensionManager.start()
         // Si la app se cerró con descargas pendientes, siguen solas.
         ProcessScope.launch { runCatching { container.downloads.resume() } }
+        // MyAnimeList: si hace más de unas horas de la última sincronización, se hace al rato de abrir.
+        ProcessScope.launch {
+            kotlinx.coroutines.delay(20_000)
+            if (container.malSync.autoSync) container.malSync.syncIfDue()
+        }
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
         runCatching { LibraryUpdateWorker.schedule(this) }

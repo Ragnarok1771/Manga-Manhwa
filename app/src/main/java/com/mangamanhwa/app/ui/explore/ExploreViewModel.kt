@@ -723,10 +723,15 @@ internal fun mergeAll(
             foundIn[key] = mutableListOf(sourceName)
         } else {
             // El otro nombre también cuenta para ordenar por lo buscado.
-            val shown = existing.first
+            var shown = existing.first
             if (manga.title != shown.title && manga.title !in shown.altTitles) {
-                merged[key] = shown.copy(altTitles = shown.altTitles + manga.title) to existing.second
+                shown = shown.copy(altTitles = shown.altTitles + manga.title)
             }
+            // Si una fuente no sabía si es manga, manhwa o manhua, vale lo que diga la otra.
+            if (shown.originalLanguage == null && manga.originalLanguage != null) {
+                shown = shown.copy(originalLanguage = manga.originalLanguage)
+            }
+            if (shown !== existing.first) merged[key] = shown to existing.second
             if (sourceName !in foundIn.getValue(key)) foundIn.getValue(key) += sourceName
         }
     }

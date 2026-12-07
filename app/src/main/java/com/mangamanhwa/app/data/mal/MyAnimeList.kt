@@ -1,0 +1,376 @@
+package com.mangamanhwa.app.data.mal
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Upsert
+import com.mangamanhwa.app.BuildConfig
+import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.ReadingStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.security.SecureRandom
+
+// ---- Datos de la API de MyAnimeList (solo lo que usa Shiori) ----
+
+@Serializable
+private data class MalToken(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("refresh_token") val refreshToken: String,
+    @SerialName("expires_in") val expiresIn: Long = 3600,
+)
+
+@Serializable
+private data class MalUser(val name: String = "", val picture: String? = null)
+
+@Serializable
+private data class MalPicture(val medium: String? = null, val large: String? = null)
+
+@Serializable
+private data class MalAltTitles(
+    val synonyms: List<String> = emptyList(),
+    val en: String? = null,
+    val ja: String? = null,
+)
+
+@Serializable
+private data class MalMangaNode(
+    val id: Int,
+    val title: String,
+    @SerialName("main_picture") val picture: MalPicture? = null,
+    @SerialName("alternative_titles") val altTitles: MalAltTitles? = null,
+    @SerialName("num_chapters") val numChapters: Int = 0,
+)
+
+@Serializable
+private data class MalListStatus(
+    val status: String? = null,
+    @SerialName("num_chapters_read") val chaptersRead: Int = 0,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+private data class MalListItem(val node: MalMangaNode, @SerialName("list_status") val listStatus: MalListStatus? = null)
+
+@Serializable
+private data class MalPaging(val next: String? = null)
+
+@Serializable
+private data class MalPage(val data: List<MalListItem> = emptyList(), val paging: MalPaging? = null)
+
+/** Una obra de MyAnimeList (resultado de búsqueda o de la lista del usuario). */
+data class MalEntry(
+    val id: Int,
+    val title: String,
+    val altTitles: List<String>,
+    val coverUrl: String?,
+    val numChapters: Int,
+    val status: ReadingStatus? = null,
+    val chaptersRead: Int = 0,
+    /** Última vez que el usuario la cambió en MyAnimeList (epoch ms). */
+    val updatedAt: Long = 0,
+)
+
+/** Cuenta conectada. */
+data class MalAccount(val name: String, val picture: String?)
+
+/** Qué obra de MyAnimeList corresponde a cada obra de Shiori. malId = 0: se buscó y no se encontró. */
+@Entity(tableName = "mal_links")
+data class MalLinkEntity(
+    @PrimaryKey val mangaId: String,
+    val malId: Int,
+    val malTitle: String,
+    /** Capítulos leídos según MyAnimeList la última vez que se sincronizó. */
+    val malChaptersRead: Int = 0,
+    val checkedAt: Long,
+    /** Hay cambios de Shiori sin enviar (no había internet, por ejemplo). */
+    val dirty: Boolean = false,
+    /**
+     * Hasta qué capítulo de MyAnimeList ya se marcó como leído en Shiori. Así, si se desmarca un
+     * capítulo a mano, no se vuelve a marcar solo (hasta que en MyAnimeList se avance más).
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val appliedRead: Int = 0,
+    /** El estado en el que Shiori y MyAnimeList coincidían la última vez (para saber quién cambió). */
+    val syncedStatus: String? = null,
+)
+
+@Dao
+interface MalLinkDao {
+    @Query("SELECT * FROM mal_links WHERE mangaId = :mangaId")
+    suspend fun get(mangaId: String): MalLinkEntity?
+
+    @Query("SELECT * FROM mal_links WHERE mangaId = :mangaId")
+    fun observe(mangaId: String): Flow<MalLinkEntity?>
+
+    @Query("SELECT * FROM mal_links")
+    suspend fun all(): List<MalLinkEntity>
+
+    @Upsert
+    suspend fun upsert(link: MalLinkEntity)
+
+    @Query("UPDATE mal_links SET dirty = :dirty WHERE mangaId = :mangaId")
+    suspend fun setDirty(mangaId: String, dirty: Boolean)
+
+    @Query("DELETE FROM mal_links")
+    suspend fun clear()
+}
+
+/** Estados de Shiori <-> estados de MyAnimeList. */
+object MalStatus {
+    fun toMal(status: ReadingStatus): String = when (status) {
+        ReadingStatus.READING -> "reading"
+        ReadingStatus.COMPLETED -> "completed"
+        ReadingStatus.PAUSED -> "on_hold"
+        ReadingStatus.DROPPED -> "dropped"
+        ReadingStatus.PLANNED -> "plan_to_read"
+    }
+
+    fun fromMal(status: String?): ReadingStatus? = when (status) {
+        "reading" -> ReadingStatus.READING
+        "completed" -> ReadingStatus.COMPLETED
+        "on_hold" -> ReadingStatus.PAUSED
+        "dropped" -> ReadingStatus.DROPPED
+        "plan_to_read" -> ReadingStatus.PLANNED
+        else -> null
+    }
+}
+
+/**
+ * Conexión con la cuenta de MyAnimeList del usuario (OAuth con PKCE: Shiori nunca ve la contraseña).
+ * Las llaves de acceso se guardan en un archivo privado que no entra en ninguna copia de seguridad.
+ */
+class MalClient(context: Context, private val client: OkHttpClient) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+    private val refreshLock = Mutex()
+
+    private val _account = MutableStateFlow(
+        prefs.getString(KEY_USER, null)?.takeIf { prefs.getString(KEY_REFRESH, null) != null }
+            ?.let { MalAccount(it, prefs.getString(KEY_PICTURE, null)) },
+    )
+    val account: StateFlow<MalAccount?> = _account.asStateFlow()
+
+    /** La app se compiló con el Client ID de MyAnimeList (secreto de GitHub). */
+    val configured: Boolean get() = BuildConfig.MAL_CLIENT_ID.isNotBlank()
+
+    val connected: Boolean get() = _account.value != null
+
+    /** Dirección de la web de MyAnimeList donde el usuario acepta conectar Shiori. */
+    fun authorizeUrl(): String {
+        // MyAnimeList solo admite el método "plain": el verificador va tal cual.
+        val verifier = randomToken(64)
+        val state = randomToken(16)
+        prefs.edit().putString(KEY_VERIFIER, verifier).putString(KEY_STATE, state).apply()
+        return Uri.parse(AUTH_URL).buildUpon()
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("client_id", BuildConfig.MAL_CLIENT_ID)
+            .appendQueryParameter("code_challenge", verifier)
+            .appendQueryParameter("code_challenge_method", "plain")
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("redirect_uri", REDIRECT_URI)
+            .build().toString()
+    }
+
+    /** MyAnimeList vuelve a Shiori con "shiori://mal-callback?code=…&state=…". */
+    suspend fun handleCallback(uri: Uri) = withContext(Dispatchers.IO) {
+        uri.getQueryParameter("error")?.let { error ->
+            throw IOException(if (error == "access_denied") "No se aceptó la conexión." else "MyAnimeList respondió: $error")
+        }
+        val code = uri.getQueryParameter("code") ?: throw IOException("MyAnimeList no devolvió el permiso.")
+        val expected = prefs.getString(KEY_STATE, null)
+        val verifier = prefs.getString(KEY_VERIFIER, null)
+        if (expected == null || verifier == null || uri.getQueryParameter("state") != expected) {
+            throw IOException("La conexión caducó. Vuelve a pulsar \"Conectar con MyAnimeList\".")
+        }
+        prefs.edit().remove(KEY_STATE).remove(KEY_VERIFIER).apply()
+        val form = FormBody.Builder()
+            .add("client_id", BuildConfig.MAL_CLIENT_ID)
+            .add("grant_type", "authorization_code")
+            .add("code", code)
+            .add("code_verifier", verifier)
+            .add("redirect_uri", REDIRECT_URI)
+            .build()
+        saveToken(tokenRequest(form))
+        val user = get<MalUser>("$API/users/@me?fields=picture")
+        prefs.edit().putString(KEY_USER, user.name).putString(KEY_PICTURE, user.picture).apply()
+        _account.value = MalAccount(user.name, user.picture)
+    }
+
+    fun logout() {
+        prefs.edit().clear().apply()
+        _account.value = null
+    }
+
+    suspend fun search(query: String): List<MalEntry> {
+        val q = query.trim().take(64)
+        if (q.length < 3) return emptyList()
+        val url = "$API/manga".toHttpUrl().newBuilder()
+            .addQueryParameter("q", q)
+            .addQueryParameter("limit", "10")
+            .addQueryParameter("nsfw", "true")
+            .addQueryParameter("fields", "alternative_titles,num_chapters")
+            .build().toString()
+        return get<MalPage>(url).data.map { it.toEntry() }
+    }
+
+    /** Toda la lista de mangas del usuario. */
+    suspend fun myList(): List<MalEntry> {
+        val result = mutableListOf<MalEntry>()
+        var next: String? = "$API/users/@me/mangalist".toHttpUrl().newBuilder()
+            .addQueryParameter("limit", "1000")
+            .addQueryParameter("nsfw", "true")
+            .addQueryParameter("fields", "list_status,alternative_titles,num_chapters")
+            .build().toString()
+        var pages = 0
+        while (next != null && pages < 20) {
+            val page = get<MalPage>(next)
+            result += page.data.map { it.toEntry() }
+            next = page.paging?.next
+            pages++
+        }
+        return result
+    }
+
+    /** Cambia el estado y los capítulos leídos de una obra en la lista del usuario. */
+    suspend fun update(malId: Int, status: ReadingStatus, chaptersRead: Int?) {
+        val form = FormBody.Builder().add("status", MalStatus.toMal(status))
+        if (chaptersRead != null) form.add("num_chapters_read", chaptersRead.toString())
+        send { token ->
+            Request.Builder().url("$API/manga/$malId/my_list_status")
+                .header("Authorization", "Bearer $token")
+                .patch(form.build())
+                .build()
+        }
+    }
+
+    private fun MalListItem.toEntry() = MalEntry(
+        id = node.id,
+        title = node.title,
+        altTitles = listOfNotNull(node.altTitles?.en, node.altTitles?.ja).filter { it.isNotBlank() } +
+            node.altTitles?.synonyms.orEmpty(),
+        coverUrl = node.picture?.large ?: node.picture?.medium,
+        numChapters = node.numChapters,
+        status = MalStatus.fromMal(listStatus?.status),
+        chaptersRead = listStatus?.chaptersRead ?: 0,
+        updatedAt = listStatus?.updatedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0,
+    )
+
+    private suspend inline fun <reified T> get(url: String): T {
+        val body = send { token -> Request.Builder().url(url).header("Authorization", "Bearer $token").build() }
+        return json.decodeFromString(body)
+    }
+
+    /** Hace la petición con la llave de acceso; si caducó, la renueva una vez y lo intenta de nuevo. */
+    private suspend fun send(build: (String) -> Request): String = withContext(Dispatchers.IO) {
+        val token = validToken()
+        client.newCall(build(token)).execute().use { response ->
+            if (response.code != 401) return@withContext readOrThrow(response)
+        }
+        val fresh = refresh(force = true)
+        client.newCall(build(fresh)).execute().use { readOrThrow(it) }
+    }
+
+    private fun readOrThrow(response: okhttp3.Response): String {
+        val body = response.body.string()
+        return when {
+            response.isSuccessful -> body
+            response.code == 401 -> {
+                logout()
+                throw IOException("La sesión de MyAnimeList caducó. Vuelve a conectar la cuenta en Ajustes.")
+            }
+            response.code == 404 -> throw IOException("Esa obra no existe en MyAnimeList.")
+            response.code == 429 -> throw IOException("MyAnimeList pide esperar un poco. Inténtalo en unos minutos.")
+            response.code >= 500 -> throw IOException("MyAnimeList no responde ahora mismo (error ${response.code}).")
+            else -> throw IOException("MyAnimeList respondió con un error (${response.code}).")
+        }
+    }
+
+    private suspend fun validToken(): String {
+        val token = prefs.getString(KEY_ACCESS, null) ?: throw IOException("No hay ninguna cuenta de MyAnimeList conectada.")
+        // Se renueva un poco antes de que caduque.
+        if (System.currentTimeMillis() < prefs.getLong(KEY_EXPIRES, 0) - 60_000) return token
+        return refresh(force = false)
+    }
+
+    private suspend fun refresh(force: Boolean): String = refreshLock.withLock {
+        val current = prefs.getString(KEY_ACCESS, null)
+        if (!force && current != null && System.currentTimeMillis() < prefs.getLong(KEY_EXPIRES, 0) - 60_000) {
+            return current
+        }
+        val refreshToken = prefs.getString(KEY_REFRESH, null)
+            ?: throw IOException("No hay ninguna cuenta de MyAnimeList conectada.")
+        val form = FormBody.Builder()
+            .add("client_id", BuildConfig.MAL_CLIENT_ID)
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", refreshToken)
+            .build()
+        val token = try {
+            tokenRequest(form)
+        } catch (e: MalAuthException) {
+            logout()
+            throw IOException("La sesión de MyAnimeList caducó. Vuelve a conectar la cuenta en Ajustes.", e)
+        }
+        saveToken(token)
+        token.accessToken
+    }
+
+    private class MalAuthException(message: String) : IOException(message)
+
+    private suspend fun tokenRequest(form: FormBody): MalToken = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(TOKEN_URL).post(form).build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (response.code in 400..499) throw MalAuthException("MyAnimeList no aceptó la conexión (${response.code}).")
+            if (!response.isSuccessful) throw IOException("MyAnimeList no responde ahora mismo (error ${response.code}).")
+            json.decodeFromString<MalToken>(body)
+        }
+    }
+
+    private fun saveToken(token: MalToken) {
+        prefs.edit()
+            .putString(KEY_ACCESS, token.accessToken)
+            .putString(KEY_REFRESH, token.refreshToken)
+            .putLong(KEY_EXPIRES, System.currentTimeMillis() + token.expiresIn * 1000)
+            .apply()
+    }
+
+    companion object {
+        /** Archivo privado con las llaves (excluido de las copias de Android y de las de Shiori). */
+        const val PREFS = "mal_auth"
+        const val REDIRECT_URI = "shiori://mal-callback"
+        private const val AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
+        private const val TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
+        private const val API = "https://api.myanimelist.net/v2"
+        private const val KEY_ACCESS = "access"
+        private const val KEY_REFRESH = "refresh"
+        private const val KEY_EXPIRES = "expires"
+        private const val KEY_USER = "user"
+        private const val KEY_PICTURE = "picture"
+        private const val KEY_VERIFIER = "verifier"
+        private const val KEY_STATE = "state"
+
+        private const val TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+
+        fun randomToken(length: Int): String {
+            val random = SecureRandom()
+            return String(CharArray(length) { TOKEN_CHARS[random.nextInt(TOKEN_CHARS.length)] })
+        }
+    }
+}

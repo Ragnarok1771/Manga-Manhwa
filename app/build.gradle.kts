@@ -25,6 +25,9 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "UPDATE_REPO", "\"ragnarok1771/manga-manhwa\"")
+        // Client ID de la app registrada en MyAnimeList (secreto de GitHub MAL_CLIENT_ID). Vacío: no se ofrece.
+        val malClientId = (System.getenv("MAL_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() }
+        buildConfigField("String", "MAL_CLIENT_ID", "\"$malClientId\"")
         // Solo móviles reales (ARM): las librerías para emuladores x86 ocupaban ~3,5 MB del APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
