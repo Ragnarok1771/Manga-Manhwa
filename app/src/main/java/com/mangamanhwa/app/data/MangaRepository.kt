@@ -13,6 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Punto único de acceso a los datos: MangaDex (red) + biblioteca y progreso (base de datos local).
  * Guarda en memoria las obras y capítulos ya consultados para no repetir peticiones.
  */
+data class NewChapters(val mangaId: String, val title: String, val count: Int)
+
+private const val REQUEST_SPACING_MS = 300L
+
 class MangaRepository(
     private val api: MangaDexApi,
     private val db: AppDatabase,
@@ -62,20 +66,77 @@ class MangaRepository(
     suspend fun setStatus(manga: Manga, status: ReadingStatus) {
         val now = System.currentTimeMillis()
         val existing = db.libraryDao().get(manga.id)
-        db.libraryDao().upsert(
-            LibraryEntity(
-                mangaId = manga.id,
-                title = manga.title,
-                coverUrl = manga.coverUrl,
-                originalLanguage = manga.originalLanguage,
-                status = status.name,
-                addedAt = existing?.addedAt ?: now,
-                updatedAt = now,
-            ),
+        val entry = existing?.copy(
+            title = manga.title,
+            coverUrl = manga.coverUrl,
+            originalLanguage = manga.originalLanguage,
+            status = status.name,
+            updatedAt = now,
+        ) ?: LibraryEntity(
+            mangaId = manga.id,
+            title = manga.title,
+            coverUrl = manga.coverUrl,
+            originalLanguage = manga.originalLanguage,
+            status = status.name,
+            addedAt = now,
+            updatedAt = now,
         )
+        db.libraryDao().upsert(entry)
+        // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
+        if (existing == null) runCatching { checkUpdates(listOf(manga.id)) }
     }
 
     suspend fun removeFromLibrary(mangaId: String) = db.libraryDao().delete(mangaId)
+
+    /** Quita la etiqueta "NUEVO": el usuario ya ha visto la lista de capítulos. */
+    suspend fun markSeen(mangaId: String, latestNumber: Double? = null) {
+        if (latestNumber != null) db.libraryDao().markSeenUpTo(mangaId, latestNumber) else db.libraryDao().markSeen(mangaId)
+    }
+
+    // ---- Novedades y calendario ----
+
+    /**
+     * Revisa en MangaDex los capítulos recientes de las obras de la biblioteca (o solo de [ids]):
+     * cuenta los capítulos nuevos y estima el día de la semana en que suele actualizarse cada una.
+     * Devuelve las obras que tienen capítulos nuevos desde la revisión anterior.
+     */
+    suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> {
+        val entries = db.libraryDao().getAll().filter { ids == null || it.mangaId in ids }
+        val found = mutableListOf<NewChapters>()
+        val now = java.time.Instant.now()
+        val zone = java.time.ZoneId.systemDefault()
+        for ((index, entry) in entries.withIndex()) {
+            if (index > 0) kotlinx.coroutines.delay(REQUEST_SPACING_MS) // respetar el límite de MangaDex
+            val chapters = runCatching { api.getLatestChapters(entry.mangaId) }.getOrNull() ?: continue
+            val numbers = chapters.mapNotNull { it.numberValue }.distinct()
+            val latest = numbers.maxOrNull()
+            val schedule = UpdateSchedule.estimate(chapters, now, zone)
+            val lastAt = chapters.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt) }.maxOrNull()
+
+            // La primera revisión solo fija el punto de partida (no hay nada "nuevo" todavía).
+            val known = entry.knownChapter ?: latest
+            val newCount = if (known != null) numbers.count { it > known } else 0
+            val previousLatest = entry.latestChapter
+            val current = db.libraryDao().get(entry.mangaId) ?: continue
+            db.libraryDao().upsert(
+                current.copy(
+                    knownChapter = known,
+                    latestChapter = latest,
+                    newCount = newCount,
+                    updateDay = schedule.day?.value,
+                    updatePattern = schedule.pattern.name,
+                    lastChapterAt = lastAt?.toEpochMilli(),
+                    lastCheckedAt = System.currentTimeMillis(),
+                    updatedAt = if (newCount > current.newCount) System.currentTimeMillis() else current.updatedAt,
+                ),
+            )
+            if (latest != null && previousLatest != null && latest > previousLatest && newCount > 0) {
+                found += NewChapters(entry.mangaId, entry.title, newCount)
+            }
+        }
+        if (ids == null) chapterCache.clear()
+        return found
+    }
 
     // ---- Progreso ----
 

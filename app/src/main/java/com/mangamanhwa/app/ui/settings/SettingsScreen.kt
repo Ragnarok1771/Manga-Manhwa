@@ -91,6 +91,15 @@ fun SettingsScreen(
         )
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Section("Biblioteca")
+        SwitchRow(
+            title = "Avisar de capítulos nuevos",
+            subtitle = "Revisa cada 6 horas tu biblioteca y envía una notificación si hay capítulos nuevos.",
+            checked = settings.notifyNewChapters,
+            onChange = { scope.launch { settingsRepository.setNotifyNewChapters(it) } },
+        )
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Section("Almacenamiento")
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -30,6 +30,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Recorrido por la app real (datos en vivo de MangaDex) que guarda capturas de pantalla.
@@ -69,8 +72,26 @@ class ScreenshotTour {
                 repo.setStatus(m, if (i < 6) ReadingStatus.READING else statuses[i % statuses.size])
             }
         }
-        settle(6000)
+        // Obras que se actualizan a menudo, para que el calendario tenga días con contenido.
+        val activeIds = recentSpanishMangaIds().take(25)
+        runBlocking {
+            activeIds.forEach { id -> runCatching { repo.setStatus(repo.manga(id), ReadingStatus.READING) } }
+            repo.checkUpdates()
+            // Simulamos capítulos nuevos en dos obras para ver la etiqueta "NUEVO".
+            val dao = container.database.libraryDao()
+            dao.getAll().filter { it.status == ReadingStatus.READING.name }.take(2).forEachIndexed { i, e ->
+                dao.upsert(e.copy(newCount = if (i == 0) 2 else 1, updatedAt = System.currentTimeMillis()))
+            }
+        }
+        settle(8000)
         shot("1_biblioteca")
+
+        tab("Calendario")
+        settle(8000)
+        shot("1b_calendario")
+        rule.onNodeWithText("OTROS").performClick()
+        settle(4000)
+        shot("1c_calendario_otros")
         if (System.getProperty("quick") != null) return
 
         // Explorar
@@ -118,6 +139,20 @@ class ScreenshotTour {
         tab("Ajustes")
         settle(2000)
         shot("10_ajustes")
+    }
+
+    /** Obras con capítulos en español publicados en los últimos días. */
+    private fun recentSpanishMangaIds(): List<String> {
+        val url = "https://api.mangadex.org/chapter?limit=100&order%5BreadableAt%5D=desc" +
+            "&translatedLanguage%5B%5D=es-la&translatedLanguage%5B%5D=es"
+        val body = container.httpClient.newCall(okhttp3.Request.Builder().url(url).build()).execute()
+            .use { it.body.string() }
+        val data = container.json.parseToJsonElement(body).jsonObject["data"]!!.jsonArray
+        return data.flatMap { chapter ->
+            chapter.jsonObject["relationships"]!!.jsonArray
+                .filter { it.jsonObject["type"]!!.jsonPrimitive.content == "manga" }
+                .map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        }.distinct()
     }
 
     private fun firstWithChapters(list: List<Manga>): Manga = runBlocking {

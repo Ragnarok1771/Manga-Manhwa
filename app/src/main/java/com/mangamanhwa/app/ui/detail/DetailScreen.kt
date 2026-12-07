@@ -106,7 +106,7 @@ fun DetailScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                item { Header(manga) }
+                item { Header(manga, state.scheduleText) }
                 item {
                     Actions(
                         status = state.status,
@@ -208,7 +208,7 @@ fun DetailScreen(
 }
 
 @Composable
-private fun Header(manga: Manga) {
+private fun Header(manga: Manga, scheduleText: String?) {
     Row(Modifier.padding(16.dp)) {
         AsyncImage(
             model = manga.coverUrl,
@@ -237,6 +237,14 @@ private fun Header(manga: Manga) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
+            if (scheduleText != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "📅 $scheduleText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

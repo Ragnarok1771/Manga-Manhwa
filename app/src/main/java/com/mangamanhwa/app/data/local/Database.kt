@@ -1,5 +1,6 @@
 package com.mangamanhwa.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -8,6 +9,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Obra guardada en la biblioteca con su estado (Leyendo, Terminado, ...). */
@@ -20,6 +23,19 @@ data class LibraryEntity(
     val status: String,
     val addedAt: Long,
     val updatedAt: Long,
+    /** Último capítulo (número) que el usuario ya ha visto en la lista. */
+    val knownChapter: Double? = null,
+    /** Último capítulo en español publicado según la última revisión. */
+    val latestChapter: Double? = null,
+    /** Capítulos nuevos desde la última vez que se abrió la obra (etiqueta "NUEVO"). */
+    @ColumnInfo(defaultValue = "0") val newCount: Int = 0,
+    /** Día estimado de actualización (1 = lunes … 7 = domingo) o null si no hay día fijo. */
+    val updateDay: Int? = null,
+    /** Ritmo estimado: WEEKLY, BIWEEKLY, IRREGULAR, INACTIVE o null si aún no se ha revisado. */
+    val updatePattern: String? = null,
+    /** Fecha (epoch ms) del capítulo más reciente en español. */
+    val lastChapterAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val lastCheckedAt: Long = 0,
 )
 
 /** Progreso de lectura de cada capítulo: última página vista y si se terminó. */
@@ -39,6 +55,9 @@ interface LibraryDao {
     @Query("SELECT * FROM library ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<LibraryEntity>>
 
+    @Query("SELECT * FROM library")
+    suspend fun getAll(): List<LibraryEntity>
+
     @Query("SELECT * FROM library WHERE mangaId = :mangaId")
     fun observe(mangaId: String): Flow<LibraryEntity?>
 
@@ -53,6 +72,17 @@ interface LibraryDao {
 
     @Query("DELETE FROM library WHERE mangaId = :mangaId")
     suspend fun delete(mangaId: String)
+
+    /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
+    @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
+    suspend fun markSeen(mangaId: String)
+
+    /** Igual que [markSeen], pero con el último capítulo que se acaba de ver en la lista. */
+    @Query(
+        "UPDATE library SET latestChapter = MAX(COALESCE(latestChapter, :number), :number), " +
+            "knownChapter = MAX(COALESCE(latestChapter, :number), :number), newCount = 0 WHERE mangaId = :mangaId",
+    )
+    suspend fun markSeenUpTo(mangaId: String, number: Double)
 }
 
 @Dao
@@ -75,10 +105,27 @@ interface ProgressDao {
 
 @Database(
     entities = [LibraryEntity::class, ChapterProgressEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun progressDao(): ProgressDao
+
+    companion object {
+        /** v2: datos para la etiqueta "NUEVO" y el calendario de actualizaciones. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "knownChapter REAL",
+                    "latestChapter REAL",
+                    "newCount INTEGER NOT NULL DEFAULT 0",
+                    "updateDay INTEGER",
+                    "updatePattern TEXT",
+                    "lastChapterAt INTEGER",
+                    "lastCheckedAt INTEGER NOT NULL DEFAULT 0",
+                ).forEach { db.execSQL("ALTER TABLE library ADD COLUMN $it") }
+            }
+        }
+    }
 }

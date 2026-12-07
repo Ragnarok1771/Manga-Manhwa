@@ -42,6 +42,8 @@ fun MangaCoverCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badge: String? = null,
+    /** Etiqueta destacada debajo del tipo (p. ej. "NUEVO · 2"). */
+    highlight: String? = null,
 ) {
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
@@ -78,22 +80,45 @@ fun MangaCoverCard(
                     .align(Alignment.BottomStart)
                     .padding(8.dp),
             )
-            if (badge != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(bottomEnd = 8.dp),
-                    modifier = Modifier.align(Alignment.TopStart),
-                ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+            // Etiquetas apiladas en la esquina: nunca se tapan entre sí.
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+            ) {
+                if (badge != null) {
+                    Pill(badge, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                }
+                if (highlight != null) {
+                    Pill(highlight, NewBadgeColor, Color.Black, bold = true)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Pill(text: String, background: Color, content: Color, bold: Boolean = false) {
+    Surface(color = background, shape = RoundedCornerShape(6.dp), shadowElevation = 2.dp) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            color = content,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** Amarillo intenso para que "NUEVO" destaque sobre cualquier portada. */
+val NewBadgeColor = Color(0xFFFFD54F)
+
+fun newBadgeText(count: Int): String? = when {
+    count <= 0 -> null
+    count == 1 -> "NUEVO"
+    else -> "NUEVO · $count"
 }
 
 @Composable

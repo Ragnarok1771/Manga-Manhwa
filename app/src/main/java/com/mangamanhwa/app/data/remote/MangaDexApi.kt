@@ -103,6 +103,23 @@ class MangaDexApi(
         return result.sortedWith(Chapters.descending)
     }
 
+    /** Los capítulos en español publicados más recientemente (para detectar novedades). */
+    suspend fun getLatestChapters(mangaId: String, limit: Int = 100): List<Chapter> {
+        val url = baseUrl.newBuilder()
+            .addPathSegments("manga/$mangaId/feed")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("order[readableAt]", "desc")
+            .apply {
+                SPANISH.forEach { addQueryParameter("translatedLanguage[]", it) }
+                CONTENT_RATINGS.forEach { addQueryParameter("contentRating[]", it) }
+            }
+            .build()
+        val page: MdListResponse<MdChapter> = get(url)
+        return page.data
+            .filter { it.attributes.externalUrl == null && !it.attributes.isUnavailable && it.attributes.pages > 0 }
+            .map { it.toChapter(mangaId) }
+    }
+
     /** URLs de las imágenes de un capítulo. [dataSaver] = imágenes comprimidas (ocupan menos). */
     suspend fun getPageUrls(chapterId: String, dataSaver: Boolean): List<String> {
         val url = baseUrl.newBuilder().addPathSegments("at-home/server/$chapterId").build()

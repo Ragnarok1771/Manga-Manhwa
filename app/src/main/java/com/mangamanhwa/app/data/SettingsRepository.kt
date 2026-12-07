@@ -17,6 +17,7 @@ data class Settings(
     val dataSaver: Boolean = false,
     val checkUpdates: Boolean = true,
     val skippedVersion: String? = null,
+    val notifyNewChapters: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -25,6 +26,7 @@ class SettingsRepository(private val context: Context) {
         val dataSaver = booleanPreferencesKey("data_saver")
         val checkUpdates = booleanPreferencesKey("check_updates")
         val skippedVersion = stringPreferencesKey("skipped_version")
+        val notifyNewChapters = booleanPreferencesKey("notify_new_chapters")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -37,11 +39,13 @@ class SettingsRepository(private val context: Context) {
         dataSaver = this[Keys.dataSaver] ?: false,
         checkUpdates = this[Keys.checkUpdates] ?: true,
         skippedVersion = this[Keys.skippedVersion],
+        notifyNewChapters = this[Keys.notifyNewChapters] ?: true,
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
     suspend fun setDataSaver(enabled: Boolean) = edit { it[Keys.dataSaver] = enabled }
     suspend fun setCheckUpdates(enabled: Boolean) = edit { it[Keys.checkUpdates] = enabled }
+    suspend fun setNotifyNewChapters(enabled: Boolean) = edit { it[Keys.notifyNewChapters] = enabled }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

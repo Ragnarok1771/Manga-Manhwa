@@ -29,6 +29,8 @@ data class DetailState(
     val chaptersLoading: Boolean = true,
     val chaptersError: String? = null,
     val status: ReadingStatus? = null,
+    /** "Suele actualizarse los sábados (semanal)" si está en la biblioteca y se ha podido estimar. */
+    val scheduleText: String? = null,
     val progress: Map<String, ChapterProgressEntity> = emptyMap(),
 ) {
     val continueTarget: ContinueTarget?
@@ -51,6 +53,16 @@ data class DetailState(
         }
 }
 
+private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): String? {
+    val pattern = com.mangamanhwa.app.data.UpdatePattern.from(entry.updatePattern) ?: return null
+    val day = entry.updateDay?.let { java.time.DayOfWeek.of(it) }
+    return if (day != null) {
+        "Suele actualizarse: ${com.mangamanhwa.app.data.UpdateSchedule.dayName(day).lowercase()} (${pattern.label.lowercase()})"
+    } else {
+        pattern.label
+    }
+}
+
 class DetailViewModel(
     private val mangaId: String,
     private val repository: MangaRepository,
@@ -61,9 +73,15 @@ class DetailViewModel(
 
     val state: StateFlow<DetailState> = combine(
         remote,
-        repository.observeLibraryEntry(mangaId).map { entry -> entry?.let { ReadingStatus.from(it.status) } },
+        repository.observeLibraryEntry(mangaId),
         repository.observeProgress(mangaId).map { list -> list.associateBy { it.chapterId } },
-    ) { base, status, progress -> base.copy(status = status, progress = progress) }
+    ) { base, entry, progress ->
+        base.copy(
+            status = entry?.let { ReadingStatus.from(it.status) },
+            scheduleText = entry?.let(::scheduleText),
+            progress = progress,
+        )
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), remote.value)
 
     init {
@@ -80,7 +98,11 @@ class DetailViewModel(
         viewModelScope.launch {
             remote.update { it.copy(chaptersLoading = true, chaptersError = null) }
             runCatching { repository.chapters(mangaId, refresh) }
-                .onSuccess { chapters -> remote.update { it.copy(chapters = chapters, chaptersLoading = false) } }
+                .onSuccess { chapters ->
+                    remote.update { it.copy(chapters = chapters, chaptersLoading = false) }
+                    // Al ver la lista de capítulos, desaparece la etiqueta "NUEVO" de la biblioteca.
+                    repository.markSeen(mangaId, chapters.mapNotNull { it.numberValue }.maxOrNull())
+                }
                 .onFailure { e -> remote.update { it.copy(chaptersLoading = false, chaptersError = e.toUserMessage()) } }
         }
     }

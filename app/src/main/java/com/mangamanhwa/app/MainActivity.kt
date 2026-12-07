@@ -1,14 +1,22 @@
 package com.mangamanhwa.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Settings
@@ -33,6 +41,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.mangamanhwa.app.ui.calendar.CalendarScreen
+import com.mangamanhwa.app.ui.calendar.CalendarViewModel
 import com.mangamanhwa.app.ui.detail.DetailScreen
 import com.mangamanhwa.app.ui.detail.DetailViewModel
 import com.mangamanhwa.app.ui.explore.ExploreScreen
@@ -49,6 +59,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable object LibraryRoute
 @Serializable object ExploreRoute
+@Serializable object CalendarRoute
 @Serializable object SettingsRoute
 @Serializable data class DetailRoute(val mangaId: String)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String)
@@ -63,6 +74,7 @@ private data class TopLevel(
 private val topLevels = listOf(
     TopLevel(LibraryRoute, "Biblioteca", Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
     TopLevel(ExploreRoute, "Explorar", Icons.Outlined.Explore, Icons.Filled.Explore),
+    TopLevel(CalendarRoute, "Calendario", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth),
     TopLevel(SettingsRoute, "Ajustes", Icons.Outlined.Settings, Icons.Filled.Settings),
 )
 
@@ -85,6 +97,17 @@ private fun App() {
     val backStack by navController.currentBackStackEntryAsState()
     val destination = backStack?.destination
     val currentTop = topLevels.firstOrNull { top -> destination?.hasRoute(top.route::class) == true }
+
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED &&
+            container.settings.current().notifyNewChapters
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val updateViewModel: UpdateViewModel = viewModel { UpdateViewModel(container.updateChecker, container.settings) }
     LaunchedEffect(Unit) { updateViewModel.checkOnStart() }
@@ -131,6 +154,12 @@ private fun App() {
             composable<ExploreRoute> {
                 ExploreScreen(
                     viewModel = viewModel { ExploreViewModel(container.repository) },
+                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                )
+            }
+            composable<CalendarRoute> {
+                CalendarScreen(
+                    viewModel = viewModel { CalendarViewModel(container.repository) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
                 )
             }

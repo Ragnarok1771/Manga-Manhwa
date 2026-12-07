@@ -15,6 +15,7 @@ import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.remote.MangaDexApi
+import com.mangamanhwa.app.data.update.LibraryUpdateWorker
 import com.mangamanhwa.app.data.update.UpdateChecker
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -40,7 +41,9 @@ class AppContainer(context: Context) {
         }
         .build()
 
-    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "manga.db").build()
+    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "manga.db")
+        .addMigrations(AppDatabase.MIGRATION_1_2)
+        .build()
 
     val settings = SettingsRepository(context)
     val repository = MangaRepository(MangaDexApi(httpClient, json), database)
@@ -54,6 +57,9 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
+        // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
+        runCatching { LibraryUpdateWorker.schedule(this) }
     }
 
     /** Cargador de imágenes con caché limitada para que la app no crezca sin control. */
