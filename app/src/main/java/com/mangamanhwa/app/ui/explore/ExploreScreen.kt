@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -202,6 +205,21 @@ fun ExploreScreen(
             }
         }
 
+        if (state.searchingMore) {
+            // Buscando en todas las fuentes: lo encontrado ya se ve y el resto va llegando.
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text(
+                    "Buscando en más fuentes… ${state.searchDone} de ${state.searchTotal}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { state.searchDone.toFloat() / state.searchTotal },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         when {
             state.loading -> LoadingBox()
             state.error != null -> MessageBox(state.error!!, actionLabel = "Reintentar", onAction = viewModel::retry)

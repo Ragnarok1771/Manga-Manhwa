@@ -1,5 +1,20 @@
 package com.mangamanhwa.app.ui.settings
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import com.mangamanhwa.app.ui.theme.ColorPickerDialog
+import com.mangamanhwa.app.ui.theme.THEME_PRESETS
+import com.mangamanhwa.app.ui.theme.ThemeColor
+import com.mangamanhwa.app.ui.theme.ThemeColors
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Download
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,11 +85,13 @@ import java.util.Date
 
 /** Secciones de Ajustes (cada una es una pantalla propia, para encontrar todo más fácil). */
 private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
+    APPEARANCE("Apariencia", "Colores de toda la app, con rueda de color", Icons.Outlined.Palette),
     READER("Lector", "Modo de lectura y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
     LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
+    DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
     EXPLORE("Explorar y fuentes", "Extensiones, contenido +18 y obras incompletas", Icons.Outlined.Explore),
     BACKUP("Copias de seguridad", "Automáticas, restaurar, exportar e importar", Icons.Outlined.Backup),
-    STORAGE("Almacenamiento", "Caché de imágenes", Icons.Outlined.Storage),
+    STORAGE("Almacenamiento", "Caché de imágenes y espacio de las descargas", Icons.Outlined.Storage),
     UPDATES("Actualizaciones", "Versión de Shiori", Icons.Outlined.SystemUpdate),
     ABOUT("Acerca de", "Fuentes y créditos", Icons.Outlined.Info),
 }
@@ -85,6 +102,7 @@ fun SettingsScreen(
     updateViewModel: UpdateViewModel,
     onOpenExtensions: () -> Unit = {},
     backupManager: BackupManager? = null,
+    onOpenDownloads: () -> Unit = {},
 ) {
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
@@ -103,7 +121,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { pageName = p.name }
+                        .clickable { if (p == SettingsPage.DOWNLOADS) onOpenDownloads() else pageName = p.name }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Icon(p.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -125,11 +143,13 @@ fun SettingsScreen(
             Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
         when (page) {
+            SettingsPage.APPEARANCE -> AppearancePage(settings, settingsRepository)
             SettingsPage.READER -> ReaderPage(settings, settingsRepository)
             SettingsPage.LIBRARY -> LibraryPage(settings, settingsRepository)
             SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions)
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
-            SettingsPage.STORAGE -> StoragePage()
+            SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
+            SettingsPage.DOWNLOADS -> Unit
             SettingsPage.UPDATES -> UpdatesPage(settings, settingsRepository, updateViewModel)
             SettingsPage.ABOUT -> Text(
                 "Catálogo, portadas y capítulos de MangaDex (mangadex.org) y de las extensiones que tú añadas. " +
@@ -341,7 +361,7 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
 }
 
 @Composable
-private fun StoragePage() {
+private fun StoragePage(onOpenDownloads: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheSize by remember { mutableStateOf<Long?>(null) }
@@ -357,7 +377,131 @@ private fun StoragePage() {
             cacheSize = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
         }
     }
+    var downloadsSize by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) {
+        downloadsSize = withContext(Dispatchers.IO) {
+            java.io.File(context.filesDir, "downloads").walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        }
+    }
+    ActionRow("Descargas", "Ocupan ${downloadsSize?.let(::formatBytes) ?: "…"} · toca para verlas o borrarlas", onOpenDownloads)
 }
+
+/** Apariencia: temas listos y cada color de la app con su rueda de color. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AppearancePage(settings: Settings, repo: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+    val colors = remember(settings.themeColors) { ThemeColors.parse(settings.themeColors) }
+    var editing by remember { mutableStateOf<ThemeColor?>(null) }
+    fun save(newColors: ThemeColors) = scope.launch { repo.setThemeColors(newColors.encode()) }
+
+    Text(
+        "Temas",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+    )
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(horizontal = 16.dp),
+    ) {
+        THEME_PRESETS.forEach { preset ->
+            val presetColors = ThemeColors(preset.colors.mapValues { it.value.toInt() })
+            val selected = colors.custom.filterKeys { it in PRESET_KEYS } == presetColors.custom
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        // Se cambian fondo y colores principales; las etiquetas se conservan.
+                        save(ThemeColors(colors.custom.filterKeys { it !in PRESET_KEYS } + presetColors.custom))
+                    }
+                    .padding(4.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(presetColors[ThemeColor.BACKGROUND])
+                        .border(
+                            if (selected) 3.dp else 1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(16.dp).clip(CircleShape).background(presetColors[ThemeColor.ACCENT]))
+                        Box(Modifier.size(16.dp).clip(CircleShape).background(presetColors[ThemeColor.SECONDARY]))
+                    }
+                }
+                Text(preset.name, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+
+    ThemeColor.entries.groupBy { it.group }.forEach { (group, keys) ->
+        Text(
+            group,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+        )
+        keys.forEach { key ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { editing = key }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors[key])
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(key.label)
+                    Text(
+                        if (key in colors.custom) "Personalizado" else "Por defecto",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "#%06X".format(colors[key].toArgb() and 0xFFFFFF),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    if (colors.custom.isNotEmpty()) {
+        TextButton(
+            onClick = { save(ThemeColors()) },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+        ) { Text("Restablecer todos los colores") }
+    }
+
+    editing?.let { key ->
+        ColorPickerDialog(
+            title = key.label,
+            initial = colors[key],
+            onDismiss = { editing = null },
+            onPick = { picked ->
+                save(colors.with(key, picked))
+                editing = null
+            },
+        )
+    }
+}
+
+/** Los colores que cambian los temas listos (las etiquetas no). */
+private val PRESET_KEYS = setOf(ThemeColor.ACCENT, ThemeColor.SECONDARY, ThemeColor.BACKGROUND)
 
 @Composable
 private fun UpdatesPage(settings: Settings, repo: SettingsRepository, updateViewModel: UpdateViewModel) {

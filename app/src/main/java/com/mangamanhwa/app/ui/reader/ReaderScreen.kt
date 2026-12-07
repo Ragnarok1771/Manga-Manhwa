@@ -109,13 +109,24 @@ fun ReaderScreen(
     // Al llegar a la última página aparecen las barras con el botón del siguiente capítulo.
     LaunchedEffect(chapterId, atEnd) { if (atEnd) overlay = true }
 
-    // Precarga todas las páginas del capítulo (empezando por donde se abre) para que no haya esperas.
+    // Precarga las próximas páginas solo al disco (no a la memoria): no hay esperas al pasar
+    // página y la RAM no se llena con un capítulo entero de golpe.
     val context = LocalContext.current
-    LaunchedEffect(chapterId, ready) {
+    val prefetched = remember(chapterId) { HashSet<Int>() }
+    LaunchedEffect(chapterId, ready, state.currentPage) {
         if (ready) {
             val loader = SingletonImageLoader.get(context)
-            val order = state.pages.drop(state.startPage) + state.pages.take(state.startPage)
-            order.forEach { loader.enqueue(ImageRequest.Builder(context).data(it).build()) }
+            val from = state.currentPage + 1
+            (from until (from + PREFETCH_AHEAD).coerceAtMost(state.pages.size)).forEach { index ->
+                if (prefetched.add(index)) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(state.pages[index])
+                            .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                            .build(),
+                    )
+                }
+            }
         }
     }
 
@@ -447,3 +458,6 @@ private fun ImmersiveMode(showSystemBars: Boolean) {
         }
     }
 }
+
+/** Páginas que se descargan por adelantado mientras se lee. */
+private const val PREFETCH_AHEAD = 6

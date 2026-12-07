@@ -95,7 +95,7 @@ fun MangaCoverCard(
                     Pill(badge, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                 }
                 if (highlight != null) {
-                    Pill(highlight, NewBadgeColor, Color.Black, bold = true)
+                    Pill(highlight, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor), bold = true)
                 }
             }
         }
@@ -127,7 +127,11 @@ private fun Pill(text: String, background: Color, content: Color, bold: Boolean 
 }
 
 /** Amarillo intenso para que "NUEVO" destaque sobre cualquier portada. */
-val NewBadgeColor = Color(0xFFFFD54F)
+/** Color de la etiqueta "NUEVO" (se puede cambiar en Ajustes > Apariencia). */
+val NewBadgeColor: Color
+    @androidx.compose.runtime.Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.mangamanhwa.app.ui.theme.LocalThemeColors.current[com.mangamanhwa.app.ui.theme.ThemeColor.NEW_BADGE]
 
 fun newBadgeText(count: Int): String? = when {
     count <= 0 -> null
@@ -178,12 +182,19 @@ fun MessageBox(
 val GridPadding = PaddingValues(12.dp)
 
 /** Color de cada estado de lectura (puntos de las secciones y del selector). */
-fun statusColor(status: ReadingStatus): Color = when (status) {
-    ReadingStatus.READING -> Color(0xFF4CAF50)
-    ReadingStatus.PAUSED -> Color(0xFFFFB300)
-    ReadingStatus.PLANNED -> Color(0xFF42A5F5)
-    ReadingStatus.COMPLETED -> Color(0xFFAB47BC)
-    ReadingStatus.DROPPED -> Color(0xFFEF5350)
+@androidx.compose.runtime.Composable
+@androidx.compose.runtime.ReadOnlyComposable
+fun statusColor(status: ReadingStatus): Color {
+    val colors = com.mangamanhwa.app.ui.theme.LocalThemeColors.current
+    return colors[
+        when (status) {
+            ReadingStatus.READING -> com.mangamanhwa.app.ui.theme.ThemeColor.READING
+            ReadingStatus.PAUSED -> com.mangamanhwa.app.ui.theme.ThemeColor.PAUSED
+            ReadingStatus.PLANNED -> com.mangamanhwa.app.ui.theme.ThemeColor.PLANNED
+            ReadingStatus.COMPLETED -> com.mangamanhwa.app.ui.theme.ThemeColor.COMPLETED
+            ReadingStatus.DROPPED -> com.mangamanhwa.app.ui.theme.ThemeColor.DROPPED
+        },
+    ]
 }
 
 /** Pregunta la edad antes de mostrar contenido para adultos. */

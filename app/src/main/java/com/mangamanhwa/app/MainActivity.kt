@@ -1,5 +1,13 @@
 package com.mangamanhwa.app
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
+import androidx.compose.ui.graphics.luminance
+import com.mangamanhwa.app.ui.theme.ThemeColor
+import com.mangamanhwa.app.ui.theme.ThemeColors
+import com.mangamanhwa.app.ui.downloads.DownloadsScreen
+import com.mangamanhwa.app.ui.downloads.DownloadsViewModel
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -83,6 +91,7 @@ import kotlinx.serialization.Serializable
 @Serializable object CalendarRoute
 @Serializable object SettingsRoute
 @Serializable object ExtensionsRoute
+@Serializable object DownloadsRoute
 @Serializable data class DetailRoute(val mangaId: String)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val advance: Boolean = false)
 
@@ -105,8 +114,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val settings = appContainer.settings
+        // Los colores guardados se leen antes de dibujar nada (así no parpadea el tema por defecto).
+        val initialColors = runCatching {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(400) { settings.current().themeColors } }
+        }.getOrNull().orEmpty()
+        val themeFlow = settings.settings.map { it.themeColors }.distinctUntilChanged()
         setContent {
-            MangaTheme { App() }
+            val saved by themeFlow.collectAsStateWithLifecycle(initialValue = initialColors)
+            val colors = remember(saved) { ThemeColors.parse(saved) }
+            val dark = colors[ThemeColor.BACKGROUND].luminance() <= 0.5f
+            LaunchedEffect(dark) {
+                // Iconos de la barra de estado claros u oscuros según el fondo elegido.
+                val style = if (dark) {
+                    androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            MangaTheme(colors) { App() }
         }
     }
 }
@@ -201,6 +228,7 @@ private fun App() {
                         }.getOrNull()
                         LibraryViewModel(container.repository, container.settings, installedAt)
                     },
+                    downloadsViewModel = viewModel { DownloadsViewModel(container.downloads) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
                     onRead = { mangaId, chapterId, advance ->
                         navController.navigate(ReaderRoute(mangaId, chapterId, advance))
@@ -225,6 +253,15 @@ private fun App() {
                     updateViewModel = updateViewModel,
                     onOpenExtensions = { navController.navigate(ExtensionsRoute) },
                     backupManager = container.backupManager,
+                    onOpenDownloads = { navController.navigate(DownloadsRoute) },
+                )
+            }
+            composable<DownloadsRoute> {
+                DownloadsScreen(
+                    viewModel = viewModel { DownloadsViewModel(container.downloads) },
+                    onBack = { navController.popBackStack() },
+                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
                 )
             }
             composable<DetailRoute> { entry ->

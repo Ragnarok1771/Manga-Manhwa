@@ -76,6 +76,8 @@ import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.ui.components.MessageBox
+import com.mangamanhwa.app.ui.downloads.DownloadsContent
+import com.mangamanhwa.app.ui.downloads.DownloadsViewModel
 import com.mangamanhwa.app.ui.components.NewBadgeColor
 import com.mangamanhwa.app.ui.components.newBadgeText
 import com.mangamanhwa.app.ui.components.statusColor
@@ -87,6 +89,7 @@ private val TABS = listOf("Biblioteca", "Historial", "Descargas", "Resumen")
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
+    downloadsViewModel: DownloadsViewModel,
     onOpenManga: (String) -> Unit,
     /** Abre el lector; advance = si ese capítulo ya está leído, pasar al siguiente. */
     onRead: (mangaId: String, chapterId: String, advance: Boolean) -> Unit,
@@ -108,7 +111,11 @@ fun LibraryScreen(
             when (page) {
                 0 -> LibraryTab(viewModel, onOpenManga, onRead)
                 1 -> HistoryTab(viewModel, onOpenManga, onRead)
-                2 -> DownloadsTab()
+                2 -> DownloadsContent(
+                    downloadsViewModel,
+                    onOpenManga,
+                    onRead = { mangaId, chapterId -> onRead(mangaId, chapterId, false) },
+                )
                 else -> StatsTab(viewModel)
             }
         }
@@ -392,7 +399,7 @@ private fun LibraryCard(
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
             ) {
                 kindOf(entry.originalLanguage)?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
-                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, Color.Black) }
+                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
             }
             if (selected != null) {
                 Box(
@@ -553,19 +560,4 @@ internal fun Pill(text: String, background: Color, content: Color) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Descargas
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun DownloadsTab() {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        MessageBox(
-            "Aquí verás tus descargas, de la A a la Z, con cuántos capítulos tienes de cada obra y cuánto ocupan.\n\n" +
-                "Las descargas llegan en la próxima actualización.",
-            icon = Icons.Outlined.Download,
-            modifier = Modifier.height(420.dp),
-        )
-    }
-}
 

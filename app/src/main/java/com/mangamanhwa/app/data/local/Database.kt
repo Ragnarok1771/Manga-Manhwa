@@ -257,8 +257,9 @@ interface ProgressDao {
         HistoryEntity::class,
         ChapterReadEntity::class,
         ReadingTimeEntity::class,
+        com.mangamanhwa.app.data.download.DownloadEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -267,8 +268,24 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun readabilityDao(): ReadabilityDao
     abstract fun historyDao(): HistoryDao
     abstract fun statsDao(): StatsDao
+    abstract fun downloadDao(): com.mangamanhwa.app.data.download.DownloadDao
 
     companion object {
+        /** v5: capítulos descargados para leer sin conexión. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `downloads` (`chapterId` TEXT NOT NULL, `mangaId` TEXT NOT NULL, " +
+                        "`mangaTitle` TEXT NOT NULL, `coverUrl` TEXT, `originalLanguage` TEXT, `chapterNumber` TEXT, " +
+                        "`chapterVolume` TEXT, `chapterTitle` TEXT, `language` TEXT NOT NULL, `groups` TEXT NOT NULL, " +
+                        "`publishedAt` TEXT, `state` TEXT NOT NULL, `pagesDone` INTEGER NOT NULL, " +
+                        "`pageCount` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, `error` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`chapterId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloads_mangaId` ON `downloads` (`mangaId`)")
+            }
+        }
+
         /** v2: datos para la etiqueta "NUEVO" y el calendario de actualizaciones. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

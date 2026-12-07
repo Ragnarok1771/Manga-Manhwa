@@ -42,9 +42,11 @@ private fun genreKey(name: String): String =
 private val ACCENTS = Regex("\\p{Mn}+")
 
 /** Una obra con su capítulo publicado más reciente (sección "Novedades"). */
+@kotlinx.serialization.Serializable
 data class RecentUpdate(val manga: Manga, val chapterNumber: String?, val publishedAt: String?)
 
 /** Lo que muestra la pantalla de Inicio desde MangaDex. */
+@kotlinx.serialization.Serializable
 data class HomeFeed(
     val featured: List<Manga>,
     val updates: List<RecentUpdate>,
@@ -77,7 +79,30 @@ class MangaRepository(
     private val db: AppDatabase,
     /** Obras de las extensiones instaladas (sus identificadores empiezan por "ext:"). */
     val extensions: ExtensionCatalog,
+    /** Carpeta donde se guarda el último Inicio, para mostrarlo al instante al abrir la app. */
+    private val filesDir: java.io.File? = null,
+    /** Capítulos descargados (se leen sin internet). */
+    val downloads: com.mangamanhwa.app.data.download.DownloadManager? = null,
 ) {
+    private val cacheJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val homeFile get() = filesDir?.let { java.io.File(it, "home_feed.json") }
+
+    /** El último Inicio que se cargó (aunque sea de otro día); null si no hay o no se puede leer. */
+    suspend fun savedHomeFeed(): HomeFeed? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            homeFile?.takeIf { it.exists() }?.readText()?.let { cacheJson.decodeFromString(HomeFeed.serializer(), it) }
+        }.getOrNull()?.also { feed -> feed.trending.forEach { mangaCache.putIfAbsent(it.id, it) } }
+    }
+
+    private suspend fun saveHomeFeed(feed: HomeFeed) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val file = homeFile ?: return@runCatching
+            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(cacheJson.encodeToString(HomeFeed.serializer(), feed))
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }
+    }
+
     private val mangaCache = ConcurrentHashMap<String, Manga>()
     private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
     private val genreMutex = Mutex()
@@ -99,10 +124,16 @@ class MangaRepository(
         page.items.forEach { mangaCache.putIfAbsent(it.id, it) }
     }
 
-    suspend fun manga(id: String, refresh: Boolean = false): Manga {
-        if (ExtIds.isExt(id)) return extensions.details(id, hint = libraryHint(id), refresh = refresh)
-        if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { return it }
-        return api.getManga(id).also { mangaCache[id] = it }
+    suspend fun manga(id: String, refresh: Boolean = false): Manga = try {
+        if (ExtIds.isExt(id)) {
+            extensions.details(id, hint = libraryHint(id), refresh = refresh)
+        } else {
+            if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { return it }
+            api.getManga(id).also { mangaCache[id] = it }
+        }
+    } catch (e: java.io.IOException) {
+        // Sin internet: lo que se sabe de la obra por la biblioteca o sus descargas.
+        cachedManga(id) ?: libraryHint(id) ?: downloads?.downloadedManga(id) ?: throw e
     }
 
     fun cachedManga(id: String): Manga? = if (ExtIds.isExt(id)) extensions.cached(id) else mangaCache[id]
@@ -124,15 +155,24 @@ class MangaRepository(
 
     suspend fun chapters(mangaId: String, refresh: Boolean = false): List<Chapter> {
         if (!refresh) chapterCache[mangaId]?.let { return it }
-        val list = if (ExtIds.isExt(mangaId)) {
-            extensions.chapters(mangaId).sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending)
-        } else {
-            api.getChapters(mangaId)
+        val list = try {
+            if (ExtIds.isExt(mangaId)) {
+                extensions.chapters(mangaId).sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending)
+            } else {
+                api.getChapters(mangaId)
+            }
+        } catch (e: java.io.IOException) {
+            // Sin internet se muestran los capítulos descargados (sin guardarlos en la caché).
+            return downloads?.downloadedChapters(mangaId)?.takeIf { it.isNotEmpty() } ?: throw e
         }
         return list.also { chapterCache[mangaId] = it }
     }
 
+    /** Páginas de un capítulo: las descargadas si lo está; si no, de internet. */
     suspend fun pageUrls(chapterId: String, dataSaver: Boolean): List<String> =
+        downloads?.localPages(chapterId) ?: remotePageUrls(chapterId, dataSaver)
+
+    suspend fun remotePageUrls(chapterId: String, dataSaver: Boolean): List<String> =
         if (ExtIds.isExt(chapterId)) extensions.pageUrls(chapterId) else api.getPageUrls(chapterId, dataSaver)
 
     suspend fun genres(): List<Genre> = genreMutex.withLock {
@@ -201,14 +241,23 @@ class MangaRepository(
         val latestByManga = LinkedHashMap<String, RecentChapter>()
         recent.forEach { latestByManga.putIfAbsent(it.mangaId, it) }
         val ids = latestByManga.keys.toList().take(100)
-        // Inicio nunca muestra contenido para adultos (se ve en la calle, en el autobús...).
-        val popular = api.getMangaBatch(ids, byPopularity = true, ratings = ContentPrefs.SAFE_RATINGS).filter { it.originalLanguage in ASIAN_ORIGINS }
+        // Las tres consultas a la vez (antes iban una tras otra y el Inicio tardaba el triple).
+        val (popular, safe, info) = coroutineScope {
+            // Inicio nunca muestra contenido para adultos (se ve en la calle, en el autobús...).
+            val popularAsync = async {
+                api.getMangaBatch(ids, byPopularity = true, ratings = ContentPrefs.SAFE_RATINGS)
+                    .filter { it.originalLanguage in ASIAN_ORIGINS }
+            }
+            // Destacados: solo obras para todo público, variadas y distintas cada día.
+            val safeAsync = async {
+                runCatching { api.getMangaBatch(ids, byPopularity = true, ratings = listOf("safe")) }
+                    .getOrDefault(emptyList())
+                    .filter { it.originalLanguage in ASIAN_ORIGINS }
+            }
+            val infoAsync = async { readability(ids) }
+            Triple(popularAsync.await(), safeAsync.await(), infoAsync.await())
+        }
         popular.forEach { mangaCache.putIfAbsent(it.id, it) }
-        // Destacados: solo obras para todo público, variadas y distintas cada día.
-        val safe = runCatching { api.getMangaBatch(ids, byPopularity = true, ratings = listOf("safe")) }
-            .getOrDefault(emptyList())
-            .filter { it.originalLanguage in ASIAN_ORIGINS }
-        val info = readability(ids)
         fun ok(id: String) = info[id]?.isShown(showIncomplete = false) ?: true
         val byId = popular.associateBy { it.id }
         val feed = HomeFeed(
@@ -224,6 +273,7 @@ class MangaRepository(
             trending = popular.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }.take(20),
         )
         homeCache = now to feed
+        saveHomeFeed(feed)
         return feed
     }
 

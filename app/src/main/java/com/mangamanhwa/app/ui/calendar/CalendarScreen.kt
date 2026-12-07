@@ -265,7 +265,7 @@ private fun DayChip(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            hasNews -> Color.Black
+                            hasNews -> com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)
                             selected -> colors.primary
                             else -> colors.onPrimary
                         },

@@ -16,7 +16,10 @@ App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin
 - **Inicio** personalizable (orden y secciones visibles): destacados con "Leer ahora" y "Mi lista", Continuar leyendo, Mi lista, Descubrimiento inteligente (Para ti según tus géneros, Gemas ocultas, Recién llegadas, Sorpréndeme), Top 10 de hoy, novedades y accesos por género.
 - **Copias automáticas** (cada 12 h, cada día o cada semana; se guardan las 5 últimas) en la carpeta que elijas, por ejemplo Documentos/Shiori, para que sobrevivan a desinstalar la app. Desde Ajustes → Copias de seguridad se ven, se restauran o se borran.
 - **Contenido +18** desactivado por defecto: al permitirlo (Ajustes → Explorar y fuentes, o "Mostrar +18" en Extensiones) se pide confirmar la edad. Aun así, en Explorar solo se ve al encender el botón rosa "+18", que vuelve a estar apagado cada vez que se abre la app; Inicio nunca lo muestra.
-- **Búsqueda**: la obra cuyo título (o título alternativo) coincide con lo escrito sale primero.
+- **Búsqueda**: la obra cuyo título (o título alternativo) coincide con lo escrito sale primero. En "Todas las fuentes" los resultados aparecen según llegan ("Buscando en más fuentes… 40 de 120"), las fuentes que fallan o tardan se saltan durante la sesión y la misma obra con el título en otro idioma ("Mi bias toma el último tren" / "My bias gets on the last train") se muestra una sola vez.
+- **Descargas**: desde la ficha (por capítulo, los 5 o 10 siguientes, los no leídos o todos). Se guardan comprimidas (un .cbz por capítulo) dentro de la app, no salen en la galería y se leen sin internet. Pestaña "Descargas" en la biblioteca y en Ajustes: cola con progreso, obras de la A a la Z con capítulos y espacio ocupado, borrar por capítulo, por obra o todo.
+- **Apariencia**: temas listos (Shiori, AMOLED, Océano, Bosque, Atardecer, Lavanda, Claro) y rueda de color para cambiar el color principal, el secundario, el fondo, la etiqueta "NUEVO" y el color de cada estado de lectura.
+- **Fichas**: los géneros se pliegan ("+N más") y los errores de las extensiones se explican en español (web caída, protegida por Cloudflare, o que la obra es una novela).
 - **Extensiones por tipo** (Manga, Manhwa, Manhua, Cómics, Varios), deducido de su nombre, para filtrar las que no interesan.
 - **Explorar**: cada extensión muestra sus propios géneros y filtros; "Todas las fuentes" mezcla obras de MangaDex y de todas las extensiones.
 - **Lector**:
@@ -25,7 +28,7 @@ App de Android para leer manga, manhwa y manhua **en español**. Hecha en Kotlin
   - Modo automático según el tipo de obra; se puede cambiar por obra.
   - Guarda capítulo y página: si sales a mitad del capítulo 8, vuelves a la misma página.
   - Botón "Continuar" en la ficha y paso automático al siguiente capítulo.
-- **Actualizaciones** desde GitHub Releases: aviso con "Actualizar ahora", "Más tarde" u "Omitir esta versión".
+- **Actualizaciones** desde GitHub Releases: aviso con "Actualizar ahora", "Más tarde" u "Omitir esta versión"; muestra el porcentaje y los MB descargados, luego "Instalando…", y al terminar llega una notificación para volver a abrir Shiori.
 - Sin cuentas ni claves: instalar y usar.
 
 ## Fuente de contenido
@@ -67,5 +70,4 @@ publica una Release `v1.0.<n>` con el APK.
 
 ## Próximas fases
 
-- Fase 3: descargas por capítulo en segundo plano, comprimidas y en almacenamiento privado
-  (no aparecen en la galería), lectura sin conexión.
+- Conexión con MyAnimeList.

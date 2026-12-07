@@ -23,19 +23,24 @@ import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.BuildConfig
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.update.AppUpdate
+import com.mangamanhwa.app.data.update.InstallStatus
 import com.mangamanhwa.app.data.update.UpdateChecker
 import com.mangamanhwa.app.ui.explore.toUserMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class UpdateState(
     val available: AppUpdate? = null,
     val checking: Boolean = false,
     /** Progreso de descarga 0..1, o null si no se está descargando. */
     val downloadProgress: Float? = null,
+    /** Descargado: se está pasando a Android para que lo instale. */
+    val installing: Boolean = false,
     val message: String? = null,
 )
 
@@ -46,6 +51,19 @@ class UpdateViewModel(
     private val _state = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var checkedOnStart = false
+
+    init {
+        // Si Android no pudo instalarla (o se canceló), la ventana vuelve a dejar intentarlo.
+        viewModelScope.launch {
+            InstallStatus.result.collect { result ->
+                if (result == null) return@collect
+                InstallStatus.result.value = null
+                _state.update {
+                    it.copy(installing = false, downloadProgress = null, message = result.ifEmpty { null })
+                }
+            }
+        }
+    }
 
     /** Comprobación automática al abrir la app (respeta "Omitir esta versión"). */
     fun checkOnStart() {
@@ -80,7 +98,7 @@ class UpdateViewModel(
         }
     }
 
-    fun later() = _state.update { it.copy(available = null) }
+    fun later() = _state.update { it.copy(available = null, installing = false) }
 
     fun skip() {
         val update = _state.value.available ?: return
@@ -90,16 +108,27 @@ class UpdateViewModel(
 
     fun updateNow(context: Context) {
         val update = _state.value.available ?: return
-        if (_state.value.downloadProgress != null) return // ya se está descargando
+        if (_state.value.downloadProgress != null || _state.value.installing) return // ya está en marcha
+        val app = context.applicationContext
         viewModelScope.launch {
-            _state.update { it.copy(downloadProgress = 0f) }
-            runCatching { checker.download(context, update) { p -> _state.update { it.copy(downloadProgress = p) } } }
-                .mapCatching { apk -> checker.install(context, apk) }
-                .onSuccess { _state.update { it.copy(downloadProgress = null, available = null) } }
-                .onFailure { e ->
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    _state.update { it.copy(downloadProgress = null, message = "No se pudo actualizar: ${e.toUserMessage()}") }
+            _state.update { it.copy(downloadProgress = 0f, message = null) }
+            runCatching {
+                val apk = checker.download(app, update) { p ->
+                    // Solo cuando cambia el porcentaje (no en cada trozo descargado).
+                    val pct = (p * 100).toInt()
+                    if (pct != ((_state.value.downloadProgress ?: 0f) * 100).toInt()) {
+                        _state.update { it.copy(downloadProgress = p) }
+                    }
                 }
+                _state.update { it.copy(downloadProgress = null, installing = true) }
+                // Copiar el APK al instalador es lento: fuera del hilo de la pantalla.
+                withContext(Dispatchers.IO) { checker.install(app, apk) }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update {
+                    it.copy(downloadProgress = null, installing = false, message = "No se pudo actualizar: ${e.toUserMessage()}")
+                }
+            }
         }
     }
 
@@ -111,11 +140,30 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val update = state.available ?: return
     val downloading = state.downloadProgress != null
+    val busy = downloading || state.installing
 
     AlertDialog(
-        onDismissRequest = { if (!downloading) viewModel.later() },
-        title = { Text("Nueva versión disponible") },
+        onDismissRequest = { if (!busy) viewModel.later() },
+        title = { Text(if (state.installing) "Instalando ${update.tag}…" else "Nueva versión disponible") },
         text = {
+            if (state.installing) {
+                Column {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Android está instalando la actualización. Puede tardar un poco porque Play Protect " +
+                            "revisa la app (si te pregunta, elige \"Instalar de todas formas\").",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Cuando termine, Shiori se cerrará sola y te llegará una notificación para volver a abrirla.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                return@AlertDialog
+            }
             Column {
                 Text("Versión ${update.tag} (tienes ${BuildConfig.VERSION_NAME}).")
                 if (update.notes.isNotBlank()) {
@@ -134,7 +182,17 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                 }
                 if (downloading) {
                     Spacer(Modifier.height(12.dp))
-                    Text("Descargando…", style = MaterialTheme.typography.bodySmall)
+                    val progress = state.downloadProgress ?: 0f
+                    val mb = update.sizeBytes / 1_048_576f
+                    Text(
+                        if (mb > 0f) {
+                            "Descargando… ${(progress * 100).toInt()} % (%.1f de %.1f MB)".format(progress * mb, mb)
+                        } else {
+                            "Descargando… ${(progress * 100).toInt()} %"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(4.dp))
                     LinearProgressIndicator(
                         progress = { state.downloadProgress ?: 0f },
                         modifier = Modifier.fillMaxWidth(),
@@ -143,14 +201,20 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { viewModel.updateNow(context) }, enabled = !downloading) {
-                Text("Actualizar ahora")
+            if (state.installing) {
+                TextButton(onClick = viewModel::later) { Text("Ocultar") }
+            } else {
+                TextButton(onClick = { viewModel.updateNow(context) }, enabled = !busy) {
+                    Text(if (downloading) "Descargando…" else "Actualizar ahora")
+                }
             }
         },
         dismissButton = {
-            Column {
-                TextButton(onClick = viewModel::later, enabled = !downloading) { Text("Más tarde") }
-                TextButton(onClick = viewModel::skip, enabled = !downloading) { Text("Omitir esta versión") }
+            if (!state.installing) {
+                Column {
+                    TextButton(onClick = viewModel::later, enabled = !busy) { Text("Más tarde") }
+                    TextButton(onClick = viewModel::skip, enabled = !busy) { Text("Omitir esta versión") }
+                }
             }
         },
     )

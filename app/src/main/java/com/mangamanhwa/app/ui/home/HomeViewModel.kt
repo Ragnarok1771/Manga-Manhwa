@@ -65,8 +65,9 @@ class HomeViewModel(
     val lastRead: StateFlow<List<LastRead>> = repository.observeLastRead()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    // Solo mientras se ve Inicio (antes se vigilaba la biblioteca aunque se estuviera en otra pantalla).
     private val library: StateFlow<List<LibraryEntity>> = repository.observeLibrary()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Obras de la biblioteca con capítulos nuevos, las más recientes primero. */
     val libraryNews: StateFlow<List<LibraryEntity>> = library
@@ -87,6 +88,13 @@ class HomeViewModel(
     private var discoveryJob: Job? = null
 
     init {
+        // Lo último que se vio aparece al momento; mientras, se pide lo nuevo.
+        viewModelScope.launch {
+            val saved = repository.savedHomeFeed()
+            if (saved != null && _feed.value.feed == null) {
+                _feed.update { it.copy(feed = saved, loading = false) }
+            }
+        }
         load(refresh = false)
         viewModelScope.launch {
             runCatching { repository.genres() }.onSuccess { list -> _genres.value = list }
@@ -153,7 +161,13 @@ class HomeViewModel(
     private fun load(refresh: Boolean) = viewModelScope.launch {
         if (_feed.value.feed == null) _feed.update { it.copy(loading = true, error = null) }
         runCatching { repository.homeFeed(refresh) }
-            .onSuccess { feed -> _feed.update { it.copy(feed = feed, loading = false, error = null) } }
-            .onFailure { e -> _feed.update { it.copy(loading = false, error = e.toUserMessage()) } }
+            .onSuccess { feed -> _feed.update { it.copy(feed = feed, loading = false, refreshing = false, error = null) } }
+            .onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Con el Inicio guardado a la vista, un fallo de red no lo tapa.
+                _feed.update {
+                    it.copy(loading = false, refreshing = false, error = if (it.feed == null) e.toUserMessage() else null)
+                }
+            }
     }
 }

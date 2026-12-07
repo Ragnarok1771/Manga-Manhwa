@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -77,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.Discovery
 import com.mangamanhwa.app.data.Genre
+import com.mangamanhwa.app.data.HomeFeed
 import com.mangamanhwa.app.data.HomeSection
 import com.mangamanhwa.app.data.LastRead
 import com.mangamanhwa.app.data.Manga
@@ -228,7 +230,7 @@ fun HomeScreen(
                     }
 
                     HomeSection.GENRES -> if (genres.isNotEmpty()) {
-                        item(key = "genres") { GenresSection(genres, onOpenGenre) }
+                        item(key = "genres") { GenresSection(genres, feed, onOpenGenre) }
                     }
                 }
             }
@@ -325,6 +327,10 @@ private fun FeaturedCarousel(
 @Composable
 private fun AutoAdvance(pagerState: PagerState, count: Int) {
     if (count < 2) return
+    // Solo con la app a la vista: en segundo plano no se mueve nada.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val resumed by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    if (!resumed.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
     // Se reinicia cada vez que la página se asienta, así no salta justo después de deslizar a mano.
     LaunchedEffect(pagerState.settledPage) {
         delay(6_000)
@@ -734,36 +740,91 @@ private fun TopCard(rank: Int, manga: Manga, onClick: () -> Unit) {
     }
 }
 
-/** Accesos directos a los géneros más buscados (abre Explorar con ese género). */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Accesos directos a los géneros más buscados (abre Explorar con ese género): tarjetas con la
+ * portada de una obra de ese género de fondo, en dos filas que se deslizan de lado.
+ */
 @Composable
-private fun GenresSection(genres: List<Genre>, onOpenGenre: (Genre) -> Unit) {
-    val shown = FEATURED_GENRES.mapNotNull { name -> genres.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-        .ifEmpty { genres.filterNot { it.adult }.take(12) }
+private fun GenresSection(genres: List<Genre>, feed: HomeFeed?, onOpenGenre: (Genre) -> Unit) {
+    val shown = remember(genres) {
+        FEATURED_GENRES.mapNotNull { name -> genres.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+            .ifEmpty { genres.filterNot { it.adult }.take(12) }
+    }
+    // Una portada distinta para cada género, de las obras que ya se cargaron en Inicio.
+    val covers = remember(shown, feed) {
+        val pool = feed?.let { f -> (f.trending + f.featured + f.updates.map { it.manga }).distinctBy { it.id } }
+            .orEmpty()
+            .filter { !it.coverUrl.isNullOrBlank() }
+        val used = HashSet<String>()
+        shown.associate { genre ->
+            val match = pool.firstOrNull { m -> m.id !in used && m.genres.any { it.equals(genre.name, ignoreCase = true) } }
+            match?.let { used += it.id }
+            genre.id to match?.coverUrl
+        }
+    }
     Column(Modifier.padding(top = 20.dp)) {
         SectionTitle("Explorar por género")
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 16.dp),
+        LazyHorizontalGrid(
+            rows = GridCells.Fixed(2),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().height(GENRE_CARD_HEIGHT * 2 + 10.dp),
         ) {
-            shown.forEachIndexed { index, genre ->
-                val color = GENRE_COLORS[index % GENRE_COLORS.size]
-                Surface(
-                    color = color.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onOpenGenre(genre) },
-                ) {
-                    Text(
-                        genre.name,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = color,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
+            gridItemsIndexed(shown, key = { _, genre -> genre.id }) { index, genre ->
+                GenreCard(genre.name, covers[genre.id], GENRE_COLORS[index % GENRE_COLORS.size]) { onOpenGenre(genre) }
             }
         }
+    }
+}
+
+@Composable
+private fun GenreCard(name: String, coverUrl: String?, color: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .width(GENRE_CARD_WIDTH)
+            .height(GENRE_CARD_HEIGHT)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.55f))))
+            .clickable(onClick = onClick),
+    ) {
+        if (coverUrl != null) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Velo del color del género: la portada se intuye y el nombre se lee bien.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to color.copy(alpha = 0.95f),
+                    0.55f to color.copy(alpha = 0.7f),
+                    1f to color.copy(alpha = if (coverUrl != null) 0.15f else 0.5f),
+                ),
+            ),
+        )
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 18.dp, y = (-18).dp)
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f)),
+        )
+        Text(
+            name,
+            style = MaterialTheme.typography.titleMedium.copy(shadow = TEXT_SHADOW),
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        )
     }
 }
 
@@ -851,6 +912,9 @@ private val FEATURED_GENRES = listOf(
     "Acción", "Romance", "Fantasía", "Comedia", "Drama", "Isekai", "Vida escolar", "Artes marciales",
     "Misterio", "Terror", "Recuentos de la vida", "Aventura", "Ciencia ficción", "Deportes", "Sobrenatural", "Psicológico",
 )
+
+private val GENRE_CARD_WIDTH = 150.dp
+private val GENRE_CARD_HEIGHT = 78.dp
 
 private val GENRE_COLORS = listOf(
     Color(0xFFFF6B8B), Color(0xFF8C7CFF), Color(0xFF4FC3F7), Color(0xFF66BB6A),

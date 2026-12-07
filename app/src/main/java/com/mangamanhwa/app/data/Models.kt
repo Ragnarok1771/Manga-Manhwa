@@ -1,6 +1,7 @@
 package com.mangamanhwa.app.data
 
 /** Obra tal y como la usa la app (independiente de la fuente). */
+@kotlinx.serialization.Serializable
 data class Manga(
     val id: String,
     val title: String,

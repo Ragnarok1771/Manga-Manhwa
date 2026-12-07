@@ -15,6 +15,8 @@ import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.backup.BackupManager
+import com.mangamanhwa.app.data.download.DownloadManager
+import com.mangamanhwa.app.data.download.DownloadedPageFetcher
 import com.mangamanhwa.app.data.extensions.ExtensionCatalog
 import com.mangamanhwa.app.data.extensions.ExtensionHost
 import com.mangamanhwa.app.data.extensions.ExtensionImageFetcher
@@ -53,13 +55,19 @@ class AppContainer(context: Context) {
         .build()
 
     val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "manga.db")
-        .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+        .addMigrations(
+            AppDatabase.MIGRATION_1_2,
+            AppDatabase.MIGRATION_2_3,
+            AppDatabase.MIGRATION_3_4,
+            AppDatabase.MIGRATION_4_5,
+        )
         .build()
 
     val settings = SettingsRepository(context)
     val extensionManager = ExtensionManager(context, ExtensionRepoClient(httpClient, json), httpClient)
     val extensionCatalog = ExtensionCatalog(extensionManager)
-    val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog)
+    val downloads = DownloadManager(context, database)
+    val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads)
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager)
 }
@@ -84,6 +92,8 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             }
         }
         container.extensionManager.start()
+        // Si la app se cerró con descargas pendientes, siguen solas.
+        ProcessScope.launch { runCatching { container.downloads.resume() } }
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
         runCatching { LibraryUpdateWorker.schedule(this) }
@@ -94,9 +104,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(ExtensionImageFetcher.Factory { container.extensionCatalog })
+                add(DownloadedPageFetcher.Factory())
                 add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient }))
             }
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))

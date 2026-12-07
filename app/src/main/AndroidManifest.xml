@@ -34,6 +34,15 @@
             android:name=".data.update.InstallResultReceiver"
             android:exported="false" />
 
+        <!-- Avisa con una notificación cuando Shiori termina de actualizarse. -->
+        <receiver
+            android:name=".data.update.AppUpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -35,6 +35,8 @@ data class Settings(
     /** Orden de las secciones de Inicio y las que el usuario ocultó. */
     val homeOrder: List<HomeSection> = HomeSection.DEFAULT_ORDER,
     val homeHidden: Set<HomeSection> = emptySet(),
+    /** Colores elegidos en Apariencia ("ACCENT=ff…;…"); vacío = los de Shiori. */
+    val themeColors: String = "",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -51,6 +53,7 @@ class SettingsRepository(private val context: Context) {
         val backupFolder = stringPreferencesKey("backup_folder")
         val homeOrder = stringPreferencesKey("home_order")
         val homeHidden = stringPreferencesKey("home_hidden")
+        val themeColors = stringPreferencesKey("theme_colors")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -71,6 +74,7 @@ class SettingsRepository(private val context: Context) {
         backupFolder = this[Keys.backupFolder],
         homeOrder = HomeSection.parseOrder(this[Keys.homeOrder]),
         homeHidden = HomeSection.parseSet(this[Keys.homeHidden]),
+        themeColors = this[Keys.themeColors].orEmpty(),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -93,6 +97,7 @@ class SettingsRepository(private val context: Context) {
         it[Keys.homeOrder] = order.joinToString(",") { s -> s.name }
         it[Keys.homeHidden] = hidden.joinToString(",") { s -> s.name }
     }
+    suspend fun setThemeColors(encoded: String) = edit { it[Keys.themeColors] = encoded }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

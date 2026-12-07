@@ -1,5 +1,14 @@
 package com.mangamanhwa.app.ui.detail
 
+import androidx.compose.material.icons.outlined.Schedule
+import com.mangamanhwa.app.data.download.DownloadState
+import com.mangamanhwa.app.data.download.DownloadEntity
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Download
+import com.mangamanhwa.app.data.extensions.ExtIds
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -74,6 +83,8 @@ fun DetailScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showStatusSheet by remember { mutableStateOf(false) }
+    var downloadMenu by remember { mutableStateOf(false) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -85,6 +96,36 @@ fun DetailScreen(
                     }
                 },
                 actions = {
+                    Box {
+                        IconButton(onClick = { downloadMenu = true }, enabled = state.chapters.isNotEmpty()) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Descargar varios")
+                        }
+                        DropdownMenu(expanded = downloadMenu, onDismissRequest = { downloadMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Descargar los 5 siguientes") },
+                                onClick = { downloadMenu = false; viewModel.downloadNext(5) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Descargar los 10 siguientes") },
+                                onClick = { downloadMenu = false; viewModel.downloadNext(10) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Descargar los no leídos") },
+                                onClick = { downloadMenu = false; viewModel.downloadUnread() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Descargar todos (${state.chapters.size})") },
+                                onClick = { downloadMenu = false; viewModel.downloadAll() },
+                            )
+                            if (state.downloads.isNotEmpty()) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Borrar las descargas de esta obra", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { downloadMenu = false; confirmDeleteAll = true },
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { viewModel.load(refresh = true) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
                     }
@@ -120,6 +161,8 @@ fun DetailScreen(
                     Text(
                         text = when {
                             state.chaptersLoading -> "Capítulos"
+                            state.downloadedCount > 0 ->
+                                "${state.chapters.size} capítulos · ${state.downloadedCount} descargados"
                             else -> "${state.chapters.size} capítulos en español"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -140,8 +183,12 @@ fun DetailScreen(
                     }
                     state.chapters.isEmpty() -> item {
                         Text(
-                            "MangaDex no tiene capítulos en español que se puedan leer aquí " +
-                                "(puede que se retiraran por estar licenciados).",
+                            if (ExtIds.isExt(manga.id)) {
+                                "Esta fuente no tiene capítulos de esta obra."
+                            } else {
+                                "MangaDex no tiene capítulos en español que se puedan leer aquí " +
+                                    "(puede que se retiraran por estar licenciados)."
+                            },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
                         )
@@ -150,6 +197,10 @@ fun DetailScreen(
                         ChapterRow(
                             chapter = chapter,
                             progress = state.progress[chapter.id],
+                            download = state.downloads[chapter.id],
+                            onDownload = { viewModel.download(listOf(chapter)) },
+                            onDeleteDownload = { viewModel.deleteDownload(chapter) },
+                            onRetryDownload = { viewModel.retryDownload(chapter) },
                             onClick = { onRead(chapter.id) },
                             onToggleRead = { viewModel.toggleRead(chapter) },
                             onMarkPrevious = { viewModel.markPreviousRead(chapter) },
@@ -158,7 +209,11 @@ fun DetailScreen(
                 }
                 item {
                     Text(
-                        "Fuente: MangaDex · Traducciones de sus grupos de scanlation",
+                        if (ExtIds.isExt(manga.id)) {
+                            "Fuente: ${manga.sourceName ?: "extensión"} (extensión instalada)"
+                        } else {
+                            "Fuente: MangaDex · Traducciones de sus grupos de scanlation"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(16.dp),
@@ -166,6 +221,18 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("¿Borrar las descargas?") },
+            text = { Text("Se borrarán los capítulos descargados de esta obra (y los que están en cola).") },
+            confirmButton = {
+                TextButton(onClick = { confirmDeleteAll = false; viewModel.deleteAllDownloads() }) { Text("Borrar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("Cancelar") } },
+        )
     }
 
     if (showStatusSheet) {
@@ -282,10 +349,24 @@ private fun Actions(
 @Composable
 private fun Description(manga: Manga) {
     var expanded by remember { mutableStateOf(false) }
+    var allGenres by remember { mutableStateOf(false) }
     Column(Modifier.padding(16.dp)) {
         if (manga.genres.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                manga.genres.forEach { genre -> AssistChip(onClick = {}, label = { Text(genre) }) }
+            // Algunas fuentes ponen decenas de géneros: se muestran unos pocos y el resto al desplegar.
+            val genres = manga.genres.distinct()
+            val shown = if (allGenres || genres.size <= GENRES_COLLAPSED) genres else genres.take(GENRES_COLLAPSED)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.animateContentSize(),
+            ) {
+                shown.forEach { genre -> AssistChip(onClick = {}, label = { Text(genre) }) }
+                if (genres.size > GENRES_COLLAPSED) {
+                    AssistChip(
+                        onClick = { allGenres = !allGenres },
+                        label = { Text(if (allGenres) "Ver menos" else "+${genres.size - GENRES_COLLAPSED} más") },
+                        colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.primary),
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -318,6 +399,10 @@ private fun Description(manga: Manga) {
 private fun ChapterRow(
     chapter: Chapter,
     progress: ChapterProgressEntity?,
+    download: DownloadEntity?,
+    onDownload: () -> Unit,
+    onDeleteDownload: () -> Unit,
+    onRetryDownload: () -> Unit,
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     onMarkPrevious: () -> Unit,
@@ -325,11 +410,17 @@ private fun ChapterRow(
     var menu by remember { mutableStateOf(false) }
     val read = progress?.completed == true
     Box {
-        Column(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(start = 16.dp, end = 4.dp),
+        ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 10.dp)
                 .alpha(if (read) 0.45f else 1f),
         ) {
             Text(
@@ -352,6 +443,8 @@ private fun ChapterRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+            DownloadButton(download, onDownload, onDeleteDownload, onRetryDownload)
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(if (read) "Marcar como no leído" else "Marcar como leído") },
@@ -362,6 +455,67 @@ private fun ChapterRow(
                 onClick = { menu = false; onMarkPrevious() },
             )
         }
+    }
+}
+
+/** Botón de descarga de un capítulo: descargar, en cola, progreso, descargado o reintentar. */
+@Composable
+private fun DownloadButton(
+    download: DownloadEntity?,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    var confirm by remember { mutableStateOf(false) }
+    val state = download?.downloadState
+    IconButton(
+        onClick = {
+            when (state) {
+                null -> onDownload()
+                DownloadState.FAILED -> onRetry()
+                DownloadState.DONE -> confirm = true
+                // En cola o descargando: tocar lo cancela.
+                else -> onDelete()
+            }
+        },
+    ) {
+        when (state) {
+            null -> Icon(
+                Icons.Outlined.Download,
+                contentDescription = "Descargar",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // Icono fijo (una animación por cada capítulo en cola gastaba batería sin necesidad).
+            DownloadState.QUEUED -> Icon(
+                Icons.Outlined.Schedule,
+                contentDescription = "En cola, tocar para cancelar",
+                tint = MaterialTheme.colorScheme.outline,
+            )
+            DownloadState.RUNNING -> CircularProgressIndicator(
+                progress = { download.progress },
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+            )
+            DownloadState.DONE -> Icon(
+                Icons.Filled.DownloadDone,
+                contentDescription = "Descargado",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            DownloadState.FAILED -> Icon(
+                Icons.Outlined.ErrorOutline,
+                contentDescription = "Falló la descarga, reintentar",
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("¿Borrar la descarga?") },
+            text = { Text("El capítulo se seguirá pudiendo leer con internet.") },
+            confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("Borrar") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -379,3 +533,6 @@ private fun formatDate(iso: String?): String? {
     val (y, m, d) = iso.substring(0, 10).split("-").takeIf { it.size == 3 } ?: return null
     return "$d/$m/$y"
 }
+
+/** Géneros visibles antes de pulsar "+N más". */
+private const val GENRES_COLLAPSED = 6

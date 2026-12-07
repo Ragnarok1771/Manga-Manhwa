@@ -129,7 +129,9 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     private suspend fun browse(sourceId: Long, call: suspend (CatalogueSource) -> MangasPage): ExtPage {
         val src = source(sourceId)
         // Como mucho [MAX_PARALLEL] listados a la vez en toda la app (cada uno puede ocupar varios MB).
-        val result = browseGate.withPermit { withContext(Dispatchers.IO) { call(src) } }
+        val result = browseGate.withPermit {
+            friendly("La fuente no pudo cargar la lista") { withContext(Dispatchers.IO) { call(src) } }
+        }
         val items = result.mangas.mapNotNull { m -> runCatching { m.toManga(src) }.getOrNull() }
             .distinctBy { it.id }
         items.forEach { m -> mangaCache.merge(m.id, m) { old, new -> if (old.description.isNotEmpty()) old else new } }
@@ -142,8 +144,10 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         val (sourceId, url) = ExtIds.parse(id) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[id] ?: hint
-        val update = withContext(Dispatchers.IO) {
-            src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+        val update = friendly("La fuente no pudo leer la ficha de esta obra") {
+            withContext(Dispatchers.IO) {
+                src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+            }
         }
         val fresh = runCatching { update.manga.toManga(src, fallbackUrl = url, fallback = known) }.getOrNull()
             ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
@@ -158,8 +162,12 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         val (sourceId, url) = ExtIds.parse(mangaId) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[mangaId]
-        val update = withContext(Dispatchers.IO) {
-            src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
+        val update = friendly(
+            "La fuente no pudo leer los capítulos de esta obra (puede ser una novela o que la web haya cambiado)",
+        ) {
+            withContext(Dispatchers.IO) {
+                src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
+            }
         }
         val language = if (src.lang.lowercase() == "es") "es" else "es-la"
         return update.chapters.mapNotNull { c -> runCatching { c.toChapter(src.id, mangaId, language) }.getOrNull() }
@@ -173,7 +181,9 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
             this.url = url
             name = ""
         }
-        val pages = withContext(Dispatchers.IO) { src.getPageList(chapter) }
+        val pages = friendly("La fuente no pudo cargar las páginas de este capítulo") {
+            withContext(Dispatchers.IO) { src.getPageList(chapter) }
+        }
         if (pages.isEmpty()) throw IOException("Este capítulo no tiene páginas en la fuente.")
         return pages.map { ExtImages.page(sourceId, it) }
     }
@@ -188,6 +198,39 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
 
     private companion object {
         const val MAX_PARALLEL = 8
+    }
+}
+
+private val HTTP_CODE = Regex("""(?i)\bHTTP error (\d{3})""")
+
+/**
+ * Las extensiones lanzan errores técnicos ("No element of the collection...", "HTTP error 403"...).
+ * Aquí se cambian por un mensaje en español que se entiende; los de red se dejan pasar tal cual.
+ */
+internal suspend fun <T> friendly(what: String, block: suspend () -> T): T = try {
+    block()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: OutOfMemoryError) {
+    throw IOException("$what: la respuesta era demasiado grande.", e)
+} catch (e: Exception) {
+    throw friendlyError(what, e)
+}
+
+internal fun friendlyError(what: String, e: Throwable): IOException {
+    val code = HTTP_CODE.find(e.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+    return when {
+        code == 403 || code == 503 -> IOException(
+            "$what: la web está protegida (Cloudflare) o no deja entrar ahora mismo (error $code).",
+            e,
+        )
+        code == 404 -> IOException("$what: la web ya no tiene esta página (error 404).", e)
+        code != null && code >= 500 -> IOException("$what: la web está caída ahora mismo (error $code).", e)
+        code != null -> IOException("$what (error $code).", e)
+        // Errores de red (sin conexión, tiempo agotado...): ya tienen su propio mensaje.
+        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException ||
+            e is java.net.ConnectException || e is javax.net.ssl.SSLException -> e as IOException
+        else -> IOException("$what.", e)
     }
 }
 
@@ -216,7 +259,7 @@ internal fun SManga.toManga(
         description = description?.trim().orEmpty().ifEmpty { fallback?.description.orEmpty() },
         status = statusName(status) ?: fallback?.status,
         year = null,
-        originalLanguage = guessOrigin(genres) ?: fallback?.originalLanguage,
+        originalLanguage = guessOrigin(genres) ?: fallback?.originalLanguage ?: originOfSource(source.name),
         genres = genres.ifEmpty { fallback?.genres.orEmpty() },
         authors = people.ifEmpty { fallback?.authors.orEmpty() },
         sourceName = source.name,
@@ -241,6 +284,19 @@ private fun guessOrigin(genres: List<String>): String? {
         else -> null
     }
 }
+
+private val sourceOrigins = ConcurrentHashMap<String, String>()
+
+/** Si el nombre de la fuente solo indica un tipo ("... Manhwa", "... Manhua"), las obras son de ese tipo. */
+internal fun originOfSource(name: String): String? = sourceOrigins.getOrPut(name) {
+    val kinds = ExtensionKind.fromNames(listOf(name))
+    when (kinds.singleOrNull()) {
+        ExtensionKind.MANHWA -> "ko"
+        ExtensionKind.MANHUA -> "zh"
+        ExtensionKind.MANGA -> "ja"
+        else -> ""
+    }
+}.ifEmpty { null }
 
 private val CHAPTER_WORD = Regex("""(?i)\b(cap[ií]tulo|cap\.?|ch\.?|chapter|episodio|ep\.?)\s*(\d+(?:[.,]\d+)?)""")
 private val ANY_NUMBER = Regex("""(\d+(?:[.,]\d+)?)""")

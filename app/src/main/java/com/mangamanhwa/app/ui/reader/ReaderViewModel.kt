@@ -61,6 +61,8 @@ class ReaderViewModel(
 
     fun openChapter(chapterId: String) {
         requestedChapterId = chapterId
+        saveJob?.cancel()
+        flushProgress()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
@@ -119,7 +121,32 @@ class ReaderViewModel(
         val clamped = page.coerceIn(0, s.pages.lastIndex)
         _state.update { it.copy(currentPage = clamped) }
         markActive()
-        viewModelScope.launch { repository.saveProgress(chapter, clamped, s.pages.size, manga) }
+        val total = s.pages.size
+        val save: suspend () -> Unit = { repository.saveProgress(chapter, clamped, total, manga) }
+        saveJob?.cancel()
+        if (clamped >= s.pages.lastIndex) {
+            // Última página: se guarda al momento (marca el capítulo como leído).
+            pendingSave = null
+            viewModelScope.launch { save() }
+            return
+        }
+        // Al pasar páginas seguidas se guarda solo la última (antes se escribía en la base de datos
+        // con cada página, lo que gastaba batería y almacenamiento sin necesidad).
+        pendingSave = save
+        saveJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(SAVE_DELAY_MS)
+            flushProgress()
+        }
+    }
+
+    private var pendingSave: (suspend () -> Unit)? = null
+    private var saveJob: Job? = null
+
+    /** Guarda ya la página pendiente (al salir, pausar o cambiar de capítulo). */
+    private fun flushProgress() {
+        val save = pendingSave ?: return
+        pendingSave = null
+        timeScope.launch { save() }
     }
 
     /** La pantalla vuelve a verse: empieza a contar desde ahora. */
@@ -129,6 +156,7 @@ class ReaderViewModel(
 
     /** La pantalla deja de verse: guarda el tiempo leído. */
     fun onPause() {
+        flushProgress()
         markActive()
         activeSince = null
         flushReadingTime()
@@ -150,6 +178,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        flushProgress()
         markActive()
         flushReadingTime()
         super.onCleared()
@@ -164,6 +193,7 @@ class ReaderViewModel(
         /** Tope por intervalo entre páginas (3 min): si se deja el móvil encendido no cuenta todo. */
         const val MAX_IDLE_MS = 3 * 60_000L
         const val FLUSH_EVERY_MS = 60_000L
+        const val SAVE_DELAY_MS = 1_500L
         val timeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     }
 
