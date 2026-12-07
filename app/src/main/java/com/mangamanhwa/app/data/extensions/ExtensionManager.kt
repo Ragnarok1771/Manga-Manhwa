@@ -474,6 +474,19 @@ class ExtensionManager(
         }
     }
 
+    /** Quita varias de una vez (rehace el índice de fuentes una sola vez). */
+    suspend fun uninstallAll(pkgs: Collection<String>) = withContext(Dispatchers.IO) {
+        if (pkgs.isEmpty()) return@withContext
+        val gone = pkgs.toSet()
+        mutex.withLock {
+            prefs.edit { gone.forEach { pkg -> remove(KEY_ICON + pkg) } }
+            gone.forEach { pkg -> File(dir, "$pkg.ext").let { it.setWritable(true); it.delete() } }
+            saveRecords(loadRecords() - gone)
+            _installed.update { list -> list.filterNot { it.pkg in gone } }
+            rebuildIndex()
+        }
+    }
+
     fun setEnabled(pkg: String, enabled: Boolean) {
         val disabled = prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
         prefs.edit { putStringSet(KEY_DISABLED, if (enabled) disabled - pkg else disabled + pkg) }
@@ -486,7 +499,18 @@ class ExtensionManager(
 
     private fun reloadAllLocked() {
         val files = dir.listFiles().orEmpty().filter { it.isFile && it.extension == "ext" }
-        _installed.value = files.map { load(it) }.sortedBy { it.name.lowercase() }
+        // Con muchas instaladas, cargarlas de una en una retrasaba el arranque varios segundos.
+        val loaded = if (files.size < 4) {
+            files.map { load(it) }
+        } else {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+            try {
+                files.map { f -> pool.submit<InstalledExtension> { load(f) } }.map { it.get() }
+            } finally {
+                pool.shutdown()
+            }
+        }
+        _installed.value = loaded.sortedBy { it.name.lowercase() }
         rebuildIndex()
     }
 

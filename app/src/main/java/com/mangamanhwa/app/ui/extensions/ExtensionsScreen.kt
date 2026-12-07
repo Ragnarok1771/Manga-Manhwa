@@ -245,6 +245,15 @@ class ExtensionsViewModel(
         viewModelScope.launch { manager.uninstall(pkg) }
     }
 
+    fun uninstallAll() {
+        val pkgs = state.value.installed.map { it.pkg }
+        viewModelScope.launch {
+            runCatching { manager.uninstallAll(pkgs) }
+                .onSuccess { say("Desinstaladas ${pkgs.size} extensiones.") }
+                .onFailure { say("No se pudieron desinstalar todas.") }
+        }
+    }
+
     fun setEnabled(pkg: String, enabled: Boolean) = manager.setEnabled(pkg, enabled)
 
     fun setShowAdult(show: Boolean) {
@@ -276,6 +285,7 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
     var confirmRemove by remember { mutableStateOf<RepoState?>(null) }
     var askAge by remember { mutableStateOf(false) }
     var confirmInstallAll by remember { mutableStateOf(false) }
+    var confirmUninstallAll by remember { mutableStateOf(false) }
     val backup = backupManager?.let { rememberBackupActions(it) }
 
     Scaffold(
@@ -386,7 +396,14 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
             }
 
             if (state.installed.isNotEmpty()) {
-                item(key = "installedTitle") { SectionTitle("Instaladas") }
+                item(key = "installedTitle") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("Instaladas (${state.installed.size})", Modifier.weight(1f))
+                        if (state.installed.size > 1) {
+                            TextButton(onClick = { confirmUninstallAll = true }) { Text("Desinstalar todas") }
+                        }
+                    }
+                }
                 items(state.installed, key = { "i-" + it.pkg }) { ext ->
                     val update = state.updates.firstOrNull { it.pkg == ext.pkg }
                     InstalledRow(
@@ -493,6 +510,26 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                 }) { Text("Instalar todas") }
             },
             dismissButton = { TextButton(onClick = { confirmInstallAll = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (confirmUninstallAll) {
+        AlertDialog(
+            onDismissRequest = { confirmUninstallAll = false },
+            title = { Text("¿Desinstalar las ${state.installed.size} extensiones?") },
+            text = {
+                Text(
+                    "Se quitan todas las extensiones instaladas. Tus repositorios, tu biblioteca y tu progreso no se tocan; " +
+                        "las obras de esas fuentes volverán a funcionar si las instalas otra vez.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUninstallAll = false
+                    viewModel.uninstallAll()
+                }) { Text("Desinstalar todas") }
+            },
+            dismissButton = { TextButton(onClick = { confirmUninstallAll = false }) { Text("Cancelar") } },
         )
     }
 

@@ -25,6 +25,8 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "UPDATE_REPO", "\"ragnarok1771/manga-manhwa\"")
+        // Solo móviles reales (ARM): las librerías para emuladores x86 ocupaban ~3,5 MB del APK.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     androidResources {

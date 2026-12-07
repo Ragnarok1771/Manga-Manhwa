@@ -11,6 +11,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CollectionsBookmark
@@ -123,6 +135,7 @@ private fun App() {
     LaunchedEffect(Unit) { updateViewModel.checkOnStart() }
     UpdateDialog(updateViewModel, context)
     BackupStatusDialog(container.backupManager)
+    CrashDialog()
 
     Scaffold(
         topBar = {
@@ -231,4 +244,38 @@ private fun App() {
             }
         }
     }
+}
+
+/** Si la app se cerró sola la última vez, lo cuenta y deja copiar el motivo para enviarlo. */
+@Composable
+private fun CrashDialog() {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf(CrashReporter.pending(context)) }
+    val text = report ?: return
+    val close = {
+        CrashReporter.clear(context)
+        report = null
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Shiori se cerró inesperadamente") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "La última vez la app se cerró por un error. Si copias el informe y lo envías, se puede corregir.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(text.take(1500), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Informe de Shiori", text))
+                close()
+            }) { Text("Copiar informe") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cerrar") } },
+    )
 }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
@@ -76,6 +78,7 @@ data class SourceInfo(val id: Long, val name: String)
 class ExtensionCatalog(private val manager: ExtensionManager) {
     private val mangaCache = ConcurrentHashMap<String, Manga>()
     private val detailsLoaded = ConcurrentHashMap.newKeySet<String>()
+    private val browseGate = Semaphore(MAX_PARALLEL)
 
     suspend fun source(id: Long): CatalogueSource {
         manager.ready.first { it }
@@ -120,7 +123,8 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
 
     private suspend fun browse(sourceId: Long, call: suspend (CatalogueSource) -> MangasPage): ExtPage {
         val src = source(sourceId)
-        val result = withContext(Dispatchers.IO) { call(src) }
+        // Como mucho [MAX_PARALLEL] listados a la vez en toda la app (cada uno puede ocupar varios MB).
+        val result = browseGate.withPermit { withContext(Dispatchers.IO) { call(src) } }
         val items = result.mangas.mapNotNull { m -> runCatching { m.toManga(src) }.getOrNull() }
             .distinctBy { it.id }
         items.forEach { m -> mangaCache.merge(m.id, m) { old, new -> if (old.description.isNotEmpty()) old else new } }
@@ -175,6 +179,10 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         s.thumbnail_url = ExtImages.originalCover(this?.coverUrl)
         s.description = this?.description
         s.initialized = false
+    }
+
+    private companion object {
+        const val MAX_PARALLEL = 8
     }
 }
 

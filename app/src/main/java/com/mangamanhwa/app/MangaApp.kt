@@ -70,6 +70,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.
         ExtensionHost.init(this)
         container = AppContainer(this)
