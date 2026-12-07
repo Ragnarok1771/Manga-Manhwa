@@ -1,0 +1,165 @@
+package com.mangamanhwa.app
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.captureToImage
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
+import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.ReadingStatus
+import com.mangamanhwa.app.data.SortOrder
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Recorrido por la app real (datos en vivo de MangaDex) que guarda capturas de pantalla.
+ * Uso: ./gradlew testDebugUnitTest --tests '*ScreenshotTour*' -Dscreenshots=/ruta/carpeta
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h860dp-xxhdpi")
+class ScreenshotTour {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    private val outDir = File(System.getProperty("screenshots") ?: "build/screenshots").apply { mkdirs() }
+    private val container get() = rule.activity.appContainer
+
+    @Test fun tour() {
+        // En pruebas no hay GPU: imágenes en memoria normal.
+        val client = container.httpClient
+        SingletonImageLoader.setUnsafe { ctx ->
+            ImageLoader.Builder(ctx)
+                .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+                .allowHardware(false)
+                .eventListener(object : coil3.EventListener() {
+                    override fun onError(request: coil3.request.ImageRequest, result: coil3.request.ErrorResult) {
+                        println("COIL error ${request.data}: ${result.throwable}")
+                    }
+                })
+                .build()
+        }
+        val repo = container.repository
+
+        // Llenamos la biblioteca con obras reales para verla con contenido.
+        val manhwas = runBlocking { repo.search("", emptyList(), ComicKind.MANHWA, SortOrder.POPULAR, 0) }.items
+        val mangas = runBlocking { repo.search("", emptyList(), ComicKind.MANGA, SortOrder.POPULAR, 0) }.items
+        val statuses = ReadingStatus.entries
+        runBlocking {
+            (manhwas.take(5) + mangas.take(4)).forEachIndexed { i, m ->
+                repo.setStatus(m, if (i < 6) ReadingStatus.READING else statuses[i % statuses.size])
+            }
+        }
+        settle(6000)
+        shot("1_biblioteca")
+        if (System.getProperty("quick") != null) return
+
+        // Explorar
+        tab("Explorar")
+        waitText("Populares", optional = true)
+        settle(9000)
+        shot("2_explorar")
+
+        rule.onNodeWithContentDescription("Géneros").performClick()
+        settle(4000)
+        shot("3_generos")
+        rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(1500)
+
+        // Ficha de un manhwa con capítulos en español.
+        val manhwa = firstWithChapters(manhwas)
+        openFromLibrary(manhwa)
+        waitText("capítulos en español")
+        settle(5000)
+        shot("4_ficha_manhwa")
+
+        // Lector vertical
+        rule.onAllNodesWithText("Empezar a leer", substring = true).onFirst().performClick()
+        settle(12000)
+        shot("5_lector_vertical_menu")
+        rule.onRoot().performTouchInput { click(center) }
+        settle(3000)
+        shot("6_lector_vertical")
+        back(); settle(2000)
+        shot("7_ficha_con_progreso")
+        back(); settle(1500)
+
+        // Lector de manga paginado (derecha a izquierda)
+        val manga = firstWithChapters(mangas)
+        openFromLibrary(manga)
+        waitText("capítulos en español")
+        settle(3000)
+        shot("8_ficha_manga")
+        rule.onAllNodesWithText("Empezar a leer", substring = true).onFirst().performClick()
+        settle(12000)
+        shot("9_lector_paginado")
+        back(); settle(1500)
+        back(); settle(1500)
+
+        tab("Ajustes")
+        settle(2000)
+        shot("10_ajustes")
+    }
+
+    private fun firstWithChapters(list: List<Manga>): Manga = runBlocking {
+        list.first { container.repository.chapters(it.id).isNotEmpty() }
+    }
+
+    private fun openFromLibrary(manga: Manga) {
+        runBlocking { container.repository.setStatus(manga, ReadingStatus.READING) }
+        tab("Biblioteca")
+        settle(1500)
+        // La obra está en "Leyendo" (la primera pestaña).
+        rule.onAllNodesWithText(manga.title).onFirst().performClick()
+        settle(1500)
+    }
+
+    /** Pestaña de la barra inferior (el mismo texto puede estar también en el título). */
+    private fun tab(name: String) = rule.onAllNodesWithText(name).onLast().performClick()
+
+    private fun back() = rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+
+    private fun waitText(text: String, optional: Boolean = false) {
+        try {
+            rule.waitUntil(30_000) {
+                rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) {
+            if (!optional) throw e
+        }
+    }
+
+    /** Deja pasar tiempo real para que terminen red e imágenes. */
+    private fun settle(ms: Long) {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(200)
+            rule.waitForIdle()
+        }
+    }
+
+    private fun shot(name: String, node: SemanticsNodeInteraction = rule.onRoot()) {
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        println("Captura: $name")
+    }
+}

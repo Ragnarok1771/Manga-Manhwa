@@ -84,7 +84,7 @@ fun ExploreScreen(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::onQueryChange,
-                placeholder = { Text("Buscar manga o manhwa") },
+                placeholder = { Text("Buscar…", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {

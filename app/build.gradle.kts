@@ -68,6 +68,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     packaging {
         resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin")
     }
@@ -102,9 +106,17 @@ dependencies {
     implementation("me.saket.telephoto:zoomable-image-coil3:0.19.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 tasks.withType<Test>().configureEach {
     systemProperty("liveTests", System.getProperty("liveTests") ?: "false")
+    // Capturas de pantalla de la app (solo bajo demanda: -Dscreenshots=<carpeta>).
+    val shots = System.getProperty("screenshots")
+    if (shots != null) systemProperty("screenshots", shots) else exclude("**/ScreenshotTour*")
+    System.getProperty("quick")?.let { systemProperty("quick", it) }
+    maxHeapSize = "3g"
     testLogging { showStandardStreams = true }
 }

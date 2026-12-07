@@ -42,11 +42,11 @@ data class DetailState(
                 }
                 !latest.completed -> ContinueTarget(
                     latestChapter,
-                    "Continuar · Cap. ${latestChapter.number ?: "?"} (pág. ${latest.lastPage + 1})",
+                    "Continuar · Cap. ${latestChapter.number ?: "?"}",
                 )
                 else -> Chapters.next(chapters, latestChapter)?.let {
                     ContinueTarget(it, "Leer Cap. ${it.number ?: "?"}")
-                } ?: ContinueTarget(latestChapter, "Al día · Releer Cap. ${latestChapter.number ?: "?"}")
+                } ?: ContinueTarget(latestChapter, "Releer Cap. ${latestChapter.number ?: "?"}")
             }
         }
 }

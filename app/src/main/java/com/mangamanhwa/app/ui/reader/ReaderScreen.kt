@@ -376,7 +376,6 @@ private fun BottomOverlay(
                     dragging = null
                 },
                 valueRange = 0f..(total - 1).toFloat(),
-                steps = (total - 2).coerceIn(0, 200),
             )
         }
     }
