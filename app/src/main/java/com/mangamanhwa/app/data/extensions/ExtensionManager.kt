@@ -108,7 +108,8 @@ data class RestoreReport(
                         untrustedRepos.joinToString() + ". Si confías en ellos, añádelos a mano.",
                 )
             }
-        }.ifEmpty { listOf("No había nada que restaurar.") }.joinToString(".\n") + "."
+        }.ifEmpty { listOf("Ya estaban todos; no había nada nuevo que añadir") }
+            .joinToString("\n") { if (it.endsWith(".")) it else "$it." }
 }
 
 /** Junta las extensiones de varios repositorios: si dos ofrecen la misma, gana el favorito y luego la más nueva. */
@@ -175,6 +176,10 @@ class ExtensionManager(
     // ---- Fuentes ----
 
     fun source(id: Long): CatalogueSource? = sourceIndex[id]
+
+    /** La extensión instalada que trae la fuente [sourceId]. */
+    fun extensionOf(sourceId: Long): InstalledExtension? =
+        _installed.value.firstOrNull { ext -> ext.sources.any { it.id == sourceId } }
 
     /** Fuentes en español de las extensiones activadas, en orden alfabético. */
     fun enabledSources(): List<CatalogueSource> =

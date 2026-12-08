@@ -52,6 +52,7 @@ internal fun OtherSourcesDialog(
     results: List<SourceHit>,
     searching: Boolean,
     progress: String?,
+    failed: List<String> = emptyList(),
     onSearch: (String) -> Unit,
     onPick: (SourceHit) -> Unit,
     onDismiss: () -> Unit,
@@ -94,6 +95,15 @@ internal fun OtherSourcesDialog(
                 if (!searching && visible.isEmpty()) {
                     Text("No se encontró en tus fuentes. Prueba con otro título (en español o en inglés).")
                 }
+                if (!searching && failed.isNotEmpty()) {
+                    // Una fuente que falla no dice si tiene la obra: se avisa para no darla por ausente.
+                    Text(
+                        "No respondieron (error o más de 12 s), así que no se sabe si la tienen: ${failed.joinToString()}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.heightIn(max = 380.dp),
@@ -125,10 +135,11 @@ internal fun OtherSourcesDialog(
                                     fontWeight = if (hit.exact) FontWeight.Bold else FontWeight.Normal,
                                 )
                                 Text(
-                                    if (hit.exact) "${hit.sourceName} · mismo título" else hit.sourceName,
+                                    (if (hit.exact) "${hit.sourceName} · mismo título" else hit.sourceName) +
+                                        (hit.via?.let { " · buscando «$it»" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (hit.exact) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                 )
                             }
                         }

@@ -158,7 +158,10 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         return manga
     }
 
-    suspend fun chapters(mangaId: String): List<Chapter> {
+    suspend fun chapters(mangaId: String): List<Chapter> = chapterReport(mangaId).chapters
+
+    /** Los capítulos de la obra tal como los devuelve la fuente y cómo quedan en Shiori (ver [ChapterReport]). */
+    suspend fun chapterReport(mangaId: String): ChapterReport {
         val (sourceId, url) = ExtIds.parse(mangaId) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[mangaId]
@@ -170,9 +173,25 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
             }
         }
         val language = if (src.lang.lowercase() == "es") "es" else "es-la"
-        return update.chapters.mapNotNull { c -> runCatching { c.toChapter(src.id, mangaId, language) }.getOrNull() }
-            .distinctBy { it.id }
+        return ChapterReport.of(update.chapters, src.id, mangaId, language, known?.title)
     }
+
+    /** Versión de la extensión de la fuente [sourceId] (para el diagnóstico). */
+    fun versionOf(sourceId: Long): String? = manager.extensionOf(sourceId)?.versionName
+
+    /**
+     * Busca [query] en la fuente [sourceId] sin ocultar los fallos (para el diagnóstico): el error o
+     * el tiempo agotado se devuelven en vez de quedar como "sin resultados".
+     */
+    suspend fun searchReport(sourceId: Long, query: String, timeoutMs: Long = 15_000): Result<List<Manga>> =
+        try {
+            val page = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { search(sourceId, query, 1) }
+            if (page == null) Result.failure(IOException("no respondió en ${timeoutMs / 1000} s")) else Result.success(page.items)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
 
     suspend fun pageUrls(chapterId: String): List<String> {
         val (sourceId, url) = ExtIds.parse(chapterId) ?: throw IOException("Capítulo no válido.")
@@ -309,11 +328,28 @@ internal fun originOfSource(name: String): String? = sourceOrigins.getOrPut(name
 private val CHAPTER_WORD = Regex("""(?i)\b(cap[ií]tulo|cap\.?|ch\.?|chapter|episodio|ep\.?)\s*(\d+(?:[.,]\d+)?)""")
 private val ANY_NUMBER = Regex("""(\d+(?:[.,]\d+)?)""")
 
-internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: String): Chapter {
+/** Tomo o temporada ("Vol. 2", "Tomo 3", "Temporada 2", "S2"): no es el número del capítulo. */
+private val VOLUME = Regex("""(?i)\b(vol(?:umen|ume)?\.?|tomo|temporada|season|s)\s*\d+""")
+
+/**
+ * El número de capítulo de un nombre como "Vol. 2 Capítulo 15", "Solo Leveling 2 - 141" o "141.5".
+ * Se quita antes el título de la obra (puede tener números) y el tomo o la temporada.
+ */
+internal fun chapterNumberOf(name: String, mangaTitle: String? = null): Double? {
+    // "Capítulo 86" de la obra "86": la palabra "capítulo" manda, antes de quitar el título.
+    val found = CHAPTER_WORD.find(name)?.groupValues?.get(2)
+        ?: mangaTitle?.takeIf { it.length >= 2 }?.let { title ->
+            ANY_NUMBER.find(VOLUME.replace(name.replace(title, " ", ignoreCase = true), " "))?.value
+        }
+        ?: ANY_NUMBER.find(VOLUME.replace(name, " "))?.value
+    return found?.replace(',', '.')?.toDoubleOrNull()
+}
+
+internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: String, mangaTitle: String? = null): Chapter {
     val rawName = runCatching { name }.getOrNull().orEmpty().trim()
-    val number = chapter_number.takeIf { it >= 0f }?.toDouble()
-        ?: (CHAPTER_WORD.find(rawName)?.groupValues?.get(2) ?: ANY_NUMBER.find(rawName)?.value)
-            ?.replace(',', '.')?.toDoubleOrNull()
+    // Float → Double sin arrastrar el error de redondeo (12.1f sería 12.100000381469727).
+    val number = chapter_number.takeIf { it >= 0f }?.toString()?.toDoubleOrNull()
+        ?: chapterNumberOf(rawName, mangaTitle)
     val numberText = number?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
     // "Capítulo 12: El regreso" -> título "El regreso" (el número ya se muestra aparte).
     val title = CHAPTER_WORD.find(rawName)
@@ -332,4 +368,38 @@ internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: Strin
         pages = 0,
         publishedAt = date_upload.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).toString() },
     )
+}
+
+/**
+ * Lo que devolvió la fuente ([raw] capítulos) y lo que muestra Shiori ([chapters]): se descartan solo
+ * los que no se pueden leer (sin dirección) y los repetidos (la misma dirección dos veces). Los de
+ * distintas traducciones o ediciones con el mismo número se conservan.
+ */
+data class ChapterReport(
+    val raw: Int,
+    val chapters: List<Chapter>,
+    val failed: Int,
+    val repeated: Int,
+    val rawNames: List<String>,
+) {
+    val unnumbered: Int get() = chapters.count { it.numberValue == null }
+    val distinctNumbers: Int get() = chapters.mapNotNull { it.numberValue }.distinct().size
+    val min: Double? get() = chapters.mapNotNull { it.numberValue }.minOrNull()
+    val max: Double? get() = chapters.mapNotNull { it.numberValue }.maxOrNull()
+
+    companion object {
+        fun of(list: List<SChapter>, sourceId: Long, mangaId: String, language: String, mangaTitle: String?): ChapterReport {
+            val mapped = list.map { c -> runCatching { c.toChapter(sourceId, mangaId, language, mangaTitle) }.getOrNull() }
+            val ok = mapped.filterNotNull()
+            val unique = ok.distinctBy { it.id }
+            val names = list.mapNotNull { runCatching { it.name }.getOrNull() }
+            return ChapterReport(
+                raw = list.size,
+                chapters = unique,
+                failed = mapped.size - ok.size,
+                repeated = ok.size - unique.size,
+                rawNames = (names.take(3) + names.takeLast(3)).distinct(),
+            )
+        }
+    }
 }

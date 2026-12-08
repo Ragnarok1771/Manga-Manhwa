@@ -165,8 +165,9 @@ object TitleQueries {
         if (t.isEmpty()) return emptyList()
         val inside = PARENS.findAll(t).map { it.groupValues[1].trim() }.filter { it.length >= 3 }.toList()
         val outside = PARENS.replace(t, " ").replace(Regex("\\s+"), " ").trim()
-        val plain = simple(outside)
-        return (listOf(t, outside, plain) + inside).filter { it.length >= 3 }.distinctBy { simple(it) }
+        // Sin apóstrofos ni signos ("The Esper's Game" → "The Espers Game"): algunas webs no encuentran nada con ellos.
+        val noSigns = outside.replace(Regex("['’`´]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        return (listOf(t, outside, noSigns) + inside).filter { it.length >= 3 }.distinctBy { it.lowercase() }
     }
 
     /** Sin tildes ni signos, en minúsculas y con los espacios (MyAnimeList busca por palabras). */

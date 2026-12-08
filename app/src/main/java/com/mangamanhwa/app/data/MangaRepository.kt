@@ -241,6 +241,9 @@ class MangaRepository(
         )
     }
 
+    /** Los capítulos de [ref] que la ficha tiene en memoria (para el diagnóstico), o null. */
+    fun cachedChapters(ref: String): List<Chapter>? = chapterCache[ref]
+
     /** Capítulos de la obra [id] en su fuente activa (o en la fuente [id], si es una referencia). */
     suspend fun chapters(id: String, refresh: Boolean = false): List<Chapter> {
         val mangaId = readingRef(id) ?: return emptyList()

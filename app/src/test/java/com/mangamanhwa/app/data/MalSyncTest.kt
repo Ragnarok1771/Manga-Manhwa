@@ -29,6 +29,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -665,15 +666,47 @@ class MalSyncTest {
     /** Bloque 3: el número o el enlace de MyAnimeList encuentra la obra exacta (aunque sea +18). */
     @Test fun findsByMalNumberOrLink() = runBlocking {
         byId[777] = malNode(777, "Choineungryeokja", en = "The Esper's Game", nsfw = "gray")
-        for (text in listOf("777", "mal:777", "https://myanimelist.net/manga/777/Choineungryeokja", " myanimelist.net/manga/777 ")) {
-            val found = sync.searchCandidates(text)
+        val mode = com.mangamanhwa.app.data.mal.MalSearchMode.TITLE
+        // Por título se reconocen solos los enlaces y "id:"/"mal:".
+        for (text in listOf("id:777", "mal:777", "https://myanimelist.net/manga/777/Choineungryeokja", " myanimelist.net/manga/777 ")) {
+            val found = sync.searchCandidates(text, mode = mode)
             assertEquals(text, listOf(777), found.map { it.entry.id })
         }
+        // En la modalidad «Número», el número suelto; en «Enlace», el enlace.
+        assertEquals(listOf(777), sync.searchCandidates("777", mode = com.mangamanhwa.app.data.mal.MalSearchMode.ID).map { it.entry.id })
+        assertEquals(
+            listOf(777),
+            sync.searchCandidates("https://myanimelist.net/manga/777", mode = com.mangamanhwa.app.data.mal.MalSearchMode.LINK).map { it.entry.id },
+        )
+        val notLink = runCatching { sync.searchCandidates("777", mode = com.mangamanhwa.app.data.mal.MalSearchMode.LINK) }.exceptionOrNull()
+        assertTrue(notLink?.message.orEmpty().startsWith("Eso no es un enlace"))
         assertEquals(null, com.mangamanhwa.app.data.mal.MalRefs.parse("Campo de Batalla Superhumano"))
         assertEquals(null, com.mangamanhwa.app.data.mal.MalRefs.parse("0"))
         // Un número que no existe: se avisa.
-        val error = runCatching { sync.searchCandidates("999999") }.exceptionOrNull()
+        val error = runCatching { sync.searchCandidates("999999", mode = com.mangamanhwa.app.data.mal.MalSearchMode.ID) }.exceptionOrNull()
         assertEquals("Esa obra no existe en MyAnimeList.", error?.message)
+    }
+
+    /** «86» es el título de una obra: por título se busca como título, no como el número 86. */
+    @Test fun numericTitlesAreSearchedAsTitles() = runBlocking {
+        // MyAnimeList no busca textos de menos de 3 letras: se encuentra por los títulos de MangaDex.
+        byId[87216] = malNode(87216, "86", en = "86 -Eighty Six-")
+        byId[86] = malNode(86, "Otra obra")
+        sync = MalSync(context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), providers, spacingMs = 0)
+        providers.titles["86"] = listOf(MdLookup(work("md-86", "86 -Eighty Six-", malId = 87216), "safe", spanishTitles = listOf("86")))
+        val found = sync.searchCandidates("86")
+        assertEquals(listOf(87216), found.map { it.entry.id })
+        assertTrue(sync.isAliasCandidate("1000 años"))
+        assertFalse(sync.isAliasCandidate("id:154692"))
+    }
+
+    /** Sin MangaDex: los títulos que da la propia fuente de la obra también se buscan en MyAnimeList. */
+    @Test fun usesTheSourceTitlesWithoutMangaDex() = runBlocking {
+        searchByQuery["The Esper's Game"] = malList(malItem(777, "The Esper's Game", "reading", 0))
+        addToLibrary("ext:7:/campo", "Campo de Batalla Superhumano", ReadingStatus.READING, 1)
+        val found = sync.searchCandidates("Campo de Batalla Superhumano", "ext:7:/campo", knownTitles = listOf("The Esper's Game"))
+        assertEquals(listOf(777), found.map { it.entry.id })
+        assertEquals("Buscando «The Esper's Game»", found.single().via)
     }
 
     /**
@@ -701,9 +734,9 @@ class MalSyncTest {
         val titles = sync.titlesOf("ext:7:/campo")
         assertTrue(titles.any { it.kind == "USER" && it.title == "Campo de Batalla Superhumano" })
         assertTrue(titles.any { it.kind == "MAL" && it.title == "The Esper's Game" })
-        // Un número o un enlace no se guardan como alias.
+        // Un enlace o un "id:" no se guardan como alias (un número suelto sí: puede ser un título).
         sync.addAlias("ext:7:/campo", "https://myanimelist.net/manga/777", "x")
-        sync.addAlias("ext:7:/campo", "777", "x")
+        sync.addAlias("ext:7:/campo", "id:777", "x")
         assertEquals(1, sync.titlesOf("ext:7:/campo").count { it.kind == "USER" })
     }
 

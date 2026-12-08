@@ -34,7 +34,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Una obra encontrada en otra fuente. [exact]: el título coincide con el de esta obra. */
-data class SourceHit(val manga: Manga, val sourceName: String, val exact: Boolean)
+/** [via]: el título con el que se encontró, si no es el que se escribió. */
+data class SourceHit(val manga: Manga, val sourceName: String, val exact: Boolean, val via: String? = null)
 
 /** Qué capítulo abrir con el botón principal ("Empezar", "Continuar", ...). */
 data class ContinueTarget(val chapter: Chapter, val label: String)
@@ -62,6 +63,11 @@ data class DetailState(
     val otherSources: List<SourceHit>? = null,
     val otherSearching: Boolean = false,
     val otherProgress: String? = null,
+    /** Fuentes que fallaron o no respondieron en la última búsqueda (no es lo mismo que "no está"). */
+    val otherFailed: List<String> = emptyList(),
+    /** Diagnóstico de capítulos y fuentes: el texto (para copiar) y, mientras se hace, en qué va. */
+    val diagnosis: String? = null,
+    val diagnosing: String? = null,
     /** La obra ya se pasó a otra fuente: se abre esa ficha. */
     val movedTo: String? = null,
     /** Identidad de la obra en Shiori y sus referencias (para comprobar que no cambia). */
@@ -128,11 +134,22 @@ private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): S
     }
 }
 
+/** Una referencia externa de la obra: [label] ("MangaDex", nombre de la extensión...) y su [ref]. */
+data class WorkRef(val label: String, val ref: String, val active: Boolean)
+
 /**
- * Identidad de Shiori de la obra ([code]: los 8 primeros caracteres, igual en todas sus fuentes) y
- * sus referencias, con la fuente activa marcada.
+ * Identidad de Shiori de la obra: [workId] (permanente, igual en todas sus fuentes), su número de
+ * MyAnimeList y las referencias de los proveedores, con la fuente activa marcada.
  */
-data class WorkIdentity(val code: String, val refs: List<String>, val aliases: List<String> = emptyList())
+data class WorkIdentity(
+    val workId: String,
+    val malId: Int?,
+    val refs: List<WorkRef>,
+    val aliases: List<String> = emptyList(),
+) {
+    /** Los 8 primeros caracteres (para reconocerla de un vistazo). */
+    val code: String get() = workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8)
+}
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DetailViewModel(
@@ -193,17 +210,19 @@ class DetailViewModel(
 
     private suspend fun identityOf(workId: String, active: String?): WorkIdentity {
         val names = runCatching { repository.extensions.sources.first() }.getOrDefault(emptyList()).associate { it.id to it.name }
-        val refs = repository.works.refs(workId).map { r ->
-            val name = when {
-                r.provider == com.mangamanhwa.app.data.works.Providers.MAL -> "MyAnimeList " + r.ref.removePrefix("mal:")
-                r.provider == com.mangamanhwa.app.data.works.Providers.MANGADEX -> "MangaDex"
-                else -> ExtIds.sourceId(r.ref)?.let { names[it] } ?: "Extensión"
+        val all = repository.works.refs(workId)
+        val malId = all.firstOrNull { it.provider == com.mangamanhwa.app.data.works.Providers.MAL }
+            ?.ref?.let(com.mangamanhwa.app.data.MalIds::parse)
+        val refs = all.filter { it.provider != com.mangamanhwa.app.data.works.Providers.MAL }.map { r ->
+            val name = when (r.provider) {
+                com.mangamanhwa.app.data.works.Providers.MANGADEX -> "MangaDex"
+                else -> ExtIds.sourceId(r.ref)?.let { names[it] } ?: "Extensión no instalada"
             }
-            if (r.ref == active) "$name (activa)" else name
-        }
+            WorkRef(name, r.ref, r.ref == active)
+        }.distinctBy { it.ref }
         val aliases = runCatching { repository.workTitles(workId) }.getOrDefault(emptyList())
             .filter { it.kind == com.mangamanhwa.app.data.works.WorkTitleEntity.USER }.map { it.title }
-        return WorkIdentity(workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8), refs.distinct(), aliases)
+        return WorkIdentity(workId, malId, refs, aliases)
     }
 
     fun load(refresh: Boolean = true) {
@@ -240,11 +259,13 @@ class DetailViewModel(
     }
 
     /** Busca en MyAnimeList para vincular la obra a mano. */
-    fun malSearch(query: String) {
+    fun malSearch(query: String, mode: com.mangamanhwa.app.data.mal.MalSearchMode = com.mangamanhwa.app.data.mal.MalSearchMode.TITLE) {
         val sync = mal ?: return
         viewModelScope.launch {
             remote.update { it.copy(malSearching = true, malError = null) }
-            runCatching { sync.searchCandidates(query, mangaId) }
+            // También con los títulos que da la fuente de la obra (sin depender de MangaDex).
+            val known = state.value.manga?.let { listOf(it.title) + it.altTitles }.orEmpty()
+            runCatching { sync.searchCandidates(query, mangaId, mode, known) }
                 .onSuccess { list -> remote.update { it.copy(malResults = list, malSearching = false) } }
                 .onFailure { e -> remote.update { it.copy(malSearching = false, malError = e.toUserMessage()) } }
         }
@@ -259,45 +280,114 @@ class DetailViewModel(
 
     private var otherJob: kotlinx.coroutines.Job? = null
 
+    private companion object {
+        /** Títulos distintos que se prueban como mucho al buscar en otras fuentes. */
+        const val MAX_OTHER_QUERIES = 3
+    }
+
     /** Busca esta obra en las extensiones instaladas (y en MangaDex si es de una extensión). */
+    /** Todos los títulos que Shiori conoce de la obra: el de la fuente, los alternativos, los alias y los de MyAnimeList. */
+    private suspend fun knownTitles(): List<String> {
+        val s = state.value
+        val saved = s.identity?.workId?.let { id -> runCatching { repository.workTitles(id) }.getOrDefault(emptyList()) }
+            .orEmpty().sortedBy { if (it.kind == com.mangamanhwa.app.data.works.WorkTitleEntity.USER) 0 else 1 }.map { it.title }
+        return (listOfNotNull(s.manga?.title, s.library?.title) + saved + s.manga?.altTitles.orEmpty() + listOfNotNull(s.malLink?.malTitle))
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy(::normalizeTitle)
+    }
+
+    /**
+     * Busca la obra en MangaDex y en las extensiones. Sin texto (o con el título de la ficha) prueba
+     * también sus otros títulos conocidos y una versión sin signos; con otro texto, ese texto. Las
+     * fuentes que fallan o no responden se dicen aparte: no es lo mismo que no tenerla.
+     */
     fun searchOtherSources(query: String? = null) {
         val manga = state.value.manga ?: return
-        val q = (query ?: manga.title).trim()
-        if (q.isEmpty()) return
-        val names = (listOf(manga.title, q) + manga.altTitles).map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
+        val typed = query?.trim().orEmpty()
         otherJob?.cancel()
         otherJob = viewModelScope.launch {
-            remote.update { it.copy(otherSources = emptyList(), otherSearching = true, otherProgress = null) }
-            val currentSource = ExtIds.sourceId(manga.id)
+            remote.update { it.copy(otherSources = emptyList(), otherSearching = true, otherProgress = null, otherFailed = emptyList()) }
+            val known = knownTitles()
+            val custom = typed.isNotEmpty() && known.none { normalizeTitle(it) == normalizeTitle(typed) }
+            val queries = (if (custom) listOf(typed) else listOfNotNull(typed.ifEmpty { null }) + known)
+                .flatMap { com.mangamanhwa.app.data.works.TitleQueries.variants(it).take(2) }
+                .distinctBy { it.lowercase() }.take(if (custom) 2 else MAX_OTHER_QUERIES)
+            if (queries.isEmpty()) {
+                remote.update { it.copy(otherSearching = false) }
+                return@launch
+            }
+            val first = queries.first()
+            val names = (known + typed).map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
+            fun exact(m: Manga) = normalizeTitle(m.title) in names || m.altTitles.any { normalizeTitle(it) in names }
             fun add(hits: List<SourceHit>) = remote.update { s ->
                 val merged = (s.otherSources.orEmpty() + hits).distinctBy { it.manga.id }
                 s.copy(otherSources = merged.sortedByDescending { it.exact })
             }
+            val currentSource = ExtIds.sourceId(manga.id)
             // MangaDex también, salvo que la obra ya sea de MangaDex (obras de extensiones y «Sin fuente»).
             if (!isMangaDexId(manga.id)) {
-                runCatching { repository.search(q, emptySet(), com.mangamanhwa.app.data.ComicKind.ALL, com.mangamanhwa.app.data.SortOrder.POPULAR, 0) }
-                    .getOrNull()?.items?.take(5)?.let { found ->
-                        val readable = runCatching { repository.readability(found.map { it.id }) }.getOrDefault(emptyMap())
-                        add(
-                            found.filter { readable[it.id]?.hasChapters != false }
-                                .map { SourceHit(it, "MangaDex", normalizeTitle(it.title) in names || it.altTitles.any { a -> normalizeTitle(a) in names }) },
-                        )
-                    }
+                for (q in queries.take(2)) {
+                    remote.update { it.copy(otherProgress = "Buscando «$q» en MangaDex…") }
+                    val found = runCatching {
+                        repository.search(q, emptySet(), com.mangamanhwa.app.data.ComicKind.ALL, com.mangamanhwa.app.data.SortOrder.POPULAR, 0)
+                    }.getOrNull()?.items?.take(5) ?: continue
+                    val readable = runCatching { repository.readability(found.map { it.id }) }.getOrDefault(emptyMap())
+                    add(found.filter { readable[it.id]?.hasChapters != false }.map { SourceHit(it, "MangaDex", exact(it), q.takeIf { q != first }) })
+                    if (found.any(::exact)) break
+                }
             }
             // Con el filtro +18 puesto no se buscan fuentes para adultos.
             val sources = repository.extensionSourcesByUse()
                 .filter { it.id != currentSource && (!it.adult || ContentPrefs.adultNow) }
+            val answered = HashSet<Long>()
             sources.chunked(8).forEachIndexed { index, chunk ->
-                remote.update { it.copy(otherProgress = "Buscando en tus fuentes… ${minOf((index + 1) * 8, sources.size)} de ${sources.size}") }
-                val results = repository.searchSources(chunk, q, perSourceMs = 12_000)
-                val hits = results.flatMap { (src, items) ->
-                    items.orEmpty().take(3).map { SourceHit(it, src.name, normalizeTitle(it.title) in names) }
+                val found = HashSet<Long>()
+                for (q in queries) {
+                    val pending = chunk.filter { it.id !in found }
+                    if (pending.isEmpty()) break
+                    remote.update {
+                        it.copy(otherProgress = "Buscando «$q» en tus fuentes… ${minOf((index + 1) * 8, sources.size)} de ${sources.size}")
+                    }
+                    val results = repository.searchSources(pending, q, perSourceMs = 12_000)
+                    add(
+                        results.flatMap { (src, items) ->
+                            if (items != null) answered += src.id
+                            items.orEmpty().take(3).map { SourceHit(it, src.name, exact(it), q.takeIf { q != first }) }
+                        },
+                    )
+                    results.filter { (_, items) -> items.orEmpty().any(::exact) }.forEach { (src, _) -> found += src.id }
                 }
-                add(hits)
             }
-            remote.update { it.copy(otherSearching = false, otherProgress = null) }
+            val failed = sources.filter { it.id !in answered }.map { it.name }
+            remote.update { it.copy(otherSearching = false, otherProgress = null, otherFailed = failed) }
         }
     }
+
+    /** Diagnóstico de capítulos y fuentes (solo lee; el resultado se puede copiar). */
+    fun diagnose() {
+        val s = state.value
+        val manga = s.manga ?: return
+        if (s.diagnosing != null) return
+        viewModelScope.launch {
+            remote.update { it.copy(diagnosing = "Preparando…", diagnosis = null) }
+            val input = com.mangamanhwa.app.data.works.SourceDiagnostics.Input(
+                title = manga.title,
+                workId = s.identity?.workId,
+                malId = s.identity?.malId ?: s.malLink?.malId,
+                progress = s.readUpTo,
+                activeRef = if (s.library != null) s.library.sourceId else manga.id.takeIf { com.mangamanhwa.app.data.hasReadingSource(it) },
+                activeName = if (ExtIds.isExt(manga.id)) manga.sourceName else "MangaDex",
+                libraryLatest = s.library?.latestChapter,
+                lastCheckedAt = s.library?.lastCheckedAt ?: 0,
+                titles = knownTitles(),
+            )
+            val text = runCatching {
+                com.mangamanhwa.app.data.works.SourceDiagnostics(repository).run(input) { step -> remote.update { it.copy(diagnosing = step) } }
+            }.getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e else "No se pudo hacer el diagnóstico: ${e.message}" }
+            remote.update { it.copy(diagnosing = null, diagnosis = text) }
+        }
+    }
+
+    fun closeDiagnosis() = remote.update { it.copy(diagnosis = null) }
 
     /** Pasa esta obra a [hit] (si está en la biblioteca, con su estado, progreso y vínculo con MyAnimeList). */
     fun switchSource(hit: SourceHit) {

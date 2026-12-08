@@ -350,32 +350,37 @@ class BackupManager(
         val parts = mutableListOf<String>()
         if (!onlySources) {
             if (!backup.isFull) parts += "El archivo solo tenía la configuración de fuentes"
-            val counts = restoreData(backup)
-            if (backup.isFull) parts += counts
+            val report = restoreData(backup)
+            if (backup.isFull) parts += report.lines()
         }
         val config = backup.sources
         if (config != null) {
             _status.value = BackupStatus(true, _status.value?.title.orEmpty(), "Restaurando repositorios y extensiones…")
-            parts += extensions.importConfig(config).summary.removeSuffix(".")
+            parts += "Repositorios y extensiones: " + extensions.importConfig(config).summary.replaceFirstChar { it.lowercase() }
         }
-        parts.joinToString(".\n") + "."
+        restoreMessage(parts)
     }
 
     /** Une los datos de la copia con los actuales sin perder nada: de cada cosa se queda lo más reciente. */
-    suspend fun restoreData(backup: ShioriBackup): String {
+    suspend fun restoreData(backup: ShioriBackup): RestoreReport {
         backup.settings?.let { settings.importAll(it) }
+        val library = Tally(backup.library.size)
+        val progressTally = Tally(backup.progress.size)
+        val historyTally = Tally(backup.history.size)
+        val linksTally = Tally(backup.malLinks.size)
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
             val ids = BackupIdentity(db).map(backup)
             fun work(id: String) = ids.getValue(id)
             // Copias de antes de la identidad propia: la fuente de cada fila es su id antiguo.
             fun source(id: String, given: String?) = given ?: id.takeIf { backup.format < 3 && hasReadingSource(it) }
-            val library = db.libraryDao()
+            val libraryDao = db.libraryDao()
             backup.library.forEach { raw ->
                 val entry = raw.copy(mangaId = work(raw.mangaId), sourceId = source(raw.mangaId, raw.sourceId))
-                val current = library.get(entry.mangaId)
+                val current = libraryDao.get(entry.mangaId)
                 if (current == null || entry.updatedAt > current.updatedAt) {
-                    library.upsert(
+                    if (current == null) library.added++ else library.updated++
+                    libraryDao.upsert(
                         entry.copy(
                             genres = entry.genres.ifEmpty { current?.genres.orEmpty() },
                             sourceId = entry.sourceId ?: current?.sourceId,
@@ -387,16 +392,23 @@ class BackupManager(
             backup.progress.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { p ->
                 val current = progress.get(p.chapterId)
                 when {
-                    current == null -> progress.upsert(p)
-                    p.updatedAt > current.updatedAt -> progress.upsert(p.copy(completed = p.completed || current.completed))
-                    p.completed && !current.completed -> progress.upsert(current.copy(completed = true))
+                    current == null -> progress.upsert(p).also { progressTally.added++ }
+                    p.updatedAt > current.updatedAt -> {
+                        val merged = p.copy(completed = p.completed || current.completed)
+                        if (merged != current) progressTally.updated++
+                        progress.upsert(merged)
+                    }
+                    p.completed && !current.completed -> progress.upsert(current.copy(completed = true)).also { progressTally.updated++ }
                 }
             }
             val history = db.historyDao()
             val currentHistory = history.getAll().associateBy { it.chapterId }
             backup.history.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { h ->
                 val current = currentHistory[h.chapterId]
-                if (current == null || h.readAt > current.readAt) history.upsert(h)
+                if (current == null || h.readAt > current.readAt) {
+                    if (current == null) historyTally.added++ else historyTally.updated++
+                    history.upsert(h)
+                }
             }
             val stats = db.statsDao()
             backup.chapterReads.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { r ->
@@ -409,10 +421,9 @@ class BackupManager(
             }
             val links = db.malLinkDao()
             val currentLinks = links.all().associateBy { it.mangaId }
-            links.upsertAll(
-                backup.malLinks.map { it.copy(mangaId = work(it.mangaId)) }
-                    .mapNotNull { mergeMalLink(currentLinks[it.mangaId], it) },
-            )
+            val changed = backup.malLinks.map { it.copy(mangaId = work(it.mangaId)) }
+                .mapNotNull { link -> mergeMalLink(currentLinks[link.mangaId], link)?.also { if (currentLinks[link.mangaId] == null) linksTally.added++ else linksTally.updated++ } }
+            links.upsertAll(changed)
             // Alias y otros títulos: se añaden los que falten (los del móvil no se tocan).
             val titles = db.workTitleDao()
             backup.workTitles.forEach { t ->
@@ -420,8 +431,7 @@ class BackupManager(
                 if (titles.of(target).none { it.norm == t.norm }) titles.upsert(t.copy(workId = target))
             }
         }
-        return "Restauradas ${backup.library.size} obras de la biblioteca, ${backup.progress.size} capítulos con progreso, " +
-            "${backup.history.size} entradas del historial y ${backup.malLinks.count { it.malId > 0 }} vínculos con MyAnimeList"
+        return RestoreReport(library, progressTally, historyTally, linksTally)
     }
 
     private fun launch(title: String, work: suspend () -> String) {
@@ -526,3 +536,37 @@ private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
     }
     return out.toByteArray()
 }
+
+/**
+ * Cuántos registros de un tipo había en la copia ([found]) y qué se hizo con ellos: [added] (no
+ * estaban), [updated] (se fusionaron con los del móvil porque la copia tenía algo más nuevo) y el
+ * resto, que ya estaban al día y no se tocaron.
+ */
+class Tally(val found: Int) {
+    var added = 0
+    var updated = 0
+    val upToDate: Int get() = (found - added - updated).coerceAtLeast(0)
+
+    fun line(name: String, feminine: Boolean): String {
+        val o = if (feminine) "a" else "o"
+        return if (found == 0) {
+            "$name: ningun$o en la copia"
+        } else {
+            "$name: $found en la copia · $added nuev${o}s · $updated actualizad${o}s · $upToDate ya estaban al día"
+        }
+    }
+}
+
+/** Resultado de restaurar los datos de una copia (lo examinado no se presenta como restaurado). */
+data class RestoreReport(val library: Tally, val progress: Tally, val history: Tally, val malLinks: Tally) {
+    fun lines(): List<String> = listOf(
+        library.line("Obras de la biblioteca", feminine = true),
+        progress.line("Capítulos con progreso", feminine = false),
+        history.line("Entradas del historial", feminine = true),
+        malLinks.line("Vínculos con MyAnimeList", feminine = false),
+    )
+}
+
+/** Une las líneas del resultado con un punto al final de cada una (y nunca dos). */
+internal fun restoreMessage(parts: List<String>): String =
+    parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n") { if (it.endsWith(".")) it else "$it." }

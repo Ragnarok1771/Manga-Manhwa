@@ -62,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -172,6 +173,17 @@ fun DetailScreen(
                         onRead = onRead,
                     )
                 }
+                // La disponibilidad, arriba (antes estaba al final, debajo de todos los capítulos).
+                availabilityText(state)?.let { text ->
+                    item {
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).testTag("availability"),
+                        )
+                    }
+                }
                 if (state.suggestion != null) {
                     item { SuggestionCard(state, onAccept = viewModel::acceptSuggestion, onDismiss = viewModel::dismissSuggestion) }
                 }
@@ -184,6 +196,9 @@ fun DetailScreen(
                     }
                 }
                 item { Description(manga) }
+                state.identity?.let { identity ->
+                    item { TechnicalInfo(identity, state.diagnosing, onDiagnose = viewModel::diagnose) }
+                }
                 item {
                     Text(
                         text = when {
@@ -259,31 +274,11 @@ fun DetailScreen(
                         modifier = Modifier.padding(16.dp),
                     )
                 }
-                availabilityText(state)?.let { text ->
-                    item {
-                        Text(
-                            text,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        )
-                    }
-                }
-                state.identity?.let { identity ->
-                    item {
-                        // Mismo código en todas las fuentes de la obra: al cambiar de fuente no cambia.
-                        Text(
-                            "Identidad en Shiori: ${identity.code} · ${identity.refs.joinToString(" · ")}" +
-                                if (identity.aliases.isNotEmpty()) "\nOtros títulos guardados: ${identity.aliases.joinToString(" · ")}" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                        )
-                    }
-                }
             }
         }
     }
+
+    state.diagnosis?.let { DiagnosisDialog(it, onDismiss = viewModel::closeDiagnosis) }
 
     if (otherDialog) {
         OtherSourcesDialog(
@@ -292,6 +287,7 @@ fun DetailScreen(
             results = state.otherSources.orEmpty(),
             searching = state.otherSearching,
             progress = state.otherProgress,
+            failed = state.otherFailed,
             onSearch = viewModel::searchOtherSources,
             onPick = { otherDialog = false; viewModel.switchSource(it) },
             onDismiss = { otherDialog = false; viewModel.dismissOtherSources() },

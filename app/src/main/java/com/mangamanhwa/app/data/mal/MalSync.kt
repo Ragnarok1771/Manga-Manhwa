@@ -151,16 +151,31 @@ class MalSync(
      * - títulos en español u otros idiomas a través de MangaDex (que sabe muchos títulos en español
      *   y el número de MyAnimeList de la obra), p. ej. «Campo de Batalla Superhumano».
      */
-    suspend fun searchCandidates(query: String, id: String? = null): List<MalCandidate> {
+    suspend fun searchCandidates(
+        query: String,
+        id: String? = null,
+        mode: MalSearchMode = MalSearchMode.TITLE,
+        knownTitles: List<String> = emptyList(),
+    ): List<MalCandidate> {
         val text = query.trim()
         if (text.isEmpty()) return emptyList()
         val nsfw = com.mangamanhwa.app.data.ContentPrefs.adultNow
-        // Por su número: el usuario sabe cuál es, se muestra aunque sea +18.
-        MalRefs.parse(text)?.let { malId ->
-            return listOfNotNull(client.byId(malId)).map { MalCandidate(it, "Por su número en MyAnimeList ($malId)") }
+        // Por su número o su enlace: el usuario sabe cuál es, se muestra aunque sea +18.
+        val byNumber = when (mode) {
+            MalSearchMode.LINK -> MalRefs.link(text)
+                ?: throw IllegalStateException("Eso no es un enlace de MyAnimeList (myanimelist.net/manga/…).")
+            MalSearchMode.ID -> MalRefs.number(text) ?: MalRefs.explicitId(text) ?: MalRefs.link(text)
+                ?: throw IllegalStateException("Escribe solo el número de la obra en MyAnimeList (por ejemplo 154692).")
+            // Por título, un enlace pegado o "id:123" se reconocen solos; un número suelto ("86") es un título.
+            MalSearchMode.TITLE -> MalRefs.link(text) ?: MalRefs.explicitId(text)
+        }
+        if (byNumber != null) {
+            return listOfNotNull(client.byId(byNumber)).map { MalCandidate(it, "Por su número en MyAnimeList ($byNumber)") }
         }
         val workId = id?.let { works.workIdOf(it) }
-        val saved = workId?.let { db.workTitleDao().of(it) }.orEmpty().map { it.title }
+        // Los títulos guardados (alias, de MyAnimeList) y los que da la fuente de la obra: no hace falta MangaDex.
+        val saved = (workId?.let { db.workTitleDao().of(it) }.orEmpty().map { it.title } + knownTitles)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy(TitleQueries::norm)
         val wanted = (TitleQueries.variants(text) + saved).map(TitleQueries::norm).filter { it.isNotEmpty() }.toSet()
 
         val exact = LinkedHashMap<Int, MalCandidate>()
@@ -228,7 +243,8 @@ class MalSync(
 
     /** Un alias que merece guardarse: no es un número ni un enlace, y tiene letras. */
     fun isAliasCandidate(text: String): Boolean =
-        text.length >= 3 && MalRefs.parse(text) == null && "://" !in text && TitleQueries.norm(text).length >= 3
+        text.length >= 3 && MalRefs.link(text) == null && MalRefs.explicitId(text) == null && "://" !in text &&
+            TitleQueries.norm(text).length >= 3
 
     /** Alias y otros títulos guardados de la obra [id]. */
     suspend fun titlesOf(id: String): List<WorkTitleEntity> =
@@ -1102,12 +1118,26 @@ data class MalCandidate(val entry: MalEntry, val via: String)
 /** El número de una obra de MyAnimeList escrito o pegado por el usuario. */
 object MalRefs {
     private val URL = Regex("myanimelist\\.net/manga/(\\d+)", RegexOption.IGNORE_CASE)
+    private val EXPLICIT = Regex("^(?:id|mal)\\s*[:#]\\s*(\\d{1,9})$", RegexOption.IGNORE_CASE)
 
-    /** "12345", "mal:12345" o "https://myanimelist.net/manga/12345/Titulo" → 12345; null si no es eso. */
-    fun parse(text: String): Int? {
-        val t = text.trim()
-        URL.find(t)?.let { return it.groupValues[1].toIntOrNull()?.takeIf { id -> id > 0 } }
-        MalIds.parse(t)?.let { return it.takeIf { id -> id > 0 } }
-        return t.takeIf { it.length in 1..9 && it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it > 0 }
-    }
+    /** "https://myanimelist.net/manga/12345/Titulo" → 12345. */
+    fun link(text: String): Int? = URL.find(text.trim())?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+
+    /** "id:12345" o "mal:12345" → 12345 (un número dicho expresamente). */
+    fun explicitId(text: String): Int? =
+        EXPLICIT.find(text.trim())?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+
+    /** "12345" → 12345 (solo en la modalidad «Número»: por título, "86" es un título). */
+    fun number(text: String): Int? =
+        text.trim().takeIf { it.length in 1..9 && it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it > 0 }
+
+    /** Enlace, "id:" o número suelto → número de MyAnimeList; null si no es nada de eso. */
+    fun parse(text: String): Int? = link(text) ?: explicitId(text) ?: number(text)
+}
+
+/** Cómo se busca la obra al vincularla: por título (lo normal), por su número o por su enlace. */
+enum class MalSearchMode(val label: String, val hint: String) {
+    TITLE("Título", "Título de la obra (en español, inglés o japonés). Un enlace o «id:154692» también valen."),
+    ID("Número", "Número de la obra en MyAnimeList, por ejemplo 154692."),
+    LINK("Enlace", "Enlace de la obra en MyAnimeList (myanimelist.net/manga/…)."),
 }

@@ -45,6 +45,12 @@ import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.mal.MalCandidate
 import com.mangamanhwa.app.data.mal.MalEntry
 import com.mangamanhwa.app.data.mal.MalRefs
+import com.mangamanhwa.app.data.mal.MalSearchMode
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import com.mangamanhwa.app.data.works.TitleQueries
 import com.mangamanhwa.app.data.mal.MalLinkEntity
 
@@ -82,7 +88,7 @@ internal fun MalLinkDialog(
     results: List<MalCandidate>?,
     searching: Boolean,
     error: String?,
-    onSearch: (String) -> Unit,
+    onSearch: (String, MalSearchMode) -> Unit,
     onPick: (MalEntry, alias: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -90,28 +96,56 @@ internal fun MalLinkDialog(
     // Lo último que se buscó (lo que se guardaría como alias).
     var searched by rememberSaveable { mutableStateOf(initialQuery) }
     var saveAlias by rememberSaveable { mutableStateOf(false) }
-    val search = { searched = query; onSearch(query) }
-    val canSaveAlias = MalRefs.parse(searched) == null && searched.trim().length >= 3 && "://" !in searched &&
+    var mode by rememberSaveable { mutableStateOf(MalSearchMode.TITLE) }
+    var searchedMode by rememberSaveable { mutableStateOf(MalSearchMode.TITLE) }
+    val search = { searched = query; searchedMode = mode; onSearch(query, mode) }
+    // Solo un título escrito se puede guardar como otro título de la obra (no un número ni un enlace).
+    val canSaveAlias = searchedMode == MalSearchMode.TITLE && MalRefs.link(searched) == null &&
+        MalRefs.explicitId(searched) == null && searched.trim().length >= 3 && "://" !in searched &&
         TitleQueries.norm(searched) != TitleQueries.norm(initialQuery) && TitleQueries.norm(searched).length >= 3
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Vincular con MyAnimeList") },
         text = {
             Column {
+                // Título (lo normal), número o enlace: así "86" se busca como título y no como número.
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("mal_mode")) {
+                    MalSearchMode.entries.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = mode == option,
+                            onClick = {
+                                if (mode != option) {
+                                    // El título de la ficha no sirve como número ni como enlace.
+                                    if (option != MalSearchMode.TITLE && query == initialQuery) query = ""
+                                    if (option == MalSearchMode.TITLE && query.isBlank()) query = initialQuery
+                                    mode = option
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, MalSearchMode.entries.size),
+                        ) { Text(option.label, maxLines = 1) }
+                    }
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    label = { Text("Título, número o enlace de MyAnimeList") },
+                    label = { Text(mode.label) },
                     trailingIcon = {
                         IconButton(onClick = search) { Icon(Icons.Outlined.Search, contentDescription = "Buscar") }
                     },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                        keyboardType = when (mode) {
+                            MalSearchMode.ID -> KeyboardType.Number
+                            MalSearchMode.LINK -> KeyboardType.Uri
+                            MalSearchMode.TITLE -> KeyboardType.Text
+                        },
+                    ),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "Vale en español, inglés o japonés. Nada se vincula solo: toca la obra correcta.",
+                    mode.hint + " Nada se vincula solo: toca la obra correcta.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -129,7 +163,12 @@ internal fun MalLinkDialog(
                     }
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
                     results != null && results.isEmpty() -> Text(
-                        "Sin resultados. Prueba con el título en inglés o japonés, o pega el enlace o el número de la obra en MyAnimeList.",
+                        if (searchedMode == MalSearchMode.TITLE && searched.trim().length < 3) {
+                            "Sin resultados. MyAnimeList no busca textos de menos de 3 letras: escribe el título completo " +
+                                "(por ejemplo «86 Eighty-Six») o busca por su número o su enlace."
+                        } else {
+                            "Sin resultados. Prueba con el título en inglés o japonés, o busca por su número o su enlace de MyAnimeList."
+                        },
                     )
                     results != null -> LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
