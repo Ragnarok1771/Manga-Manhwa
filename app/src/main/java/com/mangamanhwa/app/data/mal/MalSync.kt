@@ -2,11 +2,13 @@ package com.mangamanhwa.app.data.mal
 
 import android.content.Context
 import com.mangamanhwa.app.data.Chapter
-import com.mangamanhwa.app.data.ComicKind
+import com.mangamanhwa.app.data.MdLookup
+import com.mangamanhwa.app.data.extensions.SourceInfo
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
-import com.mangamanhwa.app.data.SortOrder
+import com.mangamanhwa.app.data.MalIds
+import com.mangamanhwa.app.data.isMangaDexId
 import com.mangamanhwa.app.data.extensions.ExtIds
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.local.LibraryEntity
@@ -51,6 +53,9 @@ class MalSync(
     private val db: AppDatabase,
     private val repository: MangaRepository,
     private val scope: CoroutineScope,
+    private val providers: ReadingProviders = RepositoryProviders(repository),
+    /** Pausa entre peticiones a MyAnimeList y MangaDex (para respetar sus límites). */
+    private val spacingMs: Long = REQUEST_SPACING_MS,
 ) {
     private val dao get() = db.malLinkDao()
     private val prefs = context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE)
@@ -90,7 +95,7 @@ class MalSync(
                     lock.withLock {
                         ids.forEach { id ->
                             runCatching { push(id) }.onFailure { runCatching { dao.setDirty(id, true) } }
-                            delay(REQUEST_SPACING_MS)
+                            delay(spacingMs)
                         }
                     }
                 }
@@ -104,7 +109,9 @@ class MalSync(
         runCatching { lock.withLock { push(mangaId) } }
     }
 
-    suspend fun search(query: String): List<MalEntry> = client.search(query)
+    /** Búsqueda que ve el usuario (vincular a mano): sin obras +18 si el filtro está puesto. */
+    suspend fun search(query: String): List<MalEntry> =
+        client.search(query, nsfw = com.mangamanhwa.app.data.ContentPrefs.adultNow)
 
     /** "Sincronizar ahora": sigue aunque se salga de la pantalla. */
     fun syncNow() {
@@ -168,67 +175,316 @@ class MalSync(
     }
 
     /**
-     * Añade a la biblioteca las obras de la lista de MyAnimeList que aún no están en Shiori,
-     * buscándolas en MangaDex. Las que ya estaban en la biblioteca solo se vinculan (no se les
-     * cambia el estado). Devuelve los títulos que no se encontraron.
+     * Trae a la biblioteca TODA la lista de MyAnimeList (menos las novelas, que no son cómics):
+     * 1. Las obras que ya estaban en Shiori solo se vinculan (no se les cambia el estado).
+     * 2. Las demás entran al momento como obras «Sin fuente» (mal:<número>) con su estado, su
+     *    valoración y sus capítulos leídos: nada se pierde aunque no se encuentre dónde leerlas.
+     * 3. Después se les busca proveedor (MangaDex o las extensiones), comprobando que es la misma
+     *    obra y que tiene capítulos; al encontrarlo se cambia de fuente conservándolo todo.
      */
-    suspend fun importList(): List<String> = lock.withLock {
-        if (!client.connected) return@withLock emptyList()
+    suspend fun importList(): ImportResult = lock.withLock {
+        if (!client.connected) return@withLock ImportResult()
         _state.update { it.copy(running = true, progress = "Leyendo tu lista de MyAnimeList…", message = null, notFound = emptyList()) }
-        val notFound = mutableListOf<String>()
+        var result = ImportResult()
         var message = "No se pudo importar."
         try {
-            val linked = dao.all().filter { it.malId > 0 }.mapTo(HashSet()) { it.malId }
-            val missing = client.myList().filter { it.id !in linked && it.status != null }
+            val list = client.myList().filter { it.status != null }
+            // Primero se vinculan las obras de la biblioteca que aún no lo están (para no duplicarlas).
+            linkUnlinked()
+            val library = db.libraryDao().getAll()
+            val inLibrary = library.mapTo(HashSet()) { it.mangaId }
+            val links = dao.all().filter { it.malId > 0 && it.mangaId in inLibrary }
+            val linked = links.associateBy { it.malId }
+            val byTitle = library.filter { e -> !MalIds.isMal(e.mangaId) && links.none { it.mangaId == e.mangaId } }
+                .associateByTo(HashMap()) { normalizeTitle(it.title) }
+            val novels = mutableListOf<String>()
             var added = 0
-            missing.forEachIndexed { index, entry ->
-                _state.update { it.copy(progress = "Importando ${index + 1} de ${missing.size}: ${entry.title}") }
-                val manga = runCatching { findOnMangaDex(entry) }.getOrElse { if (it is CancellationException) throw it else null }
-                if (manga == null) {
-                    notFound += entry.title
-                } else {
-                    val now = System.currentTimeMillis()
-                    if (db.libraryDao().get(manga.id) == null) {
-                        repository.setStatus(manga, entry.status!!, notify = false)
-                        added++
-                    }
-                    dao.upsert(
-                        MalLinkEntity(manga.id, entry.id, entry.title, entry.chaptersRead, now, syncedStatus = entry.status?.name),
-                    )
+            val now = System.currentTimeMillis()
+            for (entry in list) {
+                if (entry.isNovel) {
+                    novels += entry.title
+                    continue
                 }
-                delay(REQUEST_SPACING_MS)
-            }
-            message = buildString {
-                append(
-                    when {
-                        missing.isEmpty() -> "Tu lista de MyAnimeList ya estaba en Shiori."
-                        added == 1 -> "1 obra añadida a tu biblioteca."
-                        else -> "$added obras añadidas a tu biblioteca."
-                    },
+                val existing = linked[entry.id]
+                if (existing != null) {
+                    if (existing.malScore != entry.score) dao.upsert(existing.copy(malScore = entry.score))
+                    continue
+                }
+                // Ya en la biblioteca con el mismo título pero sin vincular: se vincula y se deja como está.
+                val same = WorkMatcher.names(listOf(entry.title) + entry.altTitles)
+                    .firstNotNullOfOrNull { byTitle[it] }
+                if (same != null) {
+                    byTitle.values.remove(same)
+                    dao.upsert(
+                        MalLinkEntity(same.mangaId, entry.id, entry.title, entry.chaptersRead, now, malScore = entry.score),
+                    )
+                    continue
+                }
+                val placeholder = Manga(
+                    id = MalIds.of(entry.id),
+                    title = entry.title,
+                    coverUrl = entry.coverUrl,
+                    description = "",
+                    status = null,
+                    year = null,
+                    originalLanguage = entry.originalLanguage,
+                    genres = entry.genres,
+                    authors = entry.authors,
                 )
-                if (notFound.isNotEmpty()) append(" ${notFound.size} no se encontraron en MangaDex.")
+                if (placeholder.id !in inLibrary) {
+                    repository.setStatus(placeholder, entry.status!!, notify = false)
+                    added++
+                }
+                dao.upsert(
+                    MalLinkEntity(
+                        placeholder.id, entry.id, entry.title, entry.chaptersRead, now,
+                        syncedStatus = entry.status?.name, malScore = entry.score,
+                    ),
+                )
             }
-            notFound
+            val found = findSourcesFor(list)
+            val withoutSource = db.libraryDao().getAll().filter { MalIds.isMal(it.mangaId) }.map { it.title }
+            result = ImportResult(added = added, sourced = found, withoutSource = withoutSource, novels = novels)
+            message = result.message()
+            result
         } catch (e: Exception) {
             if (e !is CancellationException) message = "No se pudo importar: ${e.message}"
             throw e
         } finally {
-            _state.update { it.copy(running = false, progress = null, message = message, notFound = notFound.toList()) }
+            _state.update {
+                it.copy(
+                    running = false,
+                    progress = null,
+                    message = message,
+                    notFound = result.withoutSource + result.novels.map { t -> t + NOVEL_SUFFIX },
+                )
+            }
         }
     }
 
-    /** Al abrir una obra: marca como leídos los capítulos que MyAnimeList dice que ya se leyeron. */
+    /** "Buscar fuente": vuelve a buscar dónde leer las obras sin fuente o sin capítulos. Sigue aunque se salga. */
+    fun findSourcesNow() {
+        if (_state.value.running) return
+        scope.launch {
+            runCatching {
+                lock.withLock {
+                    if (!client.connected) return@withLock
+                    _state.update { it.copy(running = true, progress = "Leyendo tu lista de MyAnimeList…", message = null, notFound = emptyList()) }
+                    var message = "No se pudo buscar."
+                    var missing = emptyList<String>()
+                    try {
+                        val found = findSourcesFor(client.myList())
+                        missing = db.libraryDao().getAll().filter { MalIds.isMal(it.mangaId) }.map { it.title }
+                        message = when {
+                            found == 0 && missing.isEmpty() -> "Todas tus obras tienen dónde leerse."
+                            found == 0 -> "No se encontró fuente para ninguna obra nueva. Puedes buscarla a mano desde su ficha."
+                            else -> "Fuente encontrada para $found ${if (found == 1) "obra" else "obras"}."
+                        } + if (missing.isNotEmpty() && found > 0) " ${missing.size} siguen sin fuente." else ""
+                    } catch (e: Exception) {
+                        if (e !is CancellationException) message = "No se pudo buscar: ${e.message}"
+                        throw e
+                    } finally {
+                        _state.update { it.copy(running = false, progress = null, message = message, notFound = missing) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Vincula con MyAnimeList las obras de la biblioteca que aún no se habían buscado. */
+    private suspend fun linkUnlinked() {
+        val links = dao.all().associateBy { it.mangaId }
+        val unlinked = db.libraryDao().getAll().filter { e ->
+            links[e.mangaId]?.let { it.malId == 0 && stale(it) } != false
+        }
+        unlinked.forEachIndexed { index, entry ->
+            _state.update { it.copy(progress = "Vinculando tu biblioteca ${index + 1} de ${unlinked.size}…") }
+            try {
+                resolve(entry)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Busca proveedor para las obras sin fuente y para las de MangaDex que allí no tienen capítulos
+     * en español. De una en una (las fuentes, unas pocas a la vez). Devuelve cuántas se resolvieron.
+     */
+    private suspend fun findSourcesFor(list: List<MalEntry>): Int {
+        val byMalId = list.associateBy { it.id }
+        val inLibrary = db.libraryDao().getAll().mapTo(HashSet()) { it.mangaId }
+        val links = dao.all().filter { it.malId > 0 && it.mangaId in inLibrary }
+        val placeholders = links.filter { MalIds.isMal(it.mangaId) }
+        val mangaDex = links.filter { isMangaDexId(it.mangaId) }
+        val readable = if (mangaDex.isEmpty()) emptyMap() else providers.mangaDexReadable(mangaDex.map { it.mangaId })
+        val broken = mangaDex.filter { readable[it.mangaId] == false }
+        val todo = (placeholders + broken).filter { byMalId[it.malId]?.isNovel == false }
+        if (todo.isEmpty()) return 0
+        val pool = SourcePool(providers.extensionSources())
+        var found = 0
+        todo.forEachIndexed { index, link ->
+            val entry = byMalId.getValue(link.malId)
+            val step = "${index + 1} de ${todo.size}"
+            _state.update { it.copy(progress = "Buscando dónde leer $step: ${entry.title}") }
+            val hit = try {
+                locate(entry, pool, step, allowMangaDex = MalIds.isMal(link.mangaId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            // Si esa obra ya está en la biblioteca (vinculada a otra cosa), no se toca: se elige a mano.
+            if (hit != null && db.libraryDao().get(hit.manga.id) == null) {
+                repository.moveToSource(link.mangaId, hit.manga, notify = false)
+                applyProgress(hit.manga.id, hit.chapters)
+                found++
+            }
+            delay(spacingMs)
+        }
+        return found
+    }
+
+    /** Fuentes de las extensiones para buscar; las que fallan dos veces se dejan de usar. */
+    private class SourcePool(sources: List<SourceInfo>) {
+        val active = sources.toMutableList()
+        val failures = HashMap<Long, Int>()
+    }
+
+    /** Una obra encontrada, ya comprobada, con sus capítulos. */
+    private class Hit(val manga: Manga, val chapters: List<Chapter>)
+
+    /**
+     * Dónde leer en español una obra de MyAnimeList: MangaDex si tiene capítulos (y es la misma
+     * obra: mismo número de MyAnimeList, o mismo título sin contradecirlo); si no, una extensión.
+     */
+    private suspend fun locate(entry: MalEntry, pool: SourcePool, step: String, allowMangaDex: Boolean): Hit? {
+        if (allowMangaDex) {
+            for (candidate in mangaDexCandidates(entry)) {
+                val chapters = providers.chapters(candidate)
+                if (!chapters.isNullOrEmpty() && plausible(entry, chapters)) return Hit(candidate, chapters)
+            }
+        }
+        val md = mangaDexMatch(entry)
+        val hit = findInExtensions(entry, md, pool, step) ?: return null
+        return Hit(withOrigin(hit.manga, entry, md), hit.chapters)
+    }
+
+    /** Obras de MangaDex (con capítulos en español) que son esta entrada de MyAnimeList. */
+    private suspend fun mangaDexCandidates(entry: MalEntry): List<Manga> {
+        val names = WorkMatcher.names(listOf(entry.title) + entry.altTitles)
+        val out = LinkedHashMap<String, Manga>()
+        for (title in (listOfNotNull(entry.altTitles.firstOrNull()) + entry.title).distinct()) {
+            val items = try {
+                providers.mangaDexSearch(title)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+            items.filter { it.malId == entry.id }.forEach { out.putIfAbsent(it.id, it) }
+            items.filter { m ->
+                m.malId == null && WorkMatcher.sameTitle(m, names) && WorkMatcher.sameAuthors(m.authors, entry.authors)
+            }.forEach { out.putIfAbsent(it.id, it) }
+            if (out.values.any { it.malId == entry.id }) break
+            delay(spacingMs)
+        }
+        return out.values.sortedByDescending { it.malId == entry.id }.take(2)
+    }
+
+    /** La obra en todo MangaDex (aunque no tenga capítulos en español): da sus títulos en español. */
+    private suspend fun mangaDexMatch(entry: MalEntry): MdLookup? =
+        providers.mangaDexLookup(listOfNotNull(entry.altTitles.firstOrNull(), entry.title).distinct())
+            ?.takeIf { it.manga.malId == null || it.manga.malId == entry.id }
+
+    private fun withOrigin(manga: Manga, entry: MalEntry, md: MdLookup?): Manga =
+        if (manga.originalLanguage != null) manga
+        else manga.copy(originalLanguage = md?.manga?.originalLanguage ?: entry.originalLanguage)
+
+    /**
+     * Busca la obra en las extensiones instaladas, con sus títulos en español (de MangaDex), en
+     * inglés y el original. Primero en las fuentes que más se usan; en las demás, solo con los dos
+     * primeros títulos. Cada candidata con el mismo título se comprueba antes de aceptarla.
+     */
+    private suspend fun findInExtensions(entry: MalEntry, md: MdLookup?, pool: SourcePool, step: String): Hit? {
+        if (pool.active.isEmpty()) return null
+        val titles = listOf(entry.title) + entry.altTitles +
+            md?.let { listOf(it.manga.title) + it.manga.altTitles + it.spanishTitles }.orEmpty()
+        val names = WorkMatcher.names(titles)
+        val authors = entry.authors + md?.manga?.authors.orEmpty()
+        val queries = (md?.spanishTitles.orEmpty().take(2) + listOfNotNull(entry.altTitles.firstOrNull(), entry.title))
+            .filter { it.isNotBlank() }.distinct().take(3)
+        val tried = HashSet<String>()
+        var checked = 0
+        for ((chunkIndex, chunk) in pool.active.toList().chunked(SOURCES_PER_ROUND).withIndex()) {
+            val chunkQueries = if (chunkIndex == 0) queries else queries.take(2)
+            for (query in chunkQueries) {
+                val sources = chunk.filter { it in pool.active }
+                if (sources.isEmpty()) break
+                _state.update { it.copy(progress = "Buscando dónde leer $step: «$query» en tus extensiones…") }
+                val results = providers.searchSources(sources, query)
+                results.forEach { (src, items) ->
+                    if (items == null) {
+                        val count = (pool.failures[src.id] ?: 0) + 1
+                        pool.failures[src.id] = count
+                        if (count >= 2) pool.active.remove(src)
+                    } else {
+                        pool.failures.remove(src.id)
+                    }
+                }
+                val candidates = results.flatMap { (_, items) -> items.orEmpty() }
+                    .filter { WorkMatcher.sameTitle(it, names) && tried.add(it.id) }
+                for (candidate in candidates) {
+                    if (checked++ >= MAX_CHECKED) return null
+                    verify(candidate, entry, authors)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    /** Comprueba una obra de extensión con el mismo título: mismos autores, mismo país y con capítulos. */
+    private suspend fun verify(candidate: Manga, entry: MalEntry, authors: List<String>): Hit? {
+        val details = providers.details(candidate) ?: candidate
+        if (!WorkMatcher.sameAuthors(details.authors, authors)) return null
+        if (!sameOrigin(details.originalLanguage, entry.originalLanguage)) return null
+        val chapters = providers.chapters(details)
+        if (chapters.isNullOrEmpty() || !plausible(entry, chapters)) return null
+        return Hit(details, chapters)
+    }
+
+    private fun sameOrigin(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return true
+        fun key(l: String) = if (l.startsWith("zh")) "zh" else l
+        return key(a) == key(b)
+    }
+
+    /** Una obra terminada de 20 capítulos no puede tener 300: sería otra con el mismo nombre. */
+    private fun plausible(entry: MalEntry, chapters: List<Chapter>): Boolean {
+        if (entry.numChapters <= 0) return true
+        val last = chapters.mapNotNull { it.numberValue }.maxOrNull() ?: return true
+        return last <= entry.numChapters * 1.5 + 5
+    }
+
+    /**
+     * Marca como leídos los capítulos que MyAnimeList dice que ya se leyeron (al abrir la obra o al
+     * encontrarle fuente). Si la fuente aún no tiene todos, se marcan los que hay y el resto cuando
+     * salgan; los que se desmarquen a mano no se vuelven a marcar solos.
+     */
     suspend fun applyProgress(mangaId: String, chapters: List<Chapter>) {
         val link = dao.get(mangaId) ?: return
         if (link.malId == 0 || link.malChaptersRead <= link.appliedRead) return
+        val available = chapters.mapNotNull { it.numberValue }.filter { it > 0 }.maxOrNull() ?: return
         val target = link.malChaptersRead
         val done = db.progressDao().completedFor(mangaId).mapTo(HashSet()) { it.chapterId }
         val toMark = chapters.filter { c ->
             val n = c.numberValue ?: return@filter false
-            n > 0 && n <= target && c.id !in done
+            n > link.appliedRead && n <= target && c.id !in done
         }
         if (toMark.isNotEmpty()) repository.setChaptersRead(toMark, read = true, notify = false)
-        dao.upsert(link.copy(appliedRead = target))
+        val applied = minOf(target, floor(available).toInt())
+        if (applied > link.appliedRead) dao.upsert(link.copy(appliedRead = applied))
     }
 
     fun disconnect() {
@@ -250,13 +506,19 @@ class MalSync(
 
     // ---- Internos ----
 
-    internal companion object Merge {
+    companion object Merge {
+        /** Marca, en la lista de no importadas, las novelas. */
+        const val NOVEL_SUFFIX = " (novela)"
+
         private const val KEY_LAST_SYNC = "last_sync"
         private const val KEY_AUTO = "auto_sync"
         private const val PUSH_DELAY_MS = 4_000L
         private const val REQUEST_SPACING_MS = 350L
+        private const val SOURCES_PER_ROUND = 8
         private const val AUTO_SYNC_MS = 6 * 60 * 60 * 1000L
         private const val RETRY_NOT_FOUND_MS = 7 * 24 * 60 * 60 * 1000L
+        /** Candidatas con el mismo título que se comprueban por obra (cada una son 2 peticiones). */
+        private const val MAX_CHECKED = 4
 
         /** ¿Gana el estado de MyAnimeList? (ver [syncOne]). */
         fun pickRemote(
@@ -312,7 +574,7 @@ class MalSync(
         val needPush = remote?.status == null || remote.status != status || remoteRead < localRead
         if (needPush) {
             client.update(link.malId, status, read.takeIf { it > 0 })
-            delay(REQUEST_SPACING_MS)
+            delay(spacingMs)
         }
         dao.upsert(
             link.copy(
@@ -320,6 +582,7 @@ class MalSync(
                 dirty = false,
                 appliedRead = maxOf(link.appliedRead, localRead),
                 syncedStatus = status.name,
+                malScore = remote?.score ?: link.malScore,
             ),
         )
         return useRemote || needPush || remoteRead > link.malChaptersRead
@@ -327,6 +590,10 @@ class MalSync(
 
     /** Busca la obra en MyAnimeList y guarda el vínculo (malId = 0 si no se encontró). */
     private suspend fun resolve(entry: LibraryEntity): MalLinkEntity? {
+        // Obra «Sin fuente» (p. ej. restaurada de una copia): su número de MyAnimeList va en el identificador.
+        MalIds.parse(entry.mangaId)?.let { id ->
+            return MalLinkEntity(entry.mangaId, id, entry.title, 0, System.currentTimeMillis()).also { dao.upsert(it) }
+        }
         val manga: Manga? = if (ExtIds.isExt(entry.mangaId)) {
             repository.cachedManga(entry.mangaId)
         } else {
@@ -336,7 +603,24 @@ class MalSync(
         manga?.malId?.let { id ->
             return MalLinkEntity(entry.mangaId, id, manga.title, 0, now).also { dao.upsert(it) }
         }
-        val titles = listOf(entry.title) + manga?.altTitles.orEmpty()
+        var titles = listOf(entry.title) + manga?.altTitles.orEmpty()
+        if (ExtIds.isExt(entry.mangaId)) {
+            // Las webs en español dan el título en español: MangaDex lo conoce y sabe su número de MyAnimeList.
+            repository.extMeta.saved(entry.mangaId)?.malId?.let { id ->
+                return MalLinkEntity(entry.mangaId, id, entry.title, 0, now).also { dao.upsert(it) }
+            }
+            val md = try {
+                repository.findOnMangaDexByTitle(titles, maxQueries = 1)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            md?.manga?.malId?.let { id ->
+                return MalLinkEntity(entry.mangaId, id, md.manga.title, 0, now).also { dao.upsert(it) }
+            }
+            if (md != null) titles = listOf(entry.title, md.manga.title) + titles.drop(1) + md.manga.altTitles
+        }
         val names = titles.map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
         // El título de Shiori y otro en alfabeto latino (p. ej. el inglés si el de Shiori está en español).
         val queries = titles.filter { t -> t.isNotBlank() && t.all { it.code < 0x250 } }.distinct().take(2)
@@ -345,7 +629,7 @@ class MalSync(
         for (query in queries) {
             val results = runCatching { client.search(query) }
                 .getOrElse { if (it is CancellationException) throw it else return null }
-            delay(REQUEST_SPACING_MS)
+            delay(spacingMs)
             match = results.firstOrNull { r -> (listOf(r.title) + r.altTitles).any { normalizeTitle(it) in names } }
             if (match != null) break
         }
@@ -354,21 +638,35 @@ class MalSync(
         return link
     }
 
-    /** La obra de MangaDex que corresponde a una entrada de MyAnimeList. */
-    private suspend fun findOnMangaDex(entry: MalEntry): Manga? {
-        val names = (listOf(entry.title) + entry.altTitles).map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
-        for (title in (listOfNotNull(entry.altTitles.firstOrNull()) + entry.title).distinct()) {
-            val page = repository.search(title, emptySet(), ComicKind.ALL, SortOrder.POPULAR, offset = 0)
-            page.items.firstOrNull { it.malId == entry.id }?.let { return it }
-            page.items.firstOrNull { m -> (listOf(m.title) + m.altTitles).any { normalizeTitle(it) in names } }
-                ?.let { return it }
-            delay(REQUEST_SPACING_MS)
-        }
-        return null
-    }
-
     /** Hasta qué capítulo (entero) se ha leído en Shiori. */
     private suspend fun localChaptersRead(mangaId: String): Int =
         db.progressDao().completedFor(mangaId).mapNotNull { it.chapterNumber?.toDoubleOrNull() }
             .maxOrNull()?.let { floor(it).toInt() } ?: 0
+}
+
+/** Resultado de importar la lista de MyAnimeList. */
+data class ImportResult(
+    /** Obras nuevas en la biblioteca. */
+    val added: Int = 0,
+    /** Obras a las que se encontró dónde leer (nuevas o que no tenían capítulos). */
+    val sourced: Int = 0,
+    /** Títulos que siguen en la biblioteca sin fuente. */
+    val withoutSource: List<String> = emptyList(),
+    /** Novelas de la lista (Shiori no las lee: no se importan). */
+    val novels: List<String> = emptyList(),
+) {
+    fun message(): String = buildString {
+        append(
+            when (added) {
+                0 -> "No había obras nuevas en tu lista."
+                1 -> "1 obra añadida a tu biblioteca."
+                else -> "$added obras añadidas a tu biblioteca."
+            },
+        )
+        if (sourced > 0) append(" Se encontró dónde leer $sourced.")
+        if (withoutSource.isNotEmpty()) {
+            append(" ${withoutSource.size} ${if (withoutSource.size == 1) "está" else "están"} «Sin fuente»: conservan su estado y progreso, y puedes buscarles fuente más tarde.")
+        }
+        if (novels.isNotEmpty()) append(" ${novels.size} ${if (novels.size == 1) "novela no se importó" else "novelas no se importaron"}.")
+    }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.SettingsRepository
+import com.mangamanhwa.app.data.MalIds
 import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.HistoryEntity
@@ -37,13 +38,21 @@ enum class KindFilter(val label: String, val kind: String?) {
     OTHER("Otros", "Otros"),
 }
 
-data class LibraryItem(val entry: LibraryEntity, val progress: ChapterProgressEntity?) {
+data class LibraryItem(
+    val entry: LibraryEntity,
+    val progress: ChapterProgressEntity?,
+    /** Capítulos leídos según MyAnimeList (0 si no está vinculada). */
+    val malRead: Int = 0,
+) {
     val status: ReadingStatus get() = ReadingStatus.from(entry.status)
 
-    /** "Cap. 12 · Pág. 5/30", "Cap. 12 · Leído" o "Sin empezar". */
+    /** Viene de MyAnimeList y aún no tiene dónde leerse. */
+    val withoutSource: Boolean get() = MalIds.isMal(entry.mangaId)
+
+    /** "Cap. 12 · Pág. 5/30", "Cap. 12 · Leído", "Cap. 40 · MyAnimeList" o "Sin empezar". */
     val progressText: String
         get() {
-            val p = progress ?: return "Sin empezar"
+            val p = progress ?: return if (malRead > 0) "Cap. $malRead · MyAnimeList" else "Sin empezar"
             val chapter = "Cap. ${p.chapterNumber ?: "?"}"
             return when {
                 p.completed -> "$chapter · Leído"
@@ -90,8 +99,12 @@ class LibraryViewModel(
     /** null = no se está gestionando la lista; si no, las obras marcadas. */
     val selection: StateFlow<Set<String>?> = _selection.asStateFlow()
 
-    private val items = combine(repository.observeLibrary(), repository.observeLatestProgress()) { library, progress ->
-        library.map { LibraryItem(it, progress[it.mangaId]) }
+    private val items = combine(
+        repository.observeLibrary(),
+        repository.observeLatestProgress(),
+        repository.observeMalRead(),
+    ) { library, progress, malRead ->
+        library.map { LibraryItem(it, progress[it.mangaId], malRead[it.mangaId] ?: 0) }
     }
 
     val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings) { all, f, s ->

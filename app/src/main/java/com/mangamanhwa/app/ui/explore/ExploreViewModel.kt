@@ -128,6 +128,9 @@ class ExploreViewModel(
     /** Extensiones que ya no tienen más páginas al mezclar todas las fuentes. */
     private val exhaustedSources = HashSet<Long>()
 
+    /** Comprobación de las obras de extensiones que se ven (+18, país). */
+    val extMeta get() = repository.extMeta
+
     /**
      * Cómo responde cada fuente en esta sesión: las que fallan o se pasan de tiempo dos veces
      * seguidas ya no se consultan al buscar en todas (con 200 extensiones, unas pocas lentas

@@ -24,6 +24,34 @@ data class Manga(
         get() = kindOf(originalLanguage)
 }
 
+/**
+ * Obras de la lista de MyAnimeList que aún no tienen dónde leerse ("mal:<número>"): están en la
+ * biblioteca con su estado y su progreso, sin fuente, hasta que se les asigna una.
+ */
+object MalIds {
+    private const val PREFIX = "mal:"
+
+    fun of(malId: Int) = "$PREFIX$malId"
+
+    fun isMal(id: String) = id.startsWith(PREFIX)
+
+    fun parse(id: String): Int? = if (isMal(id)) id.removePrefix(PREFIX).toIntOrNull() else null
+}
+
+/** Es una obra de MangaDex (ni de una extensión ni sin fuente). */
+fun isMangaDexId(id: String) = !com.mangamanhwa.app.data.extensions.ExtIds.isExt(id) && !MalIds.isMal(id)
+
+/** Una obra encontrada en MangaDex por su título, con su clasificación de edad. */
+data class MdLookup(
+    val manga: Manga,
+    val contentRating: String?,
+    /** Sus títulos en español (los que usan las webs en español). */
+    val spanishTitles: List<String> = emptyList(),
+) {
+    /** MangaDex la marca como erótica o pornográfica. */
+    val adult: Boolean get() = contentRating == "erotica" || contentRating == "pornographic"
+}
+
 /** Idiomas originales de manga, manhwa y manhua (lo único que muestra Shiori). */
 val ASIAN_ORIGINS = setOf("ja", "ko", "zh", "zh-hk")
 

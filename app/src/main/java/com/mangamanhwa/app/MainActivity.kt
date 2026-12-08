@@ -294,6 +294,9 @@ private fun App() {
                     viewModel = viewModel { DetailViewModel(route.mangaId, container.repository, container.malSync) },
                     onBack = { navController.popBackStack() },
                     onRead = { chapterId -> navController.navigate(ReaderRoute(route.mangaId, chapterId)) },
+                    onReplace = { id ->
+                        navController.navigate(DetailRoute(id)) { popUpTo(entry.destination.id) { inclusive = true } }
+                    },
                 )
             }
             composable<ReaderRoute> { entry ->

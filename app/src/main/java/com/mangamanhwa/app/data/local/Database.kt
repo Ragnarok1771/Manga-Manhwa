@@ -265,8 +265,9 @@ interface ProgressDao {
         ReadingTimeEntity::class,
         com.mangamanhwa.app.data.download.DownloadEntity::class,
         com.mangamanhwa.app.data.mal.MalLinkEntity::class,
+        com.mangamanhwa.app.data.extensions.ExtMetaEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -277,8 +278,21 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun statsDao(): StatsDao
     abstract fun downloadDao(): com.mangamanhwa.app.data.download.DownloadDao
     abstract fun malLinkDao(): com.mangamanhwa.app.data.mal.MalLinkDao
+    abstract fun extMetaDao(): com.mangamanhwa.app.data.extensions.ExtMetaDao
 
     companion object {
+        /** v7: lo comprobado de cada obra de extensión (+18, país, géneros) y la valoración de MyAnimeList. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE mal_links ADD COLUMN `malScore` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ext_meta` (`mangaId` TEXT NOT NULL, `adult` INTEGER NOT NULL, " +
+                        "`originalLanguage` TEXT, `genres` TEXT NOT NULL, `malId` INTEGER, `checkedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`mangaId`))",
+                )
+            }
+        }
+
         /** v6: qué obra de MyAnimeList corresponde a cada obra de la biblioteca. */
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

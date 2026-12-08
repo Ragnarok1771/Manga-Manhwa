@@ -8,12 +8,14 @@ import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.local.ReadabilityEntity
 import com.mangamanhwa.app.data.extensions.ExtIds
+import com.mangamanhwa.app.data.extensions.findByTitle
 import com.mangamanhwa.app.data.extensions.ExtensionCatalog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -28,6 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
 data class NewChapters(val mangaId: String, val title: String, val count: Int)
 
 private const val REQUEST_SPACING_MS = 300L
+
+/** Obras de extensiones que se completan cada vez que se abre la biblioteca (para no saturar las fuentes). */
+private const val BACKFILL_EXT_MAX = 25
 private const val READABILITY_PARALLEL = 6
 private const val DAY_MS = 24 * 60 * 60 * 1000L
 private const val HOME_CACHE_MS = 10 * 60 * 1000L
@@ -104,6 +109,13 @@ class MangaRepository(
     }
 
     private val mangaCache = ConcurrentHashMap<String, Manga>()
+
+    /** Lo comprobado de las obras de extensiones (+18, país, géneros, número de MyAnimeList). */
+    val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api)
+
+    /** Busca una obra en todo MangaDex por sus títulos (aunque no tenga capítulos en español). */
+    suspend fun findOnMangaDexByTitle(titles: List<String>, maxQueries: Int = 2): MdLookup? =
+        api.findByTitle(titles, maxQueries)
     private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
     private val genreMutex = Mutex()
     private var genreCache: List<Genre>? = null
@@ -120,13 +132,22 @@ class MangaRepository(
         order: SortOrder,
         offset: Int,
         status: PublicationStatus = PublicationStatus.ANY,
-    ): MangaPage = api.searchManga(query, genreIds, kind, order, offset, status).also { page ->
+        /** Clasificaciones de edad que se piden (por defecto, según el filtro +18). */
+        ratings: List<String> = ContentPrefs.ratings(),
+    ): MangaPage = api.searchManga(query, genreIds, kind, order, offset, status, ratings = ratings).also { page ->
         page.items.forEach { mangaCache.putIfAbsent(it.id, it) }
     }
 
     suspend fun manga(id: String, refresh: Boolean = false): Manga = try {
-        if (ExtIds.isExt(id)) {
-            extensions.details(id, hint = libraryHint(id), refresh = refresh)
+        if (MalIds.isMal(id)) {
+            // Obra sin fuente: lo que se guardó al importarla de MyAnimeList.
+            libraryHint(id) ?: throw java.io.IOException("Esta obra ya no está en tu biblioteca.")
+        } else if (ExtIds.isExt(id)) {
+            val details = extensions.details(id, hint = libraryHint(id), refresh = refresh)
+            runCatching { extMeta.record(details) }
+            // Si la fuente no dice el país, vale lo que se comprobó (para la etiqueta Manga/Manhwa/Manhua).
+            if (details.originalLanguage != null) details
+            else details.copy(originalLanguage = extMeta.saved(id)?.originalLanguage)
         } else {
             if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { return it }
             api.getManga(id).also { mangaCache[id] = it }
@@ -136,7 +157,11 @@ class MangaRepository(
         cachedManga(id) ?: libraryHint(id) ?: downloads?.downloadedManga(id) ?: throw e
     }
 
-    fun cachedManga(id: String): Manga? = if (ExtIds.isExt(id)) extensions.cached(id) else mangaCache[id]
+    fun cachedManga(id: String): Manga? = when {
+        ExtIds.isExt(id) -> extensions.cached(id)
+        MalIds.isMal(id) -> null
+        else -> mangaCache[id]
+    }
 
     /** Lo que se guardó de una obra al añadirla a la biblioteca (por si la fuente no lo devuelve). */
     private suspend fun libraryHint(id: String): Manga? = db.libraryDao().get(id)?.let { e ->
@@ -148,12 +173,13 @@ class MangaRepository(
             status = null,
             year = null,
             originalLanguage = e.originalLanguage,
-            genres = emptyList(),
+            genres = e.genreList,
             authors = emptyList(),
         )
     }
 
     suspend fun chapters(mangaId: String, refresh: Boolean = false): List<Chapter> {
+        if (MalIds.isMal(mangaId)) return emptyList()
         if (!refresh) chapterCache[mangaId]?.let { return it }
         val list = try {
             if (ExtIds.isExt(mangaId)) {
@@ -188,7 +214,7 @@ class MangaRepository(
      */
     suspend fun readability(allIds: List<String>): Map<String, Readability> = coroutineScope {
         // Las obras de extensiones no se comprueban: esas webs ya son en español.
-        val ids = allIds.filterNot(ExtIds::isExt)
+        val ids = allIds.filter(::isMangaDexId)
         val now = System.currentTimeMillis()
         val result = HashMap<String, Readability>()
         ids.forEach { id -> readabilityCache[id]?.let { result[id] = it } }
@@ -354,6 +380,10 @@ class MangaRepository(
     fun observeLibraryEntry(mangaId: String): Flow<LibraryEntity?> = db.libraryDao().observe(mangaId)
 
     /** Último capítulo abierto de cada obra (para "Cap. X · Pág. Y"). */
+    /** Capítulos leídos según MyAnimeList, por obra (para las que aún no tienen progreso en Shiori). */
+    fun observeMalRead(): Flow<Map<String, Int>> =
+        db.malLinkDao().observeLinked().map { list -> list.filter { it.malChaptersRead > 0 }.associate { it.mangaId to it.malChaptersRead } }
+
     fun observeLatestProgress(): Flow<Map<String, ChapterProgressEntity>> =
         db.progressDao().observeLatestPerManga().map { list ->
             list.groupBy { it.mangaId }.mapValues { (_, v) -> v.maxBy { it.updatedAt } }
@@ -415,13 +445,99 @@ class MangaRepository(
         }
     }
 
-    /** Completa los géneros de las obras de MangaDex que se añadieron antes de guardarlos. */
+    /** Completa los géneros (y el tipo, en las de extensiones) de obras guardadas sin ellos. */
     suspend fun backfillGenres() {
-        val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && !ExtIds.isExt(it.mangaId) }
+        db.libraryDao().getAll()
+            .filter { ExtIds.isExt(it.mangaId) && (it.genres.isEmpty() || it.originalLanguage == null) }
+            .take(BACKFILL_EXT_MAX)
+            .forEach { entry ->
+                val hint = libraryHint(entry.mangaId) ?: return@forEach
+                val meta = runCatching { extMeta.check(hint) }.getOrNull() ?: return@forEach
+                if (entry.genres.isEmpty() && meta.genres.isNotEmpty()) {
+                    db.libraryDao().setGenres(entry.mangaId, meta.genres.joinToString("|"))
+                }
+                if (entry.originalLanguage == null) meta.originalLanguage?.let { db.libraryDao().setOrigin(entry.mangaId, it) }
+            }
+        val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && isMangaDexId(it.mangaId) }
         missing.map { it.mangaId }.chunked(100).forEach { ids ->
             val found = runCatching { api.getMangaBatch(ids, ratings = ContentPrefs.ALL_RATINGS) }.getOrNull() ?: return
             found.forEach { m -> if (m.genres.isNotEmpty()) db.libraryDao().setGenres(m.id, m.genres.joinToString("|")) }
         }
+    }
+
+    // ---- Otras fuentes (extensiones) ----
+
+    /** Fuentes de las extensiones, primero las que más se usan en la biblioteca. */
+    suspend fun extensionSourcesByUse(): List<com.mangamanhwa.app.data.extensions.SourceInfo> {
+        val all = extensions.sources.first().filter { !it.adult || ContentPrefs.adult.value }
+        val use = db.libraryDao().getAll().mapNotNull { ExtIds.sourceId(it.mangaId) }.groupingBy { it }.eachCount()
+        return all.sortedByDescending { use[it.id] ?: 0 }
+    }
+
+    /**
+     * Busca lo mismo en varias fuentes a la vez. Cada resultado es la lista de esa fuente, o null si
+     * falló o tardó más de [perSourceMs].
+     */
+    suspend fun searchSources(
+        sources: List<com.mangamanhwa.app.data.extensions.SourceInfo>,
+        query: String,
+        perSourceMs: Long = 10_000,
+        parallel: Int = 8,
+    ): List<Pair<com.mangamanhwa.app.data.extensions.SourceInfo, List<Manga>?>> = coroutineScope {
+        val gate = Semaphore(parallel)
+        sources.map { src ->
+            async {
+                src to gate.withPermit {
+                    kotlinx.coroutines.withTimeoutOrNull(perSourceMs) {
+                        try {
+                            extensions.search(src.id, query, 1).items
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
+    /**
+     * Cambia una obra de la biblioteca a otra fuente (p. ej. de MangaDex sin capítulos a una
+     * extensión): conserva el estado, la fecha en que se añadió, los capítulos leídos (por número)
+     * y el vínculo con MyAnimeList.
+     */
+    suspend fun moveToSource(fromId: String, to: Manga, notify: Boolean = true) {
+        if (fromId == to.id) return
+        val old = db.libraryDao().get(fromId)
+        val readUpTo = db.progressDao().completedFor(fromId).mapNotNull { it.chapterNumber?.toDoubleOrNull() }.maxOrNull()
+        val status = old?.let { ReadingStatus.from(it.status) } ?: db.libraryDao().get(to.id)?.let { ReadingStatus.from(it.status) }
+            ?: ReadingStatus.PLANNED
+        setStatus(to, status, notify = false)
+        if (old != null) {
+            db.libraryDao().get(to.id)?.let {
+                db.libraryDao().upsert(
+                    it.copy(
+                        addedAt = minOf(it.addedAt, old.addedAt),
+                        genres = it.genres.ifEmpty { old.genres },
+                        originalLanguage = it.originalLanguage ?: old.originalLanguage,
+                    ),
+                )
+            }
+        }
+        if (readUpTo != null) {
+            val list = runCatching { chapters(to.id) }.getOrNull().orEmpty()
+            val done = db.progressDao().completedFor(to.id).mapTo(HashSet()) { it.chapterId }
+            val targets = list.filter { c -> c.numberValue?.let { it in 0.0..readUpTo } == true && c.id !in done }
+            if (targets.isNotEmpty()) setChaptersRead(targets, read = true, notify = false)
+        }
+        db.malLinkDao().get(fromId)?.let { link ->
+            // Lo leído según MyAnimeList se vuelve a marcar en la nueva fuente (applyProgress).
+            if (db.malLinkDao().get(to.id) == null) db.malLinkDao().upsert(link.copy(mangaId = to.id, appliedRead = 0))
+            db.malLinkDao().delete(fromId)
+        }
+        if (old != null) removeFromLibrary(fromId)
+        if (notify) onLibraryChanged?.invoke(listOf(to.id))
     }
 
     // ---- Historial y estadísticas ----
@@ -461,7 +577,8 @@ class MangaRepository(
      * Devuelve las obras que tienen capítulos nuevos desde la revisión anterior.
      */
     suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> {
-        val entries = db.libraryDao().getAll().filter { ids == null || it.mangaId in ids }
+        // Las obras sin fuente no tienen capítulos que revisar.
+        val entries = db.libraryDao().getAll().filter { (ids == null || it.mangaId in ids) && !MalIds.isMal(it.mangaId) }
         val found = mutableListOf<NewChapters>()
         val now = java.time.Instant.now()
         val zone = java.time.ZoneId.systemDefault()

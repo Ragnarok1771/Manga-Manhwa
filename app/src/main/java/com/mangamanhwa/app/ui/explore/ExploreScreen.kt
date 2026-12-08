@@ -53,6 +53,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mangamanhwa.app.data.ComicKind
 import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.SortOrder
+import com.mangamanhwa.app.data.extensions.ExtIds
+import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.ui.components.LoadingBox
 import com.mangamanhwa.app.ui.components.MangaCoverCard
 import com.mangamanhwa.app.ui.components.MessageBox
@@ -64,6 +66,18 @@ fun ExploreScreen(
     onOpenManga: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
+    val failed by viewModel.extMeta.failed.collectAsStateWithLifecycle()
+    // Con el +18 apagado, las obras de extensiones que resultan ser +18 desaparecen.
+    val items = remember(state.items, metas, state.showAdult, state.kind) {
+        state.items.filter { m ->
+            val meta = metas[m.id]
+            val origin = m.originalLanguage ?: meta?.originalLanguage
+            com.mangamanhwa.app.data.extensions.AdultFilter.allows(meta, state.showAdult) &&
+                // El tipo elegido (Manga/Manhwa/Manhua) también vale para las extensiones, si ya se sabe.
+                (state.kind == ComicKind.ALL || origin == null || origin in state.kind.languages)
+        }
+    }
     // Cada búsqueda o filtro nuevo empieza desde arriba.
     val gridState = remember(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres, state.filtersApplied) {
         LazyGridState()
@@ -223,7 +237,7 @@ fun ExploreScreen(
         when {
             state.loading -> LoadingBox()
             state.error != null -> MessageBox(state.error!!, actionLabel = "Reintentar", onAction = viewModel::retry)
-            state.items.isEmpty() -> MessageBox(
+            items.isEmpty() -> MessageBox(
                 if (state.isExtSource) "No se encontraron resultados en ${state.sourceLabel}." else "No se encontraron resultados en español.",
             )
             else -> LazyVerticalGrid(
@@ -234,11 +248,17 @@ fun ExploreScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(state.items, key = { it.id }) { manga ->
+                items(items, key = { it.id }) { manga ->
+                    val isExt = ExtIds.isExt(manga.id)
+                    val meta = metas[manga.id]
+                    // Cada obra de extensión que se ve se comprueba (+18, país); al salir de la pantalla se deja.
+                    if (isExt && meta == null) LaunchedEffect(manga.id) { viewModel.extMeta.check(manga) }
                     MangaCoverCard(
                         title = manga.title,
                         coverUrl = manga.coverUrl,
-                        badge = manga.kind,
+                        badge = manga.kind ?: kindOf(meta?.originalLanguage),
+                        coverHidden = com.mangamanhwa.app.data.extensions.AdultFilter.hidesCover(manga.id, meta, state.showAdult),
+                        checking = manga.id !in failed,
                         caption = listOfNotNull(
                             state.readable[manga.id]?.let { r -> if (r.isIncomplete) "${r.label} · incompleta" else r.label },
                             state.captions[manga.id],

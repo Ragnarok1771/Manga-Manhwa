@@ -50,7 +50,9 @@ internal fun MalRow(link: MalLinkEntity?, onClick: () -> Unit) {
     val text = when {
         link == null -> "MyAnimeList: se vinculará sola al sincronizar · Vincular ahora"
         link.malId == 0 -> "MyAnimeList: no se encontró · Vincular a mano"
-        else -> "MyAnimeList: ${link.malTitle}" + if (link.malChaptersRead > 0) " · ${link.malChaptersRead} caps. leídos" else ""
+        else -> "MyAnimeList: ${link.malTitle}" +
+            (if (link.malChaptersRead > 0) " · ${link.malChaptersRead} caps. leídos" else "") +
+            (if (link.malScore > 0) " · tu nota: ${link.malScore}/10" else "")
     }
     Surface(
         shape = RoundedCornerShape(12.dp),

@@ -3,13 +3,17 @@ package com.mangamanhwa.app.ui.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.Chapter
+import com.mangamanhwa.app.data.ContentPrefs
+import com.mangamanhwa.app.data.isMangaDexId
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.download.DownloadEntity
+import com.mangamanhwa.app.data.extensions.ExtIds
 import com.mangamanhwa.app.data.download.DownloadState
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.remote.Chapters
+import com.mangamanhwa.app.ui.explore.normalizeTitle
 import com.mangamanhwa.app.ui.explore.toUserMessage
 import com.mangamanhwa.app.data.mal.MalEntry
 import com.mangamanhwa.app.data.mal.MalLinkEntity
@@ -24,6 +28,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Una obra encontrada en otra fuente. [exact]: el título coincide con el de esta obra. */
+data class SourceHit(val manga: Manga, val sourceName: String, val exact: Boolean)
 
 /** Qué capítulo abrir con el botón principal ("Empezar", "Continuar", ...). */
 data class ContinueTarget(val chapter: Chapter, val label: String)
@@ -47,6 +54,12 @@ data class DetailState(
     val malResults: List<MalEntry>? = null,
     val malSearching: Boolean = false,
     val malError: String? = null,
+    /** "Buscar en otras fuentes": resultados de las extensiones (y de MangaDex). */
+    val otherSources: List<SourceHit>? = null,
+    val otherSearching: Boolean = false,
+    val otherProgress: String? = null,
+    /** La obra ya se pasó a otra fuente: se abre esa ficha. */
+    val movedTo: String? = null,
 ) {
     val downloadedCount: Int get() = downloads.values.count { it.downloadState == DownloadState.DONE }
 
@@ -122,6 +135,15 @@ class DetailViewModel(
                 .onSuccess { manga ->
                     remote.update { it.copy(manga = manga, loading = false) }
                     runCatching { repository.rememberGenres(manga) }
+                    // Obra de extensión sin país conocido: se averigua (para la etiqueta Manga/Manhwa/Manhua).
+                    if (manga.originalLanguage == null && ExtIds.isExt(manga.id)) {
+                        val origin = runCatching { repository.extMeta.check(manga)?.originalLanguage }.getOrNull()
+                        if (origin != null) {
+                            val known = manga.copy(originalLanguage = origin)
+                            remote.update { it.copy(manga = it.manga?.copy(originalLanguage = origin) ?: known) }
+                            runCatching { repository.rememberGenres(known) }
+                        }
+                    }
                 }
                 .onFailure { e -> remote.update { it.copy(loading = false, error = e.toUserMessage()) } }
         }
@@ -155,6 +177,79 @@ class DetailViewModel(
         remote.update { it.copy(malResults = null) }
         viewModelScope.launch { runCatching { sync.link(mangaId, entry) } }
     }
+
+    private var otherJob: kotlinx.coroutines.Job? = null
+
+    /** Busca esta obra en las extensiones instaladas (y en MangaDex si es de una extensión). */
+    fun searchOtherSources(query: String? = null) {
+        val manga = state.value.manga ?: return
+        val q = (query ?: manga.title).trim()
+        if (q.isEmpty()) return
+        val names = (listOf(manga.title, q) + manga.altTitles).map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
+        otherJob?.cancel()
+        otherJob = viewModelScope.launch {
+            remote.update { it.copy(otherSources = emptyList(), otherSearching = true, otherProgress = null) }
+            val currentSource = ExtIds.sourceId(mangaId)
+            fun add(hits: List<SourceHit>) = remote.update { s ->
+                val merged = (s.otherSources.orEmpty() + hits).distinctBy { it.manga.id }
+                s.copy(otherSources = merged.sortedByDescending { it.exact })
+            }
+            // MangaDex también, salvo que la obra ya sea de MangaDex (obras de extensiones y «Sin fuente»).
+            if (!isMangaDexId(mangaId)) {
+                runCatching { repository.search(q, emptySet(), com.mangamanhwa.app.data.ComicKind.ALL, com.mangamanhwa.app.data.SortOrder.POPULAR, 0) }
+                    .getOrNull()?.items?.take(5)?.let { found ->
+                        val readable = runCatching { repository.readability(found.map { it.id }) }.getOrDefault(emptyMap())
+                        add(
+                            found.filter { readable[it.id]?.hasChapters != false }
+                                .map { SourceHit(it, "MangaDex", normalizeTitle(it.title) in names || it.altTitles.any { a -> normalizeTitle(a) in names }) },
+                        )
+                    }
+            }
+            // Con el filtro +18 puesto no se buscan fuentes para adultos (y cada obra se comprueba antes de enseñarla).
+            val sources = repository.extensionSourcesByUse()
+                .filter { it.id != currentSource && (!it.adult || ContentPrefs.adultNow) }
+            sources.chunked(8).forEachIndexed { index, chunk ->
+                remote.update { it.copy(otherProgress = "Buscando en tus fuentes… ${minOf((index + 1) * 8, sources.size)} de ${sources.size}") }
+                val results = repository.searchSources(chunk, q, perSourceMs = 12_000)
+                val hits = results.flatMap { (src, items) ->
+                    items.orEmpty().take(3).map { SourceHit(it, src.name, normalizeTitle(it.title) in names) }
+                }
+                add(hits)
+                if (!ContentPrefs.adultNow) {
+                    hits.forEach { hit ->
+                        launch {
+                            repository.extensions.remember(hit.manga)
+                            runCatching { repository.extMeta.check(hit.manga) }
+                        }
+                    }
+                }
+            }
+            remote.update { it.copy(otherSearching = false, otherProgress = null) }
+        }
+    }
+
+    /** Lo comprobado de las obras de extensiones (+18), para el filtro del diálogo de otras fuentes. */
+    val extMeta get() = repository.extMeta
+
+    /** Pasa esta obra a [hit] (si está en la biblioteca, con su estado, progreso y vínculo con MyAnimeList). */
+    fun switchSource(hit: SourceHit) {
+        otherJob?.cancel()
+        viewModelScope.launch {
+            remote.update { it.copy(otherSearching = true, otherProgress = "Cambiando de fuente…") }
+            runCatching {
+                repository.extensions.remember(hit.manga)
+                if (state.value.status != null) repository.moveToSource(mangaId, hit.manga)
+            }
+            remote.update { it.copy(otherSources = null, otherSearching = false, otherProgress = null, movedTo = hit.manga.id) }
+        }
+    }
+
+    fun dismissOtherSources() {
+        otherJob?.cancel()
+        remote.update { it.copy(otherSources = null, otherSearching = false, otherProgress = null) }
+    }
+
+    fun consumeMoved() = remote.update { it.copy(movedTo = null) }
 
     fun malDismiss() = remote.update { it.copy(malResults = null, malError = null, malSearching = false) }
 

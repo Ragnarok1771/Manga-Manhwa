@@ -12,6 +12,9 @@ import com.mangamanhwa.app.data.mal.MalClient
 import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.mal.MalStatus
 import com.mangamanhwa.app.data.mal.MalSync
+import com.mangamanhwa.app.data.mal.ReadingProviders
+import com.mangamanhwa.app.data.extensions.AdultFilter
+import com.mangamanhwa.app.data.extensions.SourceInfo
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,38 @@ class MalSyncTest {
     private lateinit var repository: MangaRepository
     private lateinit var sync: MalSync
 
+    /** Otra sincronización igual, pero con proveedores de lectura simulados (MangaDex y una extensión). */
+    private lateinit var importer: MalSync
+    private lateinit var providers: FakeProviders
+
+    /** MangaDex y una extensión ("Fuente", id 7) de mentira: qué devuelve cada búsqueda y cada obra. */
+    private class FakeProviders : ReadingProviders {
+        val mangaDex = HashMap<String, List<Manga>>()
+        val readable = HashMap<String, Boolean>()
+        val extension = HashMap<String, List<Manga>>()
+        val details = HashMap<String, Manga>()
+        val chapters = HashMap<String, List<Chapter>>()
+
+        override suspend fun mangaDexSearch(title: String) = mangaDex[title].orEmpty()
+        override suspend fun mangaDexReadable(ids: List<String>) = ids.mapNotNull { id -> readable[id]?.let { id to it } }.toMap()
+        override suspend fun mangaDexLookup(titles: List<String>): MdLookup? = null
+        override suspend fun extensionSources() = listOf(SourceInfo(7, "Fuente"))
+        override suspend fun searchSources(sources: List<SourceInfo>, query: String) =
+            sources.map { it to extension[query].orEmpty() }
+        override suspend fun details(manga: Manga) = details[manga.id] ?: manga
+        override suspend fun chapters(manga: Manga) = chapters[manga.id]
+    }
+
+    private fun work(id: String, title: String, malId: Int? = null, authors: List<String> = emptyList()) =
+        Manga(id, title, null, "", null, null, null, emptyList(), authors, malId = malId)
+
+    /** Una obra de la lista de MyAnimeList en el formato de su API. */
+    private fun malItem(id: Int, title: String, status: String, read: Int, score: Int = 0, type: String = "manhwa", authors: String = "") =
+        "{\"node\":{\"id\":$id,\"title\":\"$title\",\"media_type\":\"$type\",\"authors\":[$authors]}," +
+            "\"list_status\":{\"status\":\"$status\",\"num_chapters_read\":$read,\"score\":$score,\"updated_at\":\"2030-01-01T00:00:00+00:00\"}}"
+
+    private fun malList(vararg items: String) = "{\"data\":[${items.joinToString(",")}]}"
+
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         // Cuenta "conectada" con una llave que aún no caduca.
@@ -74,7 +109,9 @@ class MalSyncTest {
             .putLong("expires", System.currentTimeMillis() + 3_600_000).commit()
         val extensions = ExtensionCatalog(ExtensionManager(context, ExtensionRepoClient(client, json), client))
         repository = MangaRepository(MangaDexApi(client, json), db, extensions)
-        sync = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined))
+        sync = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0)
+        providers = FakeProviders()
+        importer = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined), providers, spacingMs = 0)
     }
 
     @After fun tearDown() {
@@ -169,6 +206,31 @@ class MalSyncTest {
         assertEquals(listOf("300 status=plan_to_read"), patches.toList())
     }
 
+    /** Los géneros que ponen las fuentes en español marcan la obra como +18. */
+    @Test fun detectsAdultGenres() {
+        val adult = com.mangamanhwa.app.data.extensions.isAdultGenres(listOf("Acción", "Ecchi"))
+        assertTrue(adult)
+        assertTrue(com.mangamanhwa.app.data.extensions.isAdultGenres(listOf("Contenido Erótico")))
+        assertTrue(com.mangamanhwa.app.data.extensions.isAdultGenres(listOf("+18")))
+        assertTrue(com.mangamanhwa.app.data.extensions.isAdultGenres(listOf("Adulto")))
+        assertEquals(false, com.mangamanhwa.app.data.extensions.isAdultGenres(listOf("Acción", "Romance", "Young Adult", "Drama")))
+        assertEquals(false, com.mangamanhwa.app.data.extensions.isAdultGenres(emptyList()))
+    }
+
+    /** Cambiar de fuente conserva el estado, la fecha de alta y el vínculo con MyAnimeList. */
+    @Test fun movesToAnotherSource() = runBlocking {
+        db.libraryDao().upsert(LibraryEntity("md1", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
+        db.malLinkDao().upsert(MalLinkEntity("md1", 400, "Player", 3, 1, syncedStatus = "PAUSED"))
+        val target = Manga("ext:7:/player", "Player", null, "", null, null, null, emptyList(), emptyList(), sourceName = "Fuente")
+        repository.moveToSource("md1", target)
+        assertEquals(null, db.libraryDao().get("md1"))
+        val moved = db.libraryDao().get("ext:7:/player")!!
+        assertEquals(ReadingStatus.PAUSED.name, moved.status)
+        assertEquals(5L, moved.addedAt)
+        assertEquals(null, db.malLinkDao().get("md1"))
+        assertEquals(400, db.malLinkDao().get("ext:7:/player")!!.malId)
+    }
+
     /** Si no se encuentra, queda apuntado para no buscarla en cada sincronización. */
     @Test fun remembersNotFound() = runBlocking {
         addToLibrary("ext:1:y", "Obra rarísima", ReadingStatus.READING, System.currentTimeMillis())
@@ -178,5 +240,152 @@ class MalSyncTest {
         sync.syncAll()
         assertEquals(0, db.malLinkDao().get("ext:1:y")!!.malId)
         assertTrue(patches.isEmpty())
+    }
+
+    /**
+     * Las 45 obras de la lista entran en la biblioteca con su estado, valoración y capítulos leídos:
+     * 20 se leen en MangaDex, 15 en la extensión y 10 quedan «Sin fuente». La novela no se importa.
+     * Importar no envía nada a MyAnimeList.
+     */
+    @Test fun importsTheWholeList() = runBlocking {
+        val statuses = listOf("reading", "on_hold", "completed", "plan_to_read", "dropped")
+        val items = (1..45).map { i -> malItem(i, "Obra $i", statuses[i % 5], read = 5, score = 8) } +
+            malItem(46, "Novela", "reading", read = 0, type = "light_novel")
+        myList = malList(*items.toTypedArray())
+        (1..20).forEach { i ->
+            providers.mangaDex["Obra $i"] = listOf(work("md$i", "Obra $i", malId = i))
+            providers.chapters["md$i"] = chapters("md$i", 10)
+        }
+        (21..35).forEach { i ->
+            providers.extension["Obra $i"] = listOf(work("ext:7:/obra$i", "Obra $i"))
+            providers.chapters["ext:7:/obra$i"] = chapters("ext:7:/obra$i", 10)
+        }
+
+        val result = importer.importList()
+
+        val library = db.libraryDao().getAll().associateBy { it.mangaId }
+        assertEquals(45, library.size)
+        assertEquals(45, result.added)
+        assertEquals(35, result.sourced)
+        assertEquals((36..45).map { "Obra $it" }.toSet(), result.withoutSource.toSet())
+        assertEquals(listOf("Novela"), result.novels)
+        (1..45).forEach { i ->
+            val id = when (i) {
+                in 1..20 -> "md$i"
+                in 21..35 -> "ext:7:/obra$i"
+                else -> MalIds.of(i)
+            }
+            val entry = library[id] ?: error("Falta la obra $i ($id)")
+            assertEquals(MalStatus.fromMal(statuses[i % 5])!!.name, entry.status)
+            val link = db.malLinkDao().get(id)!!
+            assertEquals(i, link.malId)
+            assertEquals(8, link.malScore)
+            assertEquals(5, link.malChaptersRead)
+            // Lo leído en MyAnimeList ya se ve en la biblioteca (sin abrir la ficha).
+            if (i <= 35) assertEquals(5, db.progressDao().completedFor(id).size)
+        }
+        assertEquals("ko", library.getValue(MalIds.of(40)).originalLanguage)
+        assertTrue(patches.isEmpty())
+
+        // Más tarde aparece una de las «Sin fuente» en la extensión: se le asigna conservándolo todo.
+        providers.extension["Obra 40"] = listOf(work("ext:7:/obra40", "Obra 40"))
+        providers.chapters["ext:7:/obra40"] = chapters("ext:7:/obra40", 10)
+        importer.importList()
+        assertEquals(null, db.libraryDao().get(MalIds.of(40)))
+        assertEquals(MalStatus.fromMal(statuses[0])!!.name, db.libraryDao().get("ext:7:/obra40")!!.status)
+        assertEquals(5, db.progressDao().completedFor("ext:7:/obra40").size)
+        assertEquals(45, db.libraryDao().getAll().size)
+    }
+
+    /** Una obra importada de MangaDex sin capítulos en español pasa a la extensión que sí los tiene. */
+    @Test fun movesZeroChapterMangaDexWork() = runBlocking {
+        db.libraryDao().upsert(LibraryEntity("md-player", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
+        db.malLinkDao().upsert(MalLinkEntity("md-player", 400, "Player", 12, 1, syncedStatus = "PAUSED"))
+        myList = malList(malItem(400, "Player", "on_hold", read = 12))
+        providers.readable["md-player"] = false
+        providers.extension["Player"] = listOf(work("ext:7:/player", "Player"))
+        providers.chapters["ext:7:/player"] = chapters("ext:7:/player", 20)
+
+        importer.importList()
+
+        assertEquals(null, db.libraryDao().get("md-player"))
+        val moved = db.libraryDao().get("ext:7:/player")!!
+        assertEquals(ReadingStatus.PAUSED.name, moved.status)
+        assertEquals(5L, moved.addedAt)
+        assertEquals(400, db.malLinkDao().get("ext:7:/player")!!.malId)
+        assertEquals((1..12).toList(), db.progressDao().completedFor("ext:7:/player").map { it.chapterNumber!!.toInt() }.sorted())
+        assertTrue(patches.isEmpty())
+    }
+
+    /**
+     * La fuente tiene menos capítulos que los leídos en MyAnimeList: se marcan los que hay, MyAnimeList
+     * no baja, y los que salgan después se marcan solos (menos los desmarcados a mano).
+     */
+    @Test fun keepsProgressWithFewerChapters() = runBlocking {
+        myList = malList(malItem(500, "Largo", "reading", read = 50))
+        providers.extension["Largo"] = listOf(work("ext:7:/largo", "Largo"))
+        providers.chapters["ext:7:/largo"] = chapters("ext:7:/largo", 30)
+
+        importer.importList()
+        val id = "ext:7:/largo"
+        assertEquals(30, db.progressDao().completedFor(id).size)
+        assertEquals(50, db.malLinkDao().get(id)!!.malChaptersRead)
+
+        // Sincronizar no baja MyAnimeList a 30.
+        importer.syncAll()
+        assertTrue(patches.none { "num_chapters_read=30" in it })
+        assertEquals(50, db.malLinkDao().get(id)!!.malChaptersRead)
+
+        repository.setChaptersRead(listOf(chapters(id, 30)[4]), read = false)
+        importer.applyProgress(id, chapters(id, 35))
+        val read = db.progressDao().completedFor(id).map { it.chapterNumber!!.toInt() }.sorted()
+        assertEquals((1..35).filter { it != 5 }, read)
+    }
+
+    /** Mismo título pero otros autores: no se asocia, queda «Sin fuente» con su estado y progreso. */
+    @Test fun rejectsAWorkWithTheSameTitle() = runBlocking {
+        myList = malList(
+            malItem(600, "Player", "reading", read = 3, authors = "{\"node\":{\"first_name\":\"Min-soo\",\"last_name\":\"Kim\"}}"),
+        )
+        providers.extension["Player"] = listOf(work("ext:7:/otro", "Player"))
+        providers.details["ext:7:/otro"] = work("ext:7:/otro", "Player", authors = listOf("Hiroshi Tanaka"))
+        providers.chapters["ext:7:/otro"] = chapters("ext:7:/otro", 10)
+
+        val result = importer.importList()
+
+        assertEquals(listOf("Player"), result.withoutSource)
+        assertEquals(null, db.libraryDao().get("ext:7:/otro"))
+        val placeholder = db.libraryDao().get(MalIds.of(600))!!
+        assertEquals(ReadingStatus.READING.name, placeholder.status)
+        assertEquals(3, db.malLinkDao().get(MalIds.of(600))!!.malChaptersRead)
+        assertEquals(emptyList<Chapter>(), repository.chapters(MalIds.of(600)))
+    }
+
+    /**
+     * Filtro +18 con extensiones: una obra con géneros +18 se oculta con el filtro puesto; las que aún
+     * no se han clasificado se ven sin portada. Lo comprobado se guarda (sobrevive a reiniciar).
+     */
+    @Test fun adultFilterWorksWithExtensions() = runBlocking {
+        val adultWork = work("ext:7:/adulta", "Adulta").copy(genres = listOf("Romance", "Ecchi"), originalLanguage = "ko")
+        val safeWork = work("ext:7:/normal", "Normal").copy(genres = listOf("Acción"), originalLanguage = "ja")
+        repository.extMeta.record(adultWork)
+        repository.extMeta.record(safeWork)
+        val adultMeta = repository.extMeta.saved(adultWork.id)
+        val safeMeta = repository.extMeta.saved(safeWork.id)
+
+        assertEquals(false, AdultFilter.allows(adultMeta, adultNow = false))
+        assertTrue(AdultFilter.allows(adultMeta, adultNow = true))
+        assertTrue(AdultFilter.allows(safeMeta, adultNow = false))
+        // Sin clasificar: se ve, pero sin portada mientras el filtro está puesto.
+        assertTrue(AdultFilter.allows(null, adultNow = false))
+        assertTrue(AdultFilter.hidesCover("ext:7:/nueva", null, adultNow = false))
+        assertEquals(false, AdultFilter.hidesCover("ext:7:/nueva", null, adultNow = true))
+        assertEquals(false, AdultFilter.hidesCover(safeWork.id, safeMeta, adultNow = false))
+        assertEquals(false, AdultFilter.hidesCover("md1", null, adultNow = false))
+
+        // Otra sesión (la app reiniciada) lo sabe sin volver a comprobarlo.
+        val again = MangaRepository(MangaDexApi(client, json), db, repository.extensions)
+        assertTrue(again.extMeta.saved(adultWork.id)!!.adult)
+        assertEquals("ja", again.extMeta.saved(safeWork.id)!!.originalLanguage)
     }
 }

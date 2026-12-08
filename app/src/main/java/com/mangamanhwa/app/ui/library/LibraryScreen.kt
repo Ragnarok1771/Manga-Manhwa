@@ -400,6 +400,9 @@ private fun LibraryCard(
             ) {
                 kindOf(entry.originalLanguage)?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
                 newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
+                if (item.withoutSource) {
+                    Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                }
             }
             if (selected != null) {
                 Box(
@@ -434,7 +437,11 @@ private fun LibraryCard(
         )
         if (selected == null) {
             Text(
-                if (item.progress != null) "Continuar leyendo ›" else "Empezar a leer ›",
+                when {
+                    item.withoutSource -> "Buscar dónde leer ›"
+                    item.progress != null -> "Continuar leyendo ›"
+                    else -> "Empezar a leer ›"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier

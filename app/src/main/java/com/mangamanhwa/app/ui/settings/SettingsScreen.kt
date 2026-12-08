@@ -642,8 +642,12 @@ private fun MalPage(sync: MalSync) {
     ) { sync.syncNow() }
     ActionRow(
         "Importar mi lista de MyAnimeList",
-        "Añade a la biblioteca las obras de tu lista que aún no están en Shiori (buscándolas en MangaDex)",
+        "Trae toda tu lista con su estado, valoración y capítulos leídos. Después busca dónde leer cada obra (en MangaDex y en tus extensiones, comprobando que tiene capítulos); las que no tengan fuente quedan en la biblioteca como «Sin fuente».",
     ) { sync.importNow() }
+    ActionRow(
+        "Buscar fuente para obras sin fuente",
+        "Vuelve a buscar dónde leer las obras «Sin fuente» y las de MangaDex sin capítulos en español (por ejemplo, tras instalar otra extensión).",
+    ) { sync.findSourcesNow() }
     SwitchRow(
         "Sincronizar sola",
         "Cada pocas horas, al abrir la app y al revisar capítulos nuevos. Los cambios que hagas se envían al momento.",
@@ -674,21 +678,29 @@ private fun MalPage(sync: MalSync) {
     state.notFound.takeIf { it.isNotEmpty() }?.let { titles ->
         AlertDialog(
             onDismissRequest = { sync.clearNotFound() },
-            title = { Text("No encontradas en MangaDex") },
+            title = { Text("Obras sin fuente") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "Estas obras no se encontraron. Puedes buscarlas en Explorar (con tus extensiones) y añadirlas a mano:",
+                        "Estas obras están en tu biblioteca con su estado y tus capítulos leídos, pero no se encontraron con capítulos ni en MangaDex ni en tus extensiones. Abre su ficha y pulsa «Buscar dónde leerla» para elegir tú la fuente (o prueba otro título):",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    val (novels, works) = titles.partition { it.endsWith(NOVEL_SUFFIX) }
                     Spacer(Modifier.size(8.dp))
-                    titles.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    works.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    if (novels.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text("Novelas de tu lista (Shiori lee cómics, así que no se importan):", style = MaterialTheme.typography.bodySmall)
+                        novels.forEach { Text("• ${it.removeSuffix(NOVEL_SUFFIX)}", style = MaterialTheme.typography.bodyMedium) }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { sync.clearNotFound() }) { Text("Entendido") } },
         )
     }
 }
+
+private const val NOVEL_SUFFIX = com.mangamanhwa.app.data.mal.MalSync.NOVEL_SUFFIX
 
 @Composable
 private fun StatusText(text: String) {

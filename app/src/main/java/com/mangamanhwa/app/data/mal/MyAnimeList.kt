@@ -57,12 +57,28 @@ private data class MalMangaNode(
     @SerialName("main_picture") val picture: MalPicture? = null,
     @SerialName("alternative_titles") val altTitles: MalAltTitles? = null,
     @SerialName("num_chapters") val numChapters: Int = 0,
+    @SerialName("media_type") val mediaType: String? = null,
+    val authors: List<MalAuthorRef> = emptyList(),
+    val genres: List<MalGenre> = emptyList(),
+)
+
+@Serializable
+private data class MalGenre(val name: String = "")
+
+@Serializable
+private data class MalAuthorRef(val node: MalPerson? = null)
+
+@Serializable
+private data class MalPerson(
+    @SerialName("first_name") val firstName: String = "",
+    @SerialName("last_name") val lastName: String = "",
 )
 
 @Serializable
 private data class MalListStatus(
     val status: String? = null,
     @SerialName("num_chapters_read") val chaptersRead: Int = 0,
+    val score: Int = 0,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
 
@@ -86,7 +102,27 @@ data class MalEntry(
     val chaptersRead: Int = 0,
     /** Última vez que el usuario la cambió en MyAnimeList (epoch ms). */
     val updatedAt: Long = 0,
-)
+    /** manga, manhwa, manhua, one_shot, doujinshi, novel, light_novel… */
+    val mediaType: String? = null,
+    /** Valoración del usuario (0 = sin valorar). */
+    val score: Int = 0,
+    /** Autores ("Nombre Apellido"), para no confundir obras con el mismo título. */
+    val authors: List<String> = emptyList(),
+    /** Géneros en inglés ("Action", "Romance"…). */
+    val genres: List<String> = emptyList(),
+) {
+    /** Las novelas no son cómics: Shiori no las lee. */
+    val isNovel: Boolean get() = mediaType == "novel" || mediaType == "light_novel"
+
+    /** País de origen (como lo guarda Shiori) según el tipo que dice MyAnimeList. */
+    val originalLanguage: String?
+        get() = when (mediaType) {
+            "manhwa" -> "ko"
+            "manhua" -> "zh"
+            "manga", "one_shot", "doujinshi" -> "ja"
+            else -> null
+        }
+}
 
 /** Cuenta conectada. */
 data class MalAccount(val name: String, val picture: String?)
@@ -109,6 +145,8 @@ data class MalLinkEntity(
     @androidx.room.ColumnInfo(defaultValue = "0") val appliedRead: Int = 0,
     /** El estado en el que Shiori y MyAnimeList coincidían la última vez (para saber quién cambió). */
     val syncedStatus: String? = null,
+    /** Valoración del usuario en MyAnimeList (0 = sin valorar). Shiori nunca la cambia. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val malScore: Int = 0,
 )
 
 @Dao
@@ -122,6 +160,9 @@ interface MalLinkDao {
     @Query("SELECT * FROM mal_links")
     suspend fun all(): List<MalLinkEntity>
 
+    @Query("SELECT * FROM mal_links WHERE malId > 0")
+    fun observeLinked(): Flow<List<MalLinkEntity>>
+
     @Upsert
     suspend fun upsert(link: MalLinkEntity)
 
@@ -130,6 +171,9 @@ interface MalLinkDao {
 
     @Query("DELETE FROM mal_links")
     suspend fun clear()
+
+    @Query("DELETE FROM mal_links WHERE mangaId = :mangaId")
+    suspend fun delete(mangaId: String)
 }
 
 /** Estados de Shiori <-> estados de MyAnimeList. */
@@ -218,14 +262,15 @@ class MalClient(context: Context, private val client: OkHttpClient) {
         _account.value = null
     }
 
-    suspend fun search(query: String): List<MalEntry> {
+    /** [nsfw]: incluir obras +18 (solo para vincular obras de la biblioteca o con el +18 activado). */
+    suspend fun search(query: String, nsfw: Boolean = true): List<MalEntry> {
         val q = query.trim().take(64)
         if (q.length < 3) return emptyList()
         val url = "$API/manga".toHttpUrl().newBuilder()
             .addQueryParameter("q", q)
-            .addQueryParameter("limit", "10")
-            .addQueryParameter("nsfw", "true")
-            .addQueryParameter("fields", "alternative_titles,num_chapters")
+            .addQueryParameter("limit", "20")
+            .addQueryParameter("nsfw", nsfw.toString())
+            .addQueryParameter("fields", "alternative_titles,num_chapters,media_type,authors{first_name,last_name}")
             .build().toString()
         return get<MalPage>(url).data.map { it.toEntry() }
     }
@@ -236,7 +281,7 @@ class MalClient(context: Context, private val client: OkHttpClient) {
         var next: String? = "$API/users/@me/mangalist".toHttpUrl().newBuilder()
             .addQueryParameter("limit", "1000")
             .addQueryParameter("nsfw", "true")
-            .addQueryParameter("fields", "list_status,alternative_titles,num_chapters")
+            .addQueryParameter("fields", "list_status,alternative_titles,num_chapters,media_type,authors{first_name,last_name},genres")
             .build().toString()
         var pages = 0
         while (next != null && pages < 20) {
@@ -269,6 +314,12 @@ class MalClient(context: Context, private val client: OkHttpClient) {
         numChapters = node.numChapters,
         status = MalStatus.fromMal(listStatus?.status),
         chaptersRead = listStatus?.chaptersRead ?: 0,
+        mediaType = node.mediaType,
+        score = listStatus?.score ?: 0,
+        authors = node.authors.mapNotNull { a ->
+            a.node?.let { "${it.firstName} ${it.lastName}".trim() }?.takeIf { it.isNotEmpty() }
+        },
+        genres = node.genres.map { it.name }.filter { it.isNotBlank() },
         updatedAt = listStatus?.updatedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0,
     )
 

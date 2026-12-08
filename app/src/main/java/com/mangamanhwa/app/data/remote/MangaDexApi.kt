@@ -6,6 +6,7 @@ import com.mangamanhwa.app.data.ContentPrefs
 import com.mangamanhwa.app.data.Genre
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaPage
+import com.mangamanhwa.app.data.MdLookup
 import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.Readability
 import com.mangamanhwa.app.data.RecentChapter
@@ -75,6 +76,28 @@ class MangaDexApi(
             total = response.total,
             offset = response.offset,
         )
+    }
+
+    /**
+     * Busca una obra por título en todo MangaDex (en cualquier idioma, aunque no tenga capítulos en
+     * español): sirve para saber de qué país es, si es +18 y su número en MyAnimeList.
+     */
+    suspend fun lookup(title: String, limit: Int = 10): List<MdLookup> {
+        val url = baseUrl.newBuilder()
+            .addPathSegment("manga")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("title", title.trim())
+            .addQueryParameter("order[relevance]", "desc")
+            .addQueryParameter("includes[]", "cover_art")
+            .apply { ALL_RATINGS.forEach { addQueryParameter("contentRating[]", it) } }
+            .build()
+        val response: MdListResponse<MdManga> = get(url)
+        return response.data.map { md ->
+            val spanish = md.attributes.altTitles.mapNotNull { alt ->
+                (alt as? JsonObject)?.let { o -> (o["es-la"] ?: o["es"])?.jsonPrimitive?.contentOrNull }
+            }.filter { it.isNotBlank() }.distinct()
+            MdLookup(md.toManga(), md.attributes.contentRating, spanish)
+        }
     }
 
     suspend fun getManga(id: String): Manga {

@@ -1,5 +1,7 @@
 package com.mangamanhwa.app.ui.detail
 
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.Schedule
 import com.mangamanhwa.app.data.download.DownloadState
 import com.mangamanhwa.app.data.download.DownloadEntity
@@ -7,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Download
+import com.mangamanhwa.app.data.MalIds
 import com.mangamanhwa.app.data.extensions.ExtIds
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.animation.animateContentSize
@@ -80,8 +83,17 @@ fun DetailScreen(
     viewModel: DetailViewModel,
     onBack: () -> Unit,
     onRead: (chapterId: String) -> Unit,
+    /** Abre otra obra en lugar de esta (tras cambiarla de fuente). */
+    onReplace: (mangaId: String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var otherDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(state.movedTo) {
+        state.movedTo?.let { id ->
+            viewModel.consumeMoved()
+            onReplace(id)
+        }
+    }
     var showStatusSheet by remember { mutableStateOf(false) }
     var downloadMenu by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -126,6 +138,9 @@ fun DetailScreen(
                                 )
                             }
                         }
+                    }
+                    IconButton(onClick = { otherDialog = true; viewModel.searchOtherSources() }, enabled = state.manga != null) {
+                        Icon(Icons.Outlined.SwapHoriz, contentDescription = "Buscar en otras fuentes")
                     }
                     IconButton(onClick = { viewModel.load(refresh = true) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
@@ -191,16 +206,27 @@ fun DetailScreen(
                         }
                     }
                     state.chapters.isEmpty() -> item {
-                        Text(
-                            if (ExtIds.isExt(manga.id)) {
-                                "Esta fuente no tiene capítulos de esta obra."
-                            } else {
-                                "MangaDex no tiene capítulos en español que se puedan leer aquí " +
-                                    "(puede que se retiraran por estar licenciados)."
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                if (MalIds.isMal(manga.id)) {
+                                    "Esta obra viene de tu lista de MyAnimeList y aún no tiene dónde leerse. " +
+                                        "Búscala en tus extensiones y en MangaDex: al elegir una, se pasa con su estado " +
+                                        "y tus capítulos leídos."
+                                } else if (ExtIds.isExt(manga.id)) {
+                                    "Esta fuente no tiene capítulos de esta obra."
+                                } else {
+                                    "MangaDex no tiene capítulos en español que se puedan leer aquí " +
+                                        "(puede que se retiraran por estar licenciados)."
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            FilledTonalButton(onClick = { otherDialog = true; viewModel.searchOtherSources() }) {
+                                Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (MalIds.isMal(manga.id)) "Buscar dónde leerla" else "Buscar en mis extensiones")
+                            }
+                        }
                     }
                     else -> items(state.chapters, key = { it.id }) { chapter ->
                         ChapterRow(
@@ -218,7 +244,9 @@ fun DetailScreen(
                 }
                 item {
                     Text(
-                        if (ExtIds.isExt(manga.id)) {
+                        if (MalIds.isMal(manga.id)) {
+                            "Sin fuente · importada de tu lista de MyAnimeList"
+                        } else if (ExtIds.isExt(manga.id)) {
                             "Fuente: ${manga.sourceName ?: "extensión"} (extensión instalada)"
                         } else {
                             "Fuente: MangaDex · Traducciones de sus grupos de scanlation"
@@ -230,6 +258,23 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    if (otherDialog) {
+        val checkedMeta by viewModel.extMeta.known.collectAsStateWithLifecycle()
+        val adultNow = com.mangamanhwa.app.data.ContentPrefs.adultNow
+        OtherSourcesDialog(
+            initialQuery = state.manga?.title.orEmpty(),
+            inLibrary = state.status != null,
+            results = state.otherSources.orEmpty(),
+            checked = checkedMeta,
+            adultAllowed = adultNow,
+            searching = state.otherSearching,
+            progress = state.otherProgress,
+            onSearch = viewModel::searchOtherSources,
+            onPick = { otherDialog = false; viewModel.switchSource(it) },
+            onDismiss = { otherDialog = false; viewModel.dismissOtherSources() },
+        )
     }
 
     if (malDialog) {

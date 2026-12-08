@@ -73,6 +73,16 @@ class ScreenshotTour {
             (manhwas.take(5) + mangas.take(4)).forEachIndexed { i, m ->
                 repo.setStatus(m, if (i < 6) ReadingStatus.READING else statuses[i % statuses.size])
             }
+            // Una obra importada de MyAnimeList que aún no tiene dónde leerse («Sin fuente»).
+            val placeholder = manhwas[6].copy(id = com.mangamanhwa.app.data.MalIds.of(999), title = "Obra sin fuente")
+            repo.setStatus(placeholder, ReadingStatus.READING)
+            // La primera de la biblioteca, para que se vea en las capturas.
+            container.database.libraryDao().get(placeholder.id)?.let {
+                container.database.libraryDao().upsert(it.copy(updatedAt = System.currentTimeMillis() + 86_400_000))
+            }
+            container.database.malLinkDao().upsert(
+                com.mangamanhwa.app.data.mal.MalLinkEntity(placeholder.id, 999, "Obra sin fuente", 40, 1, malScore = 8),
+            )
         }
         // Obras que se actualizan a menudo, para que el calendario tenga días con contenido.
         val activeIds = recentSpanishMangaIds().take(25)
@@ -266,6 +276,10 @@ class ScreenshotTour {
         libraryFirstPage()
         settle(3000)
         shot("13_biblioteca_con_progreso")
+        rule.onNodeWithText("Obra sin fuente").performClick()
+        settle(2500)
+        shot("18_ficha_sin_fuente")
+        back(); settle(1500)
         rule.onNodeWithText("Descargas").performClick()
         settle(2500)
         shot("15_descargas")
