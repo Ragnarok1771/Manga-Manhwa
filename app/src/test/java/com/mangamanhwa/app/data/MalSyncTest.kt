@@ -19,6 +19,8 @@ import com.mangamanhwa.app.data.remote.MangaDexApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -107,7 +109,10 @@ class MalSyncTest {
         context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE).edit()
             .putString("access", "a").putString("refresh", "r").putString("user", "lector")
             .putLong("expires", System.currentTimeMillis() + 3_600_000).commit()
-        val extensions = ExtensionCatalog(ExtensionManager(context, ExtensionRepoClient(client, json), client))
+        // Gestor de extensiones arrancado (sin ninguna instalada), como al abrir la app.
+        val manager = ExtensionManager(context, ExtensionRepoClient(client, json), client).also { it.start() }
+        runBlocking { withTimeout(20_000) { manager.ready.first { it } } }
+        val extensions = ExtensionCatalog(manager)
         repository = MangaRepository(MangaDexApi(client, json), db, extensions)
         sync = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0)
         providers = FakeProviders()
