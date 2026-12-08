@@ -155,7 +155,7 @@ fun SettingsScreen(
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
             SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
             SettingsPage.DOWNLOADS -> Unit
-            SettingsPage.MAL -> malSync?.let { MalPage(it) }
+            SettingsPage.MAL -> malSync?.let { MalPage(it, settings, settingsRepository) }
             SettingsPage.UPDATES -> UpdatesPage(settings, settingsRepository, updateViewModel)
             SettingsPage.ABOUT -> Text(
                 "Catálogo, portadas y capítulos de MangaDex (mangadex.org) y de las extensiones que tú añadas. " +
@@ -238,8 +238,9 @@ private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExte
     )
     SwitchRow(
         title = "Contenido para adultos (+18)",
-        subtitle = "Añade un botón \"+18\" en Explorar (apagado cada vez que abres la app) y permite instalar extensiones para adultos. " +
-            "Inicio nunca muestra este contenido. Pide confirmar tu edad.",
+        subtitle = "Añade un botón \"+18\" en Explorar (apagado al empezar; luego se recuerda) y permite instalar extensiones para adultos. " +
+            "Solo se ocultan las obras clasificadas como adultas con seguridad; las de clasificación desconocida se muestran. " +
+            "Los destacados de Inicio son siempre para todo público. Pide confirmar tu edad.",
         checked = settings.adultContent,
         onChange = { on -> if (on) askAge = true else scope.launch { repo.setAdultContent(false) } },
     )
@@ -628,8 +629,9 @@ private fun StatusOrderDialog(
 
 /** Conexión con MyAnimeList: conectar, sincronizar, importar la lista y desconectar. */
 @Composable
-private fun MalPage(sync: MalSync) {
+private fun MalPage(sync: MalSync, settings: Settings, repo: SettingsRepository) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val account by sync.client.account.collectAsStateWithLifecycle()
     val state by sync.state.collectAsStateWithLifecycle()
     var confirmLogout by remember { mutableStateOf(false) }
@@ -697,9 +699,31 @@ private fun MalPage(sync: MalSync) {
         "Trae toda tu lista con su estado, valoración y capítulos leídos. Después busca dónde leer cada obra (en MangaDex y en tus extensiones, comprobando que tiene capítulos); las que no tengan fuente quedan en la biblioteca como «Sin fuente».",
     ) { sync.importNow() }
     ActionRow(
-        "Buscar fuente para obras sin fuente",
-        "Vuelve a buscar dónde leer las obras «Sin fuente» y las de MangaDex sin capítulos en español (por ejemplo, tras instalar otra extensión).",
+        "Buscar fuente",
+        "Vuelve a buscar dónde leer las obras «Sin fuente», las de MangaDex sin capítulos en español y las " +
+            "que tienen menos capítulos de los que llevas leídos (por ejemplo, tras instalar otra extensión). " +
+            "A las que no tienen fuente se les asigna; a las demás se les propone en su ficha, sin cambiar nada solo.",
     ) { sync.findSourcesNow() }
+    Text(
+        "Dónde buscar fuente primero",
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+    )
+    com.mangamanhwa.app.data.SourcePriority.entries.forEach { priority ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { scope.launch { repo.setSourcePriority(priority) } }
+                .padding(horizontal = 8.dp),
+        ) {
+            RadioButton(selected = settings.sourcePriority == priority, onClick = null, modifier = Modifier.padding(8.dp))
+            Column {
+                Text(priority.label)
+                Text(priority.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
     SwitchRow(
         "Sincronizar sola",
         "Cada pocas horas, al abrir la app y al revisar capítulos nuevos. Los cambios que hagas se envían al momento.",
@@ -732,19 +756,29 @@ private fun MalPage(sync: MalSync) {
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancelar") } },
         )
     }
-    state.notFound.takeIf { it.isNotEmpty() }?.let { titles ->
+    state.notFound.takeIf { it.isNotEmpty() || state.suggested.isNotEmpty() }?.let { titles ->
         AlertDialog(
             onDismissRequest = { sync.clearNotFound() },
-            title = { Text("Obras sin fuente") },
+            title = { Text(if (titles.isEmpty()) "Fuentes con más capítulos" else "Obras sin fuente") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Estas obras están en tu biblioteca con su estado y tus capítulos leídos, pero no se encontraron con capítulos ni en MangaDex ni en tus extensiones. Abre su ficha y pulsa «Buscar dónde leerla» para elegir tú la fuente (o prueba otro título):",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                     val (novels, works) = titles.partition { it.endsWith(NOVEL_SUFFIX) }
-                    Spacer(Modifier.size(8.dp))
+                    if (works.isNotEmpty()) {
+                        Text(
+                            "Estas obras están en tu biblioteca con su estado y tus capítulos leídos, pero no se encontraron con capítulos ni en MangaDex ni en tus extensiones. Abre su ficha y pulsa «Buscar dónde leerla» para elegir tú la fuente (o prueba otro título):",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                    }
                     works.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    if (state.suggested.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            "Con una fuente que tiene más capítulos (confírmalo en su ficha; no se cambia sola):",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        state.suggested.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    }
                     if (novels.isNotEmpty()) {
                         Spacer(Modifier.size(12.dp))
                         Text("Novelas de tu lista (Shiori lee cómics, así que no se importan):", style = MaterialTheme.typography.bodySmall)

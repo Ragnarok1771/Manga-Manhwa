@@ -49,6 +49,13 @@ class MalSyncTest {
     private var myList = """{"data":[]}"""
     private var searchResult = """{"data":[]}"""
 
+    /** Búsquedas de MyAnimeList por texto (lo pedido) y sus respuestas por texto exacto. */
+    private val searches = Collections.synchronizedList(mutableListOf<String>())
+    private val searchByQuery = HashMap<String, String>()
+
+    /** Obras de MyAnimeList por número (manga/{id}). */
+    private val byId = HashMap<Int, String>()
+
     /** La cuenta conectada según MyAnimeList (users/@me). */
     private var me = """{"id":1,"name":"lector"}"""
 
@@ -63,7 +70,13 @@ class MalSyncTest {
             }
             url.encodedPath.endsWith("/users/@me/mangalist") -> myList
             url.encodedPath.endsWith("/users/@me") -> me
-            url.encodedPath.endsWith("/v2/manga") -> searchResult
+            url.encodedPath.endsWith("/v2/manga") -> {
+                searches += url.queryParameter("q").orEmpty()
+                searchByQuery[url.queryParameter("q")] ?: searchResult
+            }
+            Regex(".*/v2/manga/(\\d+)$").matches(url.encodedPath) ->
+                byId[url.pathSegments.last().toInt()] ?: return@addInterceptor Response.Builder().request(request)
+                    .protocol(Protocol.HTTP_1_1).code(404).message("No").body("{}".toResponseBody()).build()
             else -> return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(503).message("No").body("".toResponseBody()).build()
         }
@@ -89,6 +102,8 @@ class MalSyncTest {
         override suspend fun mangaDexSearch(title: String) = mangaDex[title].orEmpty()
         override suspend fun mangaDexReadable(ids: List<String>) = ids.mapNotNull { id -> readable[id]?.let { id to it } }.toMap()
         override suspend fun mangaDexLookup(titles: List<String>): MdLookup? = null
+        val titles = HashMap<String, List<MdLookup>>()
+        override suspend fun mangaDexTitles(query: String) = titles[query].orEmpty()
         override suspend fun extensionSources() = listOf(SourceInfo(7, "Fuente"))
         override suspend fun searchSources(sources: List<SourceInfo>, query: String) =
             sources.map { it to extension[query].orEmpty() }
@@ -536,6 +551,11 @@ class MalSyncTest {
         // Otra sesión (la app reiniciada) lo sabe sin volver a comprobarlo.
         val again = MangaRepository(MangaDexApi(client, json), db, repository.extensions)
         assertTrue(again.extMeta.saved(adultWork.id)!!.adult)
+        // Ecchi o romance no la hacen +18: su clasificación es desconocida y se muestra.
+        assertEquals(com.mangamanhwa.app.data.extensions.AdultRating.UNKNOWN, again.extMeta.saved(adultWork.id)!!.rating)
+        val hentai = work("ext:7:/h", "H").copy(genres = listOf("Hentai"), originalLanguage = "ja")
+        repository.extMeta.record(hentai)
+        assertTrue(again.extMeta.saved(hentai.id)!!.isAdult)
         assertEquals("ja", again.extMeta.saved(safeWork.id)!!.originalLanguage)
     }
 
@@ -636,5 +656,132 @@ class MalSyncTest {
         assertEquals(6, r.thisAccount)
         assertEquals(0, r.foreignInLibrary)
         assertEquals(7, db.malLinkDao().all().size)
+    }
+
+    /** Una obra de MyAnimeList (manga/{id}) en el formato de su API. */
+    private fun malNode(id: Int, title: String, en: String = "", nsfw: String = "white") =
+        "{\"id\":$id,\"title\":\"$title\",\"alternative_titles\":{\"en\":\"$en\"},\"media_type\":\"manhwa\",\"nsfw\":\"$nsfw\"}"
+
+    /** Bloque 3: el número o el enlace de MyAnimeList encuentra la obra exacta (aunque sea +18). */
+    @Test fun findsByMalNumberOrLink() = runBlocking {
+        byId[777] = malNode(777, "Choineungryeokja", en = "The Esper's Game", nsfw = "gray")
+        for (text in listOf("777", "mal:777", "https://myanimelist.net/manga/777/Choineungryeokja", " myanimelist.net/manga/777 ")) {
+            val found = sync.searchCandidates(text)
+            assertEquals(text, listOf(777), found.map { it.entry.id })
+        }
+        assertEquals(null, com.mangamanhwa.app.data.mal.MalRefs.parse("Campo de Batalla Superhumano"))
+        assertEquals(null, com.mangamanhwa.app.data.mal.MalRefs.parse("0"))
+        // Un número que no existe: se avisa.
+        val error = runCatching { sync.searchCandidates("999999") }.exceptionOrNull()
+        assertEquals("Esa obra no existe en MyAnimeList.", error?.message)
+    }
+
+    /**
+     * Bloque 3: un título en español que MyAnimeList no conoce («Campo de Batalla Superhumano») se
+     * encuentra a través de MangaDex (sus títulos en español y su número de MyAnimeList). Nada se
+     * vincula solo: es una lista para elegir.
+     */
+    @Test fun findsSpanishTitlesThroughMangaDex() = runBlocking {
+        byId[777] = malNode(777, "Choineungryeokja", en = "The Esper's Game")
+        sync = MalSync(context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), providers, spacingMs = 0)
+        providers.titles["Campo de Batalla Superhumano"] = listOf(
+            MdLookup(work("md-esper", "Superhuman Battlefield", malId = 777), "safe", spanishTitles = listOf("Campo de Batalla Superhumano")),
+        )
+        addToLibrary("ext:7:/campo", "Campo de Batalla Superhumano", ReadingStatus.READING, 1)
+        val found = sync.searchCandidates("Campo de Batalla Superhumano", "ext:7:/campo")
+        assertEquals(listOf(777), found.map { it.entry.id })
+        assertTrue(found.single().via.startsWith("Vía MangaDex"))
+        // Se buscó también en MyAnimeList directamente (sin resultado) y no se vinculó nada solo.
+        assertTrue("Campo de Batalla Superhumano" in searches)
+        assertEquals(null, db.malLinkDao().get(w("ext:7:/campo")))
+
+        // El usuario la elige y guarda el título en español como alias: queda vinculada y el alias se usa luego.
+        sync.link("ext:7:/campo", found.single().entry, alias = "Campo de Batalla Superhumano")
+        assertEquals(777, db.malLinkDao().get(w("ext:7:/campo"))!!.malId)
+        val titles = sync.titlesOf("ext:7:/campo")
+        assertTrue(titles.any { it.kind == "USER" && it.title == "Campo de Batalla Superhumano" })
+        assertTrue(titles.any { it.kind == "MAL" && it.title == "The Esper's Game" })
+        // Un número o un enlace no se guardan como alias.
+        sync.addAlias("ext:7:/campo", "https://myanimelist.net/manga/777", "x")
+        sync.addAlias("ext:7:/campo", "777", "x")
+        assertEquals(1, sync.titlesOf("ext:7:/campo").count { it.kind == "USER" })
+    }
+
+    /** Bloque 3: título con paréntesis, tildes y signos: se prueban sus variantes; el exacto va primero. */
+    @Test fun normalizesTitlesForTheSearch() = runBlocking {
+        assertEquals(
+            listOf("Solo Leveling (Webtoon)", "Solo Leveling", "solo leveling", "Webtoon").map(com.mangamanhwa.app.data.works.TitleQueries::simple).distinct(),
+            com.mangamanhwa.app.data.works.TitleQueries.variants("Solo Leveling (Webtoon)").map(com.mangamanhwa.app.data.works.TitleQueries::simple),
+        )
+        searchByQuery["Solo Leveling"] = malList(malItem(10, "Solo Leveling", "reading", 0))
+        searchByQuery["Solo Leveling (Webtoon)"] = malList(malItem(11, "Solo Leveling: Ragnarok", "reading", 0))
+        val found = sync.searchCandidates("Solo Leveling (Webtoon)")
+        assertEquals(listOf(10, 11), found.map { it.entry.id })
+    }
+
+    /**
+     * Bloque 3: la fuente activa se queda corta (8 capítulos y en MyAnimeList vas por el 100): se
+     * busca otra y se PROPONE en la ficha; no se cambia sola. Al aceptarla se conserva todo y la
+     * identidad no cambia.
+     */
+    @Test fun shortSourceGetsASuggestionNotASwitch() = runBlocking {
+        put(LibraryEntity("ext:7:/corta", "Obra Corta", null, "ko", ReadingStatus.READING.name, 5, 10, latestChapter = 8.0, lastCheckedAt = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("ext:7:/corta"), 500, "Obra Corta", 100, 1, syncedStatus = "READING", account = 1))
+        myList = malList(malItem(500, "Obra Corta", "reading", read = 100))
+        providers.extension["Obra Corta"] = listOf(work("ext:7:/corta", "Obra Corta"), work("ext:7:/larga", "Obra Corta"))
+        providers.chapters["ext:7:/corta"] = chapters("ext:7:/corta", 8)
+        providers.chapters["ext:7:/larga"] = chapters("ext:7:/larga", 120)
+        val workId = w("ext:7:/corta")
+
+        importer.importList()
+
+        assertEquals("ext:7:/corta", lib("ext:7:/corta")!!.sourceId)
+        val check = db.sourceCheckDao().get(workId)!!
+        assertEquals("SUGGESTED", check.outcome)
+        assertEquals("ext:7:/larga", check.suggestion!!.id)
+        assertEquals(120.0, check.candidateLast!!, 0.0)
+
+        // El usuario la acepta en la ficha.
+        assertTrue(repository.moveToSource(workId, check.suggestion!!))
+        assertEquals(workId, w("ext:7:/larga"))
+        assertEquals("ext:7:/larga", db.libraryDao().get(workId)!!.sourceId)
+        assertEquals(ReadingStatus.READING.name, db.libraryDao().get(workId)!!.status)
+        assertEquals(500, db.malLinkDao().get(workId)!!.malId)
+        assertEquals(null, db.sourceCheckDao().get(workId)!!.suggestion)
+    }
+
+    /**
+     * Bloque 3: obra sin fuente que en MyAnimeList va por el 50: MangaDex solo tiene 10 capítulos, una
+     * extensión tiene 60: se elige la que llega a donde va el usuario.
+     */
+    @Test fun prefersTheSourceThatReachesYourProgress() = runBlocking {
+        myList = malList(malItem(600, "Obra P", "reading", read = 50))
+        providers.mangaDex["Obra P"] = listOf(work("md-p", "Obra P", malId = 600))
+        providers.chapters["md-p"] = chapters("md-p", 10)
+        providers.extension["Obra P"] = listOf(work("ext:7:/p", "Obra P"))
+        providers.chapters["ext:7:/p"] = chapters("ext:7:/p", 60)
+
+        importer.importList()
+
+        assertEquals("ext:7:/p", lib(MalIds.of(600))!!.sourceId)
+        assertEquals("FOUND", db.sourceCheckDao().get(w(MalIds.of(600)))!!.outcome)
+    }
+
+    /** Bloque 3: con «Solo extensiones» no se usa MangaDex; lo no encontrado queda apuntado (en cuántos proveedores). */
+    @Test fun extensionsOnlyNeverUsesMangaDex() = runBlocking {
+        val only = MalSync(
+            context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), providers,
+            spacingMs = 0, priorityOf = { SourcePriority.EXTENSIONS_ONLY },
+        )
+        myList = malList(malItem(700, "Solo MD", "reading", read = 1))
+        providers.mangaDex["Solo MD"] = listOf(work("md-solo", "Solo MD", malId = 700))
+        providers.chapters["md-solo"] = chapters("md-solo", 10)
+
+        only.importList()
+
+        assertEquals(null, lib(MalIds.of(700))!!.sourceId)
+        val check = db.sourceCheckDao().get(w(MalIds.of(700)))!!
+        assertEquals("NOT_FOUND", check.outcome)
+        assertEquals(1, check.sourcesTried)
     }
 }

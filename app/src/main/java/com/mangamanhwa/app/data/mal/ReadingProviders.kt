@@ -30,6 +30,13 @@ interface ReadingProviders {
     /** La obra en todo MangaDex (aunque no tenga capítulos en español), con sus títulos en español. */
     suspend fun mangaDexLookup(titles: List<String>): MdLookup?
 
+    /**
+     * Obras de todo MangaDex cuyo título (en cualquier idioma, también en español) se parece al
+     * texto, por relevancia; vacío si falló. Sirve para pasar de un título en español a su número de
+     * MyAnimeList o a su título en inglés.
+     */
+    suspend fun mangaDexTitles(query: String): List<MdLookup> = emptyList()
+
     /** Fuentes de las extensiones, primero las más usadas (sin las +18 si no están permitidas). */
     suspend fun extensionSources(): List<SourceInfo>
 
@@ -53,6 +60,8 @@ class RepositoryProviders(private val repository: MangaRepository) : ReadingProv
         quiet { repository.readability(ids).mapValues { it.value.hasChapters } }.orEmpty()
 
     override suspend fun mangaDexLookup(titles: List<String>): MdLookup? = quiet { repository.findOnMangaDexByTitle(titles) }
+
+    override suspend fun mangaDexTitles(query: String): List<MdLookup> = quiet { repository.lookupOnMangaDex(query) }.orEmpty()
 
     override suspend fun extensionSources(): List<SourceInfo> = quiet { repository.extensionSourcesByUse() }.orEmpty()
 

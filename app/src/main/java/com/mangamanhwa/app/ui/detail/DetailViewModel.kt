@@ -16,6 +16,9 @@ import com.mangamanhwa.app.data.remote.Chapters
 import com.mangamanhwa.app.ui.explore.normalizeTitle
 import com.mangamanhwa.app.ui.explore.toUserMessage
 import com.mangamanhwa.app.data.mal.MalEntry
+import com.mangamanhwa.app.data.works.Availability
+import com.mangamanhwa.app.data.works.SearchOutcome
+import com.mangamanhwa.app.data.works.SourceCheckEntity
 import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.mal.MalSync
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +55,7 @@ data class DetailState(
     /** Vínculo con MyAnimeList (solo si la cuenta está conectada). */
     val malConnected: Boolean = false,
     val malLink: MalLinkEntity? = null,
-    val malResults: List<MalEntry>? = null,
+    val malResults: List<com.mangamanhwa.app.data.mal.MalCandidate>? = null,
     val malSearching: Boolean = false,
     val malError: String? = null,
     /** "Buscar en otras fuentes": resultados de las extensiones (y de MangaDex). */
@@ -63,7 +66,36 @@ data class DetailState(
     val movedTo: String? = null,
     /** Identidad de la obra en Shiori y sus referencias (para comprobar que no cambia). */
     val identity: WorkIdentity? = null,
+    /** Su entrada en la biblioteca (null si no está). */
+    val library: com.mangamanhwa.app.data.local.LibraryEntity? = null,
+    /** Lo averiguado al buscarle fuente (propuesta de una fuente con más capítulos, fallos de revisión). */
+    val sourceCheck: SourceCheckEntity? = null,
 ) {
+    /** Hasta dónde ha leído el usuario: en Shiori o en MyAnimeList (lo que sea más). */
+    val readUpTo: Double
+        get() = maxOf(
+            progress.values.filter { it.completed }.mapNotNull { it.chapterNumber?.toDoubleOrNull() }.maxOrNull() ?: 0.0,
+            (malLink?.malChaptersRead ?: 0).toDouble(),
+        )
+
+    /** Si se puede seguir leyendo en su fuente activa (solo obras de la biblioteca). */
+    val availability: Availability?
+        get() {
+            val entry = library ?: return null
+            return Availability.of(
+                hasSource = entry.sourceId != null,
+                latest = entry.latestChapter,
+                checked = entry.lastCheckedAt > 0,
+                failed = sourceCheck?.updateFailedAt != null,
+                progress = readUpTo,
+            )
+        }
+
+    /** Una fuente comprobada con más capítulos que la activa (se propone; no se cambia sola). */
+    val suggestion: Manga?
+        get() = sourceCheck?.takeIf { it.outcome == SearchOutcome.SUGGESTED }?.suggestion
+            ?.takeIf { it.id != library?.sourceId }
+
     val downloadedCount: Int get() = downloads.values.count { it.downloadState == DownloadState.DONE }
 
     val continueTarget: ContinueTarget?
@@ -100,7 +132,7 @@ private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): S
  * Identidad de Shiori de la obra ([code]: los 8 primeros caracteres, igual en todas sus fuentes) y
  * sus referencias, con la fuente activa marcada.
  */
-data class WorkIdentity(val code: String, val refs: List<String>)
+data class WorkIdentity(val code: String, val refs: List<String>, val aliases: List<String> = emptyList())
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DetailViewModel(
@@ -123,6 +155,7 @@ class DetailViewModel(
         } ?: flowOf(false to null),
     ) { base, entry, progress, downloads, (malConnected, malLink) ->
         base.copy(
+            library = entry,
             status = entry?.let { ReadingStatus.from(it.status) },
             scheduleText = entry?.let(::scheduleText),
             progress = progress,
@@ -143,6 +176,19 @@ class DetailViewModel(
                     remote.update { it.copy(identity = identity) }
                 }
         }
+        viewModelScope.launch {
+            repository.observeSourceCheck(mangaId).collect { check -> remote.update { it.copy(sourceCheck = check) } }
+        }
+    }
+
+    /** Pasa la obra a la fuente propuesta (con su estado, progreso y vínculos). */
+    fun acceptSuggestion() {
+        val manga = state.value.suggestion ?: return
+        switchSource(SourceHit(manga, manga.sourceName ?: "MangaDex", exact = true))
+    }
+
+    fun dismissSuggestion() {
+        viewModelScope.launch { repository.dismissSuggestion(mangaId) }
     }
 
     private suspend fun identityOf(workId: String, active: String?): WorkIdentity {
@@ -155,7 +201,9 @@ class DetailViewModel(
             }
             if (r.ref == active) "$name (activa)" else name
         }
-        return WorkIdentity(workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8), refs.distinct())
+        val aliases = runCatching { repository.workTitles(workId) }.getOrDefault(emptyList())
+            .filter { it.kind == com.mangamanhwa.app.data.works.WorkTitleEntity.USER }.map { it.title }
+        return WorkIdentity(workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8), refs.distinct(), aliases)
     }
 
     fun load(refresh: Boolean = true) {
@@ -196,16 +244,17 @@ class DetailViewModel(
         val sync = mal ?: return
         viewModelScope.launch {
             remote.update { it.copy(malSearching = true, malError = null) }
-            runCatching { sync.search(query) }
+            runCatching { sync.searchCandidates(query, mangaId) }
                 .onSuccess { list -> remote.update { it.copy(malResults = list, malSearching = false) } }
                 .onFailure { e -> remote.update { it.copy(malSearching = false, malError = e.toUserMessage()) } }
         }
     }
 
-    fun malLink(entry: MalEntry) {
+    /** [alias]: lo escrito para encontrarla, si el usuario quiere guardarlo como otro título de la obra. */
+    fun malLink(entry: MalEntry, alias: String? = null) {
         val sync = mal ?: return
         remote.update { it.copy(malResults = null) }
-        viewModelScope.launch { runCatching { sync.link(mangaId, entry) } }
+        viewModelScope.launch { runCatching { sync.link(mangaId, entry, alias) } }
     }
 
     private var otherJob: kotlinx.coroutines.Job? = null

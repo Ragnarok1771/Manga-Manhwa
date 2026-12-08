@@ -1,5 +1,6 @@
 package com.mangamanhwa.app.data.extensions
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -21,15 +22,52 @@ import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lo que se sabe de una obra de extensión tras comprobarla: de qué país es, sus géneros y su
- * número en MyAnimeList (y si sus géneros son de adultos, solo como dato: no se filtra por obra). Los listados de las fuentes solo traen título y portada.
+ * Si una obra es para adultos, solo con clasificaciones fiables: SÍ (MangaDex la clasifica como
+ * erótica o pornográfica, o la fuente la etiqueta como hentai o porno), NO (MangaDex la clasifica
+ * para todo público o sugerente) o DESCONOCIDO (no se sabe: se muestra con normalidad). Romance,
+ * ecchi, violencia o gore no la hacen +18 por sí solos.
+ */
+object AdultRating {
+    const val UNKNOWN = -1
+    const val NO = 0
+    const val YES = 1
+
+    /** Etiquetas de las fuentes que sí son de contenido sexual explícito (comparadas enteras). */
+    private val EXPLICIT = setOf("hentai", "porn", "porno", "pornographic", "pornografico", "pornografia", "smut", "erotica explicita")
+
+    fun of(mangaDexRating: String?, genres: List<String>): Int = when {
+        mangaDexRating == "erotica" || mangaDexRating == "pornographic" -> YES
+        genres.any { simple(it) in EXPLICIT } -> YES
+        mangaDexRating == "safe" || mangaDexRating == "suggestive" -> NO
+        else -> UNKNOWN
+    }
+
+    private fun simple(text: String) =
+        Normalizer.normalize(text.lowercase().trim(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+    fun label(rating: Int) = when (rating) {
+        YES -> "+18"
+        NO -> "No adulto"
+        else -> "Clasificación desconocida"
+    }
+}
+
+/**
+ * Lo que se sabe de una obra de extensión tras comprobarla: de qué país es, sus géneros, su número
+ * en MyAnimeList y su clasificación +18 ([rating], ver [AdultRating]). [adult]: sus géneros
+ * parecen de adultos (dato antiguo e impreciso: no se usa para ocultar). Los listados de las
+ * fuentes solo traen título y portada.
  */
 data class ExtMeta(
     val adult: Boolean,
     val originalLanguage: String?,
     val genres: List<String>,
     val malId: Int?,
-)
+    val rating: Int = AdultRating.UNKNOWN,
+) {
+    /** Se oculta con el botón +18 apagado. */
+    val isAdult: Boolean get() = rating == AdultRating.YES
+}
 
 @Entity(tableName = "ext_meta")
 data class ExtMetaEntity(
@@ -40,8 +78,17 @@ data class ExtMetaEntity(
     val genres: String,
     val malId: Int?,
     val checkedAt: Long,
+    /** Ver [AdultRating]. */
+    @ColumnInfo(defaultValue = "-1") val rating: Int = AdultRating.UNKNOWN,
 ) {
-    fun toMeta() = ExtMeta(adult, originalLanguage, genres.split('|').filter { it.isNotBlank() }, malId)
+    fun toMeta() = ExtMeta(
+        adult,
+        originalLanguage,
+        genres.split('|').filter { it.isNotBlank() },
+        malId,
+        // Las guardadas antes de la clasificación de tres estados: se deduce de sus etiquetas.
+        rating.takeIf { it != AdultRating.UNKNOWN } ?: AdultRating.of(null, genres.split('|')),
+    )
 }
 
 @Dao
@@ -122,14 +169,17 @@ class ExtMetaStore(
     suspend fun record(manga: Manga) {
         if (!ExtIds.isExt(manga.id) || manga.genres.isEmpty()) return
         val previous = saved(manga.id)
+        val fromGenres = AdultRating.of(null, manga.genres)
         val meta = ExtMeta(
             adult = isAdultGenres(manga.genres) || previous?.adult == true,
             originalLanguage = manga.originalLanguage ?: previous?.originalLanguage,
             genres = manga.genres,
             malId = previous?.malId ?: manga.malId,
+            // Lo que ya se sabía (p. ej. por MangaDex) no se pierde; una etiqueta explícita lo hace +18.
+            rating = if (fromGenres == AdultRating.YES) fromGenres else previous?.rating ?: AdultRating.UNKNOWN,
         )
-        // Sin país ni +18 no se guarda: así la comprobación completa (con MangaDex) aún lo averigua.
-        if (meta.originalLanguage == null && !meta.adult) return
+        // Sin país ni clasificación no se guarda: así la comprobación completa (con MangaDex) aún lo averigua.
+        if (meta.originalLanguage == null && meta.rating == AdultRating.UNKNOWN) return
         if (meta != previous) store(manga.id, meta)
     }
 
@@ -144,7 +194,7 @@ class ExtMetaStore(
         val genres = details?.genres.orEmpty()
         val origin = details?.originalLanguage ?: manga.originalLanguage
         // MangaDex sabe el país y la clasificación de casi cualquier obra, aunque no tenga capítulos
-        // en español. Solo se le pregunta si la fuente no lo dijo (para no saturarlo).
+        // en español. Solo se le pregunta si la fuente no dijo el país o los géneros (para no saturarlo).
         val md = if (origin != null && genres.isNotEmpty()) null else try {
             api.findByTitle(listOf(manga.title) + details?.altTitles.orEmpty(), maxQueries = 1)
         } catch (e: CancellationException) {
@@ -158,13 +208,17 @@ class ExtMetaStore(
             originalLanguage = origin ?: md?.manga?.originalLanguage,
             genres = genres.ifEmpty { md?.manga?.genres.orEmpty() },
             malId = md?.manga?.malId,
+            rating = AdultRating.of(md?.contentRating, genres),
         )
     }
 
     private suspend fun store(mangaId: String, meta: ExtMeta) {
         publish(mangaId, meta)
         dao.upsert(
-            ExtMetaEntity(mangaId, meta.adult, meta.originalLanguage, meta.genres.joinToString("|"), meta.malId, System.currentTimeMillis()),
+            ExtMetaEntity(
+                mangaId, meta.adult, meta.originalLanguage, meta.genres.joinToString("|"), meta.malId,
+                System.currentTimeMillis(), meta.rating,
+            ),
         )
     }
 

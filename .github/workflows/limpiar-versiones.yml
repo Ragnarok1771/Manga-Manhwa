@@ -1,7 +1,7 @@
 name: Limpiar versiones
 
-# Se lanza a mano (Actions → Limpiar versiones → Run workflow). Tras cada publicación,
-# "Compilar APK" hace lo mismo él solo.
+# Solo a mano (Actions → Limpiar versiones → Run workflow). Mientras duren las pruebas de migración,
+# "Compilar APK" ya no borra versiones al publicar.
 on:
   workflow_dispatch:
 

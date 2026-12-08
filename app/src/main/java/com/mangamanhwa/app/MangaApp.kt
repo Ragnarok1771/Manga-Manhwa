@@ -38,7 +38,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 9
+private const val DB_VERSION = 10
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -73,6 +73,7 @@ class AppContainer(context: Context) {
             AppDatabase.MIGRATION_6_7,
             AppDatabase.MIGRATION_7_8,
             AppDatabase.MIGRATION_8_9,
+            AppDatabase.MIGRATION_9_10,
         )
         .build()
 
@@ -84,7 +85,7 @@ class AppContainer(context: Context) {
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager)
     val mal = MalClient(context, httpClient)
-    val malSync = MalSync(context, mal, database, repository, ProcessScope).also { sync ->
+    val malSync = MalSync(context, mal, database, repository, ProcessScope, priorityOf = { settings.current().sourcePriority }).also { sync ->
         // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
         repository.onLibraryChanged = { ids -> sync.schedulePush(ids) }
     }
@@ -102,7 +103,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         container = AppContainer(this)
         // El filtro +18 se aplica en toda la app (búsquedas, extensiones, géneros).
         ProcessScope.launch {
-            container.settings.settings.collect { ContentPrefs.adult.value = it.adultContent }
+            container.settings.settings.collect {
+                ContentPrefs.adult.value = it.adultContent
+                ContentPrefs.showAdult.value = it.showAdult
+            }
         }
         ProcessScope.launch {
             container.settings.settings.map { it.backupFrequency }.distinctUntilChanged().collect { frequency ->

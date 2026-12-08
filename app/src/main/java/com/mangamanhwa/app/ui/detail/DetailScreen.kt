@@ -172,6 +172,9 @@ fun DetailScreen(
                         onRead = onRead,
                     )
                 }
+                if (state.suggestion != null) {
+                    item { SuggestionCard(state, onAccept = viewModel::acceptSuggestion, onDismiss = viewModel::dismissSuggestion) }
+                }
                 if (state.malConnected && state.status != null) {
                     item {
                         MalRow(state.malLink) {
@@ -256,11 +259,22 @@ fun DetailScreen(
                         modifier = Modifier.padding(16.dp),
                     )
                 }
+                availabilityText(state)?.let { text ->
+                    item {
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        )
+                    }
+                }
                 state.identity?.let { identity ->
                     item {
                         // Mismo código en todas las fuentes de la obra: al cambiar de fuente no cambia.
                         Text(
-                            "Identidad en Shiori: ${identity.code} · ${identity.refs.joinToString(" · ")}",
+                            "Identidad en Shiori: ${identity.code} · ${identity.refs.joinToString(" · ")}" +
+                                if (identity.aliases.isNotEmpty()) "\nOtros títulos guardados: ${identity.aliases.joinToString(" · ")}" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -291,7 +305,7 @@ fun DetailScreen(
             searching = state.malSearching,
             error = state.malError,
             onSearch = viewModel::malSearch,
-            onPick = { malDialog = false; viewModel.malLink(it) },
+            onPick = { entry, alias -> malDialog = false; viewModel.malLink(entry, alias) },
             onDismiss = { malDialog = false; viewModel.malDismiss() },
         )
     }

@@ -285,8 +285,10 @@ interface ProgressDao {
         com.mangamanhwa.app.data.extensions.ExtMetaEntity::class,
         com.mangamanhwa.app.data.works.WorkEntity::class,
         com.mangamanhwa.app.data.works.WorkRefEntity::class,
+        com.mangamanhwa.app.data.works.WorkTitleEntity::class,
+        com.mangamanhwa.app.data.works.SourceCheckEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -299,8 +301,30 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun malLinkDao(): com.mangamanhwa.app.data.mal.MalLinkDao
     abstract fun extMetaDao(): com.mangamanhwa.app.data.extensions.ExtMetaDao
     abstract fun workDao(): com.mangamanhwa.app.data.works.WorkDao
+    abstract fun workTitleDao(): com.mangamanhwa.app.data.works.WorkTitleDao
+    abstract fun sourceCheckDao(): com.mangamanhwa.app.data.works.SourceCheckDao
 
     companion object {
+        /**
+         * v10 (solo añade): otros títulos y alias de cada obra, lo averiguado sobre dónde leerla y la
+         * clasificación +18 de tres estados de las obras de extensiones (-1 = desconocida).
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `work_titles` (`workId` TEXT NOT NULL, `norm` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, `kind` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`workId`, `norm`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_work_titles_norm` ON `work_titles` (`norm`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `source_checks` (`workId` TEXT NOT NULL, `outcome` TEXT NOT NULL, " +
+                        "`candidate` TEXT, `candidateLast` REAL, `sourcesTried` INTEGER NOT NULL, `checkedAt` INTEGER NOT NULL, " +
+                        "`updateFailedAt` INTEGER, PRIMARY KEY(`workId`))",
+                )
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `rating` INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
         /** v9: identidad propia de cada obra (ver IdentityMigration). */
         val MIGRATION_8_9: Migration = IdentityMigration
 

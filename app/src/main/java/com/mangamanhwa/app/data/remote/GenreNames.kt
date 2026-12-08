@@ -78,4 +78,7 @@ object GenreNames {
 
     /** Devuelve el nombre en español, o null si la etiqueta no se muestra como género. */
     fun spanishOrNull(englishName: String): String? = spanish[englishName]
+
+    /** El nombre en inglés de un género en español (para comparar con fuentes en inglés). */
+    fun englishOf(spanishName: String): String? = spanish.entries.firstOrNull { it.value == spanishName }?.key
 }

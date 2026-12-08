@@ -180,7 +180,7 @@ fun HomeScreen(
                         val top = feed?.trending.orEmpty().take(10)
                         if (top.isNotEmpty()) {
                             item(key = "top10") {
-                                Section(section.label, subtitle = "Lo más seguido de lo que acaba de salir en español") {
+                                Section(section.label, subtitle = "Según MangaDex: lo más seguido de lo que acaba de salir en español") {
                                     itemsIndexed(top, key = { _, m -> m.id }) { index, manga ->
                                         TopCard(index + 1, manga, onClick = { onOpenManga(manga.id) })
                                     }
@@ -211,7 +211,8 @@ fun HomeScreen(
                     }
 
                     HomeSection.UPDATES -> item(key = "updates") {
-                        Section(section.label) {
+                        // Las extensiones no dan una lista común de novedades: lo de tus obras sale en "Nuevos capítulos".
+                        Section(section.label, subtitle = "Capítulos recién publicados en MangaDex") {
                             val updates = feed?.updates.orEmpty()
                             if (updates.isEmpty()) {
                                 item { EmptyRowText(if (feedState.loading) "Cargando…" else "Sin novedades por ahora.") }
@@ -649,7 +650,7 @@ private fun DiscoverySection(
     onOpenManga: (String) -> Unit,
 ) {
     Column(Modifier.padding(top = 20.dp)) {
-        SectionTitle("Descubrimiento inteligente", subtitle = state.selected.hint)
+        SectionTitle("Descubrimiento inteligente", subtitle = "${state.selected.hint} · con datos de MangaDex")
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

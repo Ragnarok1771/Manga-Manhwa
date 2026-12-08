@@ -28,10 +28,12 @@ eso se anota aparte y solo cuenta como verificado si se comprobó ese detalle.
 | E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | **Verificado en dispositivo** (v1.0.45): Mago Infinito se lee en vertical en automático; mangas y manhwas con su tipo correcto | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
 | 5.7 | Mezcla de cuentas de MyAnimeList: los vínculos no sabían de qué cuenta eran; al conectar otra cuenta se le enviaba el seguimiento de la anterior (hallado en la revisión del bloque 1) | Implementado y probado (simulado). En el móvil (v1.0.45): 74 vínculos de esta cuenta, 0 de otra, 0 sin cuenta; sincroniza bien. **Separación con una segunda cuenta real sin probar** (no hay otra cuenta) | v1.0.45 | `data/mal/MyAnimeList.kt`, `data/mal/MalSync.kt`, `data/backup/BackupManager.kt`, `data/local/Database.kt` (v8), `MangaApp.kt`, `ui/settings/SettingsScreen.kt` | `MalSyncTest.oldSessionAdoptsItsLinks`, `anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart`, `LibraryTest.migratesFromVersion3` (3 → 8) |
 | 5.8 | 45 obras restauradas frente a 73 vínculos con MyAnimeList | **Verificado en dispositivo** (v1.0.45): 74 vínculos, 45 de obras de la biblioteca (21 «Sin fuente»), 29 de obras quitadas, 0 no encontrados, 0 sin buscar. Coincide con la explicación | v1.0.45 | `data/mal/MalSync.kt` (`review`), `ui/settings/SettingsScreen.kt` | `MalSyncTest.reviewExplainsTheLinks` |
-| 2 | Identidad propia de las obras (base de datos v9) | Implementado y probado (simulado, 17 pruebas exigidas). **Pendiente en dispositivo** | v1.0.47 | ver «Informe del bloque 2» | `IdentityTest` (6), `MalSyncTest` (identidad y cambio de fuente), `BackupTest` (formatos 1, 2 y 3), `LibraryTest.migratesFromVersion3` |
-| UI1 | Botones del aviso de actualización desalineados («Actualizar ahora» más a la derecha; visto en la v1.0.45) | Implementado (cambio visual aparte: los tres botones en una columna, alineados a la derecha, con el mismo espacio). Pendiente en dispositivo | v1.0.47 | `ui/update/UpdateDialog.kt` | — (visual) |
-| 1, 3 | Independencia de MangaDex y MyAnimeList | Pendiente (bloque 3) | — | — | — |
-| 4 | +18 en tres estados y botón recordado | Pendiente (bloque 3) | — | — | — |
+| 2 | Identidad propia de las obras (base de datos v9) | Probado (simulado). **Verificado en dispositivo** (v1.0.47, continuidad funcional): la app abre, 45 obras con sus estados, «Revisar vínculos» con los mismos números, historial, «Continuar», descargas sin internet, modos de lectura, quitar y volver a añadir, dos sincronizaciones. **Pendiente**: comprobar en el móvil que el código «Identidad en Shiori» no cambia al cambiar de fuente | v1.0.47, v1.0.49 | ver «Informe del bloque 2» y «Comprobaciones del bloque 2» | `IdentityTest` (6), `MalSyncTest` (identidad y cambio de fuente), `BackupTest` (formatos 1, 2 y 3), `LibraryTest.migratesFromVersion3` |
+| UI1 | Botones del aviso de actualización desalineados (visto en la v1.0.45 y en la v1.0.47, que dibujaba el código de la versión instalada) | Rediseñado según la especificación: tres botones en columna, mismo ancho, texto a la izquierda, «Actualizar ahora» principal; no se mueven al descargar. Probado (simulado, con capturas a 320 dp y letra grande). Pendiente en dispositivo (se verá al pasar de la v1.0.49 a la siguiente) | v1.0.49 | `ui/update/UpdateDialog.kt` | `UpdateDialogLayoutTest` (2) |
+| R1 | Copias automáticas acumuladas (varias del mismo día) | Implementado y probado (simulado): frecuencia diaria/semanal/mensual/apagada, se conservan 3/7/14/30 automáticas, manuales y previas a migración aparte | v1.0.49 | ver «Copias de seguridad: retención» | `BackupTest.keepsOnlyTheNewestAutomaticBackups`, `backupFrequencyPeriods` |
+| 1, 3 | Independencia de MangaDex y MyAnimeList | Implementado y probado (simulado). Pendiente en dispositivo | v1.0.49 | ver «Informe del bloque 3» | ver «Informe del bloque 3» |
+| 4 | +18 en tres estados y botón recordado | Implementado y probado (simulado). Pendiente en dispositivo | v1.0.49 | ver «Informe del bloque 3» | `Block3Test`, `BackupTest.adultButtonIsRemembered`, `MalSyncTest.remembersExtensionChecks` |
+| UI2 | Filtros de la biblioteca: el orden quedaba fuera de la pantalla | Dos filas sin desplazamiento lateral. Probado (simulado, capturas a 320 dp y letra grande). Pendiente en dispositivo | v1.0.49 | `ui/library/LibraryScreen.kt` | `LibraryFiltersLayoutTest` (2) |
 
 Bloque 1 aprobado por el usuario tras probar la v1.0.45. Limitaciones que siguen anotadas: la
 comprobación del cifrado es la que hace la propia app; la restauración se probó sobre la instalación
@@ -320,12 +322,19 @@ espera: Shiori nunca borra nada en MyAnimeList).
 |---|---|---|
 | Mago Infinito se leía como manga (de derecha a izquierda) | Verificado en el móvil con la v1.0.45 (E1) | Cerrado |
 | Mieruko-chan: posible sentido de lectura incorrecto | Anotado; sin investigar | Fase posterior |
-| Dar fuente a las 21 obras «Sin fuente» | La identidad ya permite añadirles fuente sin perder nada (bloque 2). La búsqueda de proveedores es del bloque 3 | Bloque 3 |
+| Dar fuente a las 21 obras «Sin fuente» | Bloque 3: la búsqueda prueba más títulos (español de MangaDex, variantes sin paréntesis, alias) y apunta en la ficha cuándo se buscó, en cuántos proveedores y que no se encontró con seguridad. No se inventan resultados | Pendiente de probar en el móvil |
 | Optimizar el sistema de fuentes | Anotado | Fase posterior |
 | Mejoras estéticas y funciones del documento maestro | Anotado; no se empieza hasta terminar la auditoría | Fase posterior |
 | Carga lenta de algunos capítulos | Sin reproducir; falta saber la fuente y el capítulo | Por investigar cuando se repita |
 | Quitar una obra de Shiori no la quita de MyAnimeList (borrado independiente: solo Shiori, solo MyAnimeList o los dos) | Comportamiento actual a propósito. Más adelante, opciones explícitas: quitar solo de Shiori, solo de MyAnimeList o de las dos. **Nunca borrado remoto automático** | Fase posterior a los bloques de la auditoría |
 | Corregir a mano el formato de una obra (manga, manhwa, manhua) cuando los metadatos están mal | Anotado | Fase posterior a los bloques de la auditoría |
+| Descargas: abrir directamente la ficha de la obra (y sin internet), mostrar solo los capítulos descargados, mantener número y tamaño, borrar por capítulo o por obra | Aprobado; solo anotado | Fase posterior |
+| Orden de capítulos ascendente/descendente guardado por obra, y botón «Localizar capítulo actual» (desplaza y resalta sin abrir el lector; «Continuar leyendo» se queda) | Aprobado; solo anotado | Fase posterior |
+| Etiqueta «Nuevo»: dura hasta las 00:00 (hora local) del día siguiente; no desaparece al abrir, leer ni reiniciar; es distinta del número de capítulos pendientes | Aprobado; solo anotado. Hoy desaparece al ver la lista de capítulos | Fase posterior |
+| Obras sin día de publicación conocido | Anotado | Fase posterior (calendario inteligente) |
+| Vistas de la biblioteca de 2, 3 o 4 columnas y en lista (3 por defecto), en Ajustes → Apariencia y con un botón rápido; preferencia separada para Biblioteca, Explorar y Descubrir; se guarda y va en las copias | Aprobado; solo anotado | Fase posterior |
+| Calendario inteligente y avisos: pausas, temporadas, obra terminada o cancelada, traducciones nuevas, fuente encontrada para obras sin fuente; tipos y frecuencia configurables (6 h por defecto), horas de silencio, historial y enlace directo. Nunca inventar eventos | Anotado | Fase del calendario |
+| Revisar qué versiones se quedan en GitHub | El borrado automático tras cada publicación está **desactivado** mientras duren las pruebas de migración; se revisará a mano (Actions → «Limpiar versiones») | Al terminar las pruebas |
 
 ---
 
@@ -528,3 +537,221 @@ conserva).
 11. «Sincronizar ahora» dos veces: «Todo está al día», sin obras repetidas.
 12. Hacer una copia nueva (formato 3) y, si se puede, restaurarla.
 13. El aviso de actualización: los tres botones juntos y alineados a la derecha.
+
+---
+
+# Comprobaciones del bloque 2, aviso de actualización, copias y bloque 3 (v1.0.49)
+
+Base de datos **v10** (solo añade: no cambia ni borra nada de la v9). Antes de migrar se guarda la
+copia exacta de la v9 en `db-copias` (igual que en el bloque 2).
+
+## Comprobaciones del bloque 2
+
+- **Identidad visible en la ficha**: debajo de la fuente aparece «Identidad en Shiori: XXXXXXXX ·
+  referencias», con la fuente activa marcada. El código son los 8 primeros caracteres de la
+  identidad y no cambia al cambiar de fuente (`ui/detail/DetailViewModel.kt`, `DetailScreen.kt`).
+- **Prueba controlada**: `MalSyncTest.switchingSourcesKeepsTheIdentityAndProgress`,
+  `shortSourceGetsASuggestionNotASwitch` (aceptar la fuente propuesta conserva identidad, estado y
+  vínculo), `IdentityTest` (descarga anterior a la migración: el `.cbz` real se sigue leyendo).
+- **Vínculos huérfanos** (punto 7): «Revisar vínculos» separa, sin borrar ni unir nada, los de obras
+  quitadas en tres grupos: con el mismo número de MyAnimeList que una obra de la biblioteca (la misma
+  obra con otra referencia antigua: historial válido), con el mismo título pero otro número (posible
+  incoherencia, para revisar a mano) y el resto (obras quitadas de verdad). `MalSyncTest.reviewExplainsTheLinks`.
+
+## Aviso de actualización (cambio visual aparte)
+
+Tres botones en columna, del mismo ancho, con el texto a la izquierda: «Actualizar ahora» (principal),
+«Más tarde» y «Omitir esta versión» (secundarios). Mientras descarga, el primero dice «Descargando…» y
+nada se mueve. La lógica de actualización no cambia. `UpdateDialogLayoutTest` comprueba bordes,
+alturas (≥ 48 dp), separación, alineación del texto y que no se mueve, a 320 dp con letra normal y
+grande (×1,6). **Ojo**: el aviso lo dibuja la versión instalada; el diseño nuevo se verá al
+actualizar *desde* la v1.0.49.
+
+## Copias de seguridad: retención
+
+| Tipo | Archivo | Se borra sola |
+|---|---|---|
+| Automática | `shiori-auto-AAAA-MM-DD_HH-mm-ss.json` | Sí: se conservan las N más recientes (3, 7, 14 o 30; 7 por defecto) |
+| Manual («Hacer una copia ahora») | `shiori-manual-…json` | **No**; solo si el usuario la borra (con confirmación) |
+| Previa a una migración | `db-copias/manga-vN-….db` (privada) | **No**; no se restaura desde la app (ver «Recuperación») |
+| Exportada / de fuentes | `shiori-copia-…`, `shiori-fuentes-…` | No |
+| Otras (no reconocidas) | cualquier otro nombre | **Nunca** |
+
+- Frecuencia: diaria (por defecto), semanal, mensual o apagada. Como mucho una automática por día,
+  semana ISO o mes. El ajuste antiguo «cada N horas» se traduce la primera vez.
+- Antes de borrar nada, la copia nueva se vuelve a leer y se comprueba (tamaño y contenido). Solo se
+  borran automáticas de la misma carpeta.
+- Cada copia muestra tipo, fecha, tamaño, versión de Shiori y formato. La carpeta elegida (SAF) se
+  mantiene.
+- **Formato 3**: las copias de los formatos 1 y 2 se siguen restaurando (se convierten). Limitaciones:
+  una copia de formato 3 no la entiende una versión anterior a la v1.0.47 (la rechaza como «más
+  nueva»); los alias de obras (bloque 3) van en un campo nuevo que las versiones anteriores ignoran.
+- Archivos: `data/backup/BackupPolicy.kt`, `BackupManager.kt`, `AutoBackupWorker.kt`,
+  `data/SettingsRepository.kt`, `ui/settings/SettingsScreen.kt`.
+
+## Bloque 3 (tareas 4–7)
+
+### Base de datos v10 (`data/local/Database.kt`, `data/works/WorkStatus.kt`)
+
+| Tabla / columna | Para qué |
+|---|---|
+| `work_titles` (workId, norm, title, kind) | Otros títulos de cada obra: alias del usuario (USER), títulos de MyAnimeList (MAL). Van en las copias |
+| `source_checks` (workId, outcome, candidate, candidateLast, sourcesTried, checkedAt, updateFailedAt) | Resultado de la última búsqueda de fuente, la fuente propuesta (sin aplicar) y si falló la última revisión de capítulos. No va en las copias: se vuelve a averiguar |
+| `ext_meta.rating` (-1 / 0 / 1) | Clasificación +18 de tres estados de las obras de extensiones |
+
+### MangaDex sin privilegios (tareas 4–6)
+
+- **Prioridad de proveedores** (Ajustes → MyAnimeList → «Dónde buscar fuente primero»): MangaDex
+  primero (por defecto, como antes), extensiones primero o solo extensiones.
+- **Explorar**: en «Todas las fuentes», tipo, géneros y estado **ya no quitan las extensiones**.
+  MangaDex filtra en su servidor; las obras de extensiones se filtran en el móvil con lo que cada
+  fuente dice de ellas (`ui/explore/LocalFilters.kt`). Un aviso explica lo que no se puede filtrar:
+  sin géneros conocidos no salen con géneros elegidos; el estado de publicación solo se conoce si la
+  fuente lo dice. Tocar un género en Inicio abre «Todas las fuentes» (antes forzaba MangaDex).
+- **Inicio**: las filas que solo puede dar MangaDex lo dicen («Según MangaDex…», «Capítulos recién
+  publicados en MangaDex», «con datos de MangaDex»). Las extensiones no tienen una lista común de
+  novedades ni datos de popularidad: lo nuevo de tus obras de cualquier fuente sale en «Nuevos
+  capítulos de tu biblioteca». **Limitación**: no hay un Inicio alternativo sin MangaDex.
+- Sin consultas masivas: se mantienen la concurrencia limitada (8 fuentes a la vez en Explorar, unas
+  pocas al buscar fuente), los tiempos máximos por fuente y las cachés existentes. Sin repositorios
+  por defecto; las comprobaciones de firma no cambian.
+
+### Disponibilidad real y fuentes alternativas (tarea 5)
+
+- Estados en la ficha (`data/works/WorkStatus.kt` → `Availability`, `ui/detail/AvailabilityRow.kt`):
+  disponible para continuar, al día, traducción incompleta, sin capítulos en español, sin proveedor,
+  sin comprobar y error de consulta. Compara el último capítulo en español de la fuente activa con
+  hasta dónde vas (lo leído en Shiori o en MyAnimeList, lo que sea más). Ej.: 8 capítulos y vas por el
+  100 → «Traducción incompleta · su fuente llega al cap. 8; vas por el 100».
+- **«Buscar fuente»** (antes «Buscar fuente para obras sin fuente») e «Importar» revisan: obras sin
+  fuente, obras de MangaDex sin capítulos en español y **obras cuya fuente no llega a tu progreso**.
+  - Sin fuente o sin capítulos: se asigna la fuente comprobada (mismo número de MyAnimeList, o mismo
+    título sin contradecir autores ni país, y número de capítulos posible). Si la primera no llega a
+    tu progreso se sigue buscando y se queda la que más capítulos tenga.
+  - Con fuente que se queda corta: **nunca se cambia sola**. Si otra fuente comprobada tiene más
+    capítulos, la ficha la propone («Cambiar a esta fuente» con confirmación, o «Descartar»). Al
+    cambiar se conservan identidad, estado, progreso, historial y vínculos.
+  - Si la obra encontrada ya es otra de la biblioteca, no se une: queda como no encontrada.
+  - El resultado queda en la ficha: cuándo se buscó, en cuántos proveedores y que no se encontró con
+    seguridad. **No se inventan resultados.** Al terminar, Ajustes lista las obras sin fuente y las
+    que tienen una fuente con más capítulos.
+- **Las 21 obras sin fuente**: la búsqueda prueba ahora también los títulos en español de MangaDex,
+  variantes del título (sin paréntesis, lo de dentro) y los alias guardados. Si una obra no está en
+  ninguna fuente instalada, seguirá sin fuente (y la ficha lo dice).
+- Los fallos al revisar capítulos ya no se ocultan: la ficha muestra «Error de consulta».
+
+### MyAnimeList: búsqueda y vínculo a mano (tarea 6)
+
+En la ficha → MyAnimeList (`data/mal/MalSync.searchCandidates`, `ui/detail/MalLink.kt`):
+- Se puede pegar el **enlace** o escribir el **número** de MyAnimeList (también `mal:123`).
+- El texto se prueba tal cual, sin paréntesis, sin signos y lo de dentro del paréntesis; también los
+  alias guardados de la obra.
+- **Títulos en español**: si MyAnimeList no los conoce, se buscan en MangaDex (que sabe títulos en
+  español y el número de MyAnimeList de la obra). «Campo de Batalla Superhumano» → MangaDex
+  «Superhuman Battlefield» → MyAnimeList nº … («The Esper's Game»).
+- Cada candidata dice cómo se encontró («Vía MangaDex: …») y su número. **Nada se vincula solo**: el
+  usuario la elige. Se puede marcar «Guardar «…» como otro título de esta obra» (alias). Un número o
+  un enlace no se guardan como alias.
+- Al vincular se guardan también los títulos de MyAnimeList de la obra. Los alias se usan después
+  para buscar fuente y para la vinculación automática por título exacto (que ya existía; sin
+  similitudes).
+- El progreso no cambia al vincular: lo leído en Shiori se envía y los capítulos de MyAnimeList solo
+  avanzan.
+- **Limitación**: un título que sea solo un número (p. ej. «86») se toma como número de MyAnimeList;
+  basta escribir el título completo.
+
+### +18 en tres estados (punto 8)
+
+- `AdultRating` (`data/extensions/ExtMeta.kt`): **adulta** si MangaDex la clasifica como erótica o
+  pornográfica, o si la propia fuente la etiqueta como hentai, porno, pornográfico o smut (etiquetas
+  explícitas, comparadas enteras); **no adulta** si MangaDex la clasifica para todo público o
+  sugerente; **desconocida** en los demás casos. Romance, ecchi, violencia, gore o «adulto» no bastan.
+  *Decisión a confirmar*: las etiquetas explícitas de la propia fuente cuentan como clasificación
+  fiable (la decisión anterior mencionaba MangaDex y MyAnimeList).
+- Con el botón «+18» apagado se ocultan solo las adultas; **las desconocidas se ven** (puede colarse
+  alguna, como se aceptó). Las portadas no se ocultan.
+- Se aplica en Explorar (todas las fuentes y cada extensión), en la búsqueda de otras fuentes de la
+  ficha (extensiones +18 enteras, como antes) y en la búsqueda de MyAnimeList. MangaDex ya filtraba en
+  su servidor. La biblioteca y el historial no se filtran (son obras que elegiste tú).
+- El botón está **apagado en una instalación nueva y luego se recuerda** (ajuste `show_adult`, va en
+  las copias). Sin la edad confirmada no se puede encender; al quitar el permiso se apaga.
+- Los destacados de Inicio siguen siendo solo para todo público.
+- Las obras comprobadas antes de la v10 se clasifican con sus etiquetas guardadas (sin pedir nada a
+  internet).
+
+### Notificaciones de capítulos nuevos (16.2)
+
+Revisado en el código, sin cambios: la revisión usa la fuente activa de cada obra (una por obra) y
+avisa por la identidad de la obra, así que una obra con varias fuentes no avisa dos veces. Lo único
+nuevo es que un fallo de revisión se apunta (no cambia los avisos). **No hay prueba automática** de la
+notificación en sí (necesita las fuentes reales); se verificó en el móvil con El Mago Infinito.
+
+### GitHub
+
+El paso que borraba versiones antiguas tras cada publicación está **desactivado** (no se borra nada
+durante las pruebas de migración). Commits, etiquetas y versiones se conservan; la limpieza queda
+para una revisión a mano.
+
+### Archivos del bloque 3
+
+`data/works/WorkStatus.kt` (nuevo), `ui/explore/LocalFilters.kt` (nuevo),
+`ui/detail/AvailabilityRow.kt` (nuevo), `data/local/Database.kt`, `MangaApp.kt`,
+`data/MangaRepository.kt`, `data/Models.kt`, `data/SettingsRepository.kt`,
+`data/backup/BackupManager.kt`, `data/extensions/ExtMeta.kt`, `data/mal/MalSync.kt`,
+`data/mal/MyAnimeList.kt`, `data/mal/ReadingProviders.kt`, `data/remote/GenreNames.kt`,
+`ui/detail/DetailScreen.kt`, `DetailViewModel.kt`, `MalLink.kt`, `ui/explore/ExploreScreen.kt`,
+`ExploreViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/settings/SettingsScreen.kt`,
+`ui/library/LibraryScreen.kt`, `.github/workflows/android.yml`, `limpiar-versiones.yml`.
+
+## Pruebas (simuladas, Robolectric; 100 pruebas, 0 fallos, 1 omitida que necesita internet; lint sin errores)
+
+| Criterio de aceptación | Prueba |
+|---|---|
+| Identidad permanente entre proveedores | `MalSyncTest.switchingSourcesKeepsTheIdentityAndProgress`, `shortSourceGetsASuggestionNotASwitch` |
+| Biblioteca, progreso y vínculos conservados (migración v10) | `IdentityTest.migratesVersion8KeepingEverything` (8 → 10), `LibraryTest.migratesFromVersion3` (3 → 10) |
+| Cuentas de MyAnimeList separadas | `MalSyncTest.anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart` |
+| Búsqueda por títulos alternativos | `MalSyncTest.findsSpanishTitlesThroughMangaDex`, `normalizesTitlesForTheSearch` |
+| Vínculo por número o enlace | `MalSyncTest.findsByMalNumberOrLink` |
+| Proveedores sin privilegios | `MalSyncTest.prefersTheSourceThatReachesYourProgress`, `extensionsOnlyNeverUsesMangaDex`, `Block3Test.sourcePriorityDefaultsToMangaDexFirst` |
+| Disponibilidad real de capítulos | `Block3Test.availabilityStates`, `MalSyncTest.shortSourceGetsASuggestionNotASwitch` |
+| Filtros en todas las fuentes | `Block3Test.mangaDexFiltersApplyToExtensions`, `explainsWhatCannotBeFiltered` |
+| +18 de tres estados y botón recordado | `Block3Test.adultRatingIsReliableOnly`, `adultFilterHidesOnlyKnownAdultWorks`, `BackupTest.adultButtonIsRemembered`, `MalSyncTest.remembersExtensionChecks` |
+| Retención segura de copias | `BackupTest.keepsOnlyTheNewestAutomaticBackups`, `backupFrequencyPeriods`; alias en copias: `restoresNewFormatOntoExistingWorks` |
+| Aviso de actualización estable | `UpdateDialogLayoutTest` (2) |
+| Filtros de la biblioteca visibles | `LibraryFiltersLayoutTest` (2) |
+| Descargas sin internet | `IdentityTest.migratesVersion8KeepingEverything` (`.cbz` real) |
+| Sincronizaciones repetidas sin duplicados | `MalSyncTest.importsTheWholeList` |
+
+**Nada del bloque 3 está verificado en dispositivo todavía.**
+
+## Riesgos
+
+- La búsqueda de fuente revisa ahora más obras (también las que se quedan cortas): puede tardar más.
+  Sigue siendo de una en una y solo al pulsar «Importar» o «Buscar fuente».
+- El estado de disponibilidad depende de la última revisión de capítulos; si una fuente numera raro
+  (capítulos «0», especiales), puede salir «incompleta» o «al día» sin serlo.
+- Filtrar extensiones en el móvil solo es tan bueno como sus datos: obras sin géneros o sin país no se
+  pueden filtrar (el aviso lo dice).
+- La propuesta de fuente guarda la ficha de la obra propuesta; si la fuente cambia la URL, al aceptarla
+  puede fallar (se puede buscar a mano con «Buscar en otras fuentes»).
+- Las etiquetas explícitas de las fuentes como clasificación +18: decisión pendiente de confirmar.
+
+## Qué comprobar en el móvil (v1.0.49)
+
+1. Antes de actualizar, hacer una copia manual. Actualizar sin desinstalar; la app abre.
+2. Biblioteca: las mismas 45 obras; los filtros en dos filas («Todos los estados» | «Todos los
+   formatos», y debajo el orden a todo el ancho), sin tener que deslizar.
+3. **Identidad**: en una obra con varias fuentes, apuntar el código «Identidad en Shiori», cambiar de
+   fuente («Buscar en otras fuentes») y comprobar que el código es el mismo y que estado, progreso y
+   vínculo siguen.
+4. Ficha de una obra: la línea «Disponibilidad: …». En una de las que decían «8 capítulos en español»
+   y vas más avanzado: «Traducción incompleta».
+5. Ajustes → MyAnimeList → «Buscar fuente»: al terminar, la lista de obras sin fuente y de las que
+   tienen otra fuente con más capítulos; en su ficha, «Cambiar a esta fuente» o «Descartar».
+6. Vincular con MyAnimeList escribiendo «Campo de Batalla Superhumano»; y pegando un enlace de
+   MyAnimeList; y escribiendo un número.
+7. Explorar → «Todas las fuentes» con un género: salen también obras de tus extensiones y el aviso.
+8. «+18»: encenderlo, cerrar la app y volver: sigue encendido. Con él apagado no salen obras +18.
+9. Copias: Ajustes → Copia de seguridad: frecuencia, cuántas se conservan, tipo de cada copia.
+10. Notificaciones de capítulos nuevos: siguen llegando (El Mago Infinito).
+11. El aviso de actualización nuevo se verá al actualizar desde esta versión a la siguiente.

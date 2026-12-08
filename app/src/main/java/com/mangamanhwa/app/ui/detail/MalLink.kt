@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,7 +42,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.mangamanhwa.app.data.mal.MalCandidate
 import com.mangamanhwa.app.data.mal.MalEntry
+import com.mangamanhwa.app.data.mal.MalRefs
+import com.mangamanhwa.app.data.works.TitleQueries
 import com.mangamanhwa.app.data.mal.MalLinkEntity
 
 /** "MyAnimeList: vinculada con …" en la ficha; al tocarla se puede elegir otra obra. */
@@ -75,14 +79,20 @@ internal fun MalRow(link: MalLinkEntity?, onClick: () -> Unit) {
 @Composable
 internal fun MalLinkDialog(
     initialQuery: String,
-    results: List<MalEntry>?,
+    results: List<MalCandidate>?,
     searching: Boolean,
     error: String?,
     onSearch: (String) -> Unit,
-    onPick: (MalEntry) -> Unit,
+    onPick: (MalEntry, alias: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
+    // Lo último que se buscó (lo que se guardaría como alias).
+    var searched by rememberSaveable { mutableStateOf(initialQuery) }
+    var saveAlias by rememberSaveable { mutableStateOf(false) }
+    val search = { searched = query; onSearch(query) }
+    val canSaveAlias = MalRefs.parse(searched) == null && searched.trim().length >= 3 && "://" !in searched &&
+        TitleQueries.norm(searched) != TitleQueries.norm(initialQuery) && TitleQueries.norm(searched).length >= 3
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Vincular con MyAnimeList") },
@@ -92,32 +102,47 @@ internal fun MalLinkDialog(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    label = { Text("Título") },
+                    label = { Text("Título, número o enlace de MyAnimeList") },
                     trailingIcon = {
-                        IconButton(onClick = { onSearch(query) }) { Icon(Icons.Outlined.Search, contentDescription = "Buscar") }
+                        IconButton(onClick = search) { Icon(Icons.Outlined.Search, contentDescription = "Buscar") }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                    keyboardActions = KeyboardActions(onSearch = { search() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(
+                    "Vale en español, inglés o japonés. Nada se vincula solo: toca la obra correcta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (canSaveAlias && !results.isNullOrEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { saveAlias = !saveAlias }) {
+                        Checkbox(checked = saveAlias, onCheckedChange = { saveAlias = it })
+                        Text("Guardar «${searched.trim()}» como otro título de esta obra", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 Spacer(Modifier.size(8.dp))
                 when {
                     searching -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-                    results != null && results.isEmpty() -> Text("Sin resultados. Prueba con el título en inglés o japonés.")
+                    results != null && results.isEmpty() -> Text(
+                        "Sin resultados. Prueba con el título en inglés o japonés, o pega el enlace o el número de la obra en MyAnimeList.",
+                    )
                     results != null -> LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.heightIn(max = 360.dp),
                     ) {
-                        items(results, key = { it.id }) { entry ->
+                        items(results, key = { it.entry.id }) { candidate ->
+                            val entry = candidate.entry
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onPick(entry) }
+                                    .clickable { onPick(entry, searched.trim().takeIf { canSaveAlias && saveAlias }) }
                                     .padding(4.dp),
                             ) {
                                 AsyncImage(
@@ -132,12 +157,22 @@ internal fun MalLinkDialog(
                                     val extra = listOfNotNull(
                                         entry.altTitles.firstOrNull(),
                                         entry.numChapters.takeIf { it > 0 }?.let { "$it caps." },
+                                        "nº ${entry.id}",
                                     ).joinToString(" · ")
                                     if (extra.isNotEmpty()) {
                                         Text(
                                             extra,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (candidate.via.isNotEmpty()) {
+                                        Text(
+                                            candidate.via,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )

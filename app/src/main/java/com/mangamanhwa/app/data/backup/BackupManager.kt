@@ -19,6 +19,7 @@ import com.mangamanhwa.app.data.MalIds
 import com.mangamanhwa.app.data.hasReadingSource
 import com.mangamanhwa.app.data.works.WorkEntity
 import com.mangamanhwa.app.data.works.WorkRefEntity
+import com.mangamanhwa.app.data.works.WorkTitleEntity
 import com.mangamanhwa.app.data.works.WorkStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,11 @@ data class ShioriBackup(
     /** Obras de Shiori y sus referencias (desde el formato 3; antes, cada obra era el id de su fuente). */
     val works: List<WorkEntity> = emptyList(),
     val workRefs: List<WorkRefEntity> = emptyList(),
+    /**
+     * Otros títulos y alias de las obras (añadido en el formato 3 sin cambiar de número: las
+     * versiones que no lo conocen lo ignoran al restaurar).
+     */
+    val workTitles: List<WorkTitleEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -140,6 +146,7 @@ class BackupManager(
             malLinks = db.malLinkDao().all(),
             works = db.workDao().allWorks(),
             workRefs = db.workDao().allRefs(),
+            workTitles = db.workTitleDao().all(),
         )
     }
 
@@ -406,6 +413,12 @@ class BackupManager(
                 backup.malLinks.map { it.copy(mangaId = work(it.mangaId)) }
                     .mapNotNull { mergeMalLink(currentLinks[it.mangaId], it) },
             )
+            // Alias y otros títulos: se añaden los que falten (los del móvil no se tocan).
+            val titles = db.workTitleDao()
+            backup.workTitles.forEach { t ->
+                val target = ids[t.workId] ?: return@forEach
+                if (titles.of(target).none { it.norm == t.norm }) titles.upsert(t.copy(workId = target))
+            }
         }
         return "Restauradas ${backup.library.size} obras de la biblioteca, ${backup.progress.size} capítulos con progreso, " +
             "${backup.history.size} entradas del historial y ${backup.malLinks.count { it.malId > 0 }} vínculos con MyAnimeList"

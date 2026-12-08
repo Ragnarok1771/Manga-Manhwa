@@ -177,6 +177,8 @@ class BackupTest {
             other.progressDao().upsert(ChapterProgressEntity("c1", a, "1", 10, 10, true, 50, sourceId = "m1"))
             other.malLinkDao().upsert(MalLinkEntity(a, 100, "Obra A", 1, 1, malScore = 8, account = 1))
             other.malLinkDao().upsert(MalLinkEntity(c, 300, "Obra C", 12, 1, malScore = 9, account = 1))
+            // Bloque 3: un alias del usuario viaja con la copia.
+            other.workTitleDao().upsert(com.mangamanhwa.app.data.works.WorkTitleEntity(a, "obraalfa", "Obra Alfa", "USER", 1))
             BackupManager(context, other, SettingsRepository(context), manager()).build(full = true)
         } finally {
             other.close()
@@ -207,6 +209,8 @@ class BackupTest {
         val c = works.workIdOf("mal:300")!!
         assertEquals(null, db.libraryDao().get(c)!!.sourceId)
         assertEquals(12, db.malLinkDao().get(c)!!.malChaptersRead)
+        // El alias queda en la obra de este móvil, una sola vez aunque se restaure dos veces.
+        assertEquals(listOf("Obra Alfa"), db.workTitleDao().of(mine).map { it.title })
 
         val future = backups.encode(copy.copy(format = ShioriBackup.FORMAT + 1))
         try {
@@ -214,6 +218,31 @@ class BackupTest {
             fail("Una copia de una versión más nueva no se restaura")
         } catch (e: java.io.IOException) {
             assertTrue(e.message!!.contains("más nueva"))
+        }
+    }
+
+    /**
+     * Bloque 3: el botón +18 está apagado al empezar, se recuerda (y va en las copias como ajuste), y
+     * no puede encenderse sin la edad confirmada; al retirar el permiso se apaga.
+     */
+    @Test fun adultButtonIsRemembered() = runBlocking {
+        val settings = SettingsRepository(context)
+        try {
+            assertFalse(settings.current().showAdult)
+            settings.setShowAdult(true)
+            assertFalse(settings.current().showAdult)
+            settings.setAdultContent(true)
+            settings.setShowAdult(true)
+            // Otra sesión (la app reiniciada) lo lee igual.
+            assertTrue(SettingsRepository(context).current().showAdult)
+            assertTrue(settings.exportAll().containsKey("show_adult"))
+            settings.setAdultContent(false)
+            assertFalse(settings.current().showAdult)
+            assertFalse(ContentPrefs.showAdult.value)
+        } finally {
+            settings.setAdultContent(false)
+            ContentPrefs.adult.value = false
+            ContentPrefs.showAdult.value = false
         }
     }
 

@@ -1,6 +1,5 @@
 package com.mangamanhwa.app.data
 
-import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -157,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
         .allowMainThreadQueries()
         .build()
 
@@ -184,6 +183,12 @@ class IdentityTest {
         val db = openRoom("v8.db")
         try {
             val works = WorkStore(db)
+            // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
+            assertEquals(10, db.openHelper.readableDatabase.version)
+            assertEquals(0, count(db, "work_titles"))
+            assertEquals(0, count(db, "source_checks"))
+            assertEquals(-1, db.extMetaDao().get(extB)!!.rating)
+            assertEquals(com.mangamanhwa.app.data.extensions.AdultRating.UNKNOWN, db.extMetaDao().get(extB)!!.toMeta().rating)
             val ids = listOf(mdA, extA, extB, malC, extD, mdX, mdY).associateWith { works.workIdOf(it) }
             // Una obra por identificador antiguo, todas distintas (las dos «Obra A» no se unen).
             ids.values.forEach { assertTrue(it != null && WorkIds.isWork(it)) }

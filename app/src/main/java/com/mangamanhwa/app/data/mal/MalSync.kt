@@ -7,11 +7,16 @@ import com.mangamanhwa.app.data.extensions.SourceInfo
 import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
+import com.mangamanhwa.app.data.SourcePriority
 import com.mangamanhwa.app.data.MalIds
 import com.mangamanhwa.app.data.isMangaDexId
 import com.mangamanhwa.app.data.extensions.ExtIds
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.local.LibraryEntity
+import com.mangamanhwa.app.data.works.SearchOutcome
+import com.mangamanhwa.app.data.works.SourceCheckEntity
+import com.mangamanhwa.app.data.works.TitleQueries
+import com.mangamanhwa.app.data.works.WorkTitleEntity
 import com.mangamanhwa.app.ui.explore.normalizeTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +45,8 @@ data class MalSyncState(
     val autoSync: Boolean = true,
     /** Obras de la lista de MyAnimeList que no se encontraron al importar (para enseñarlas). */
     val notFound: List<String> = emptyList(),
+    /** Obras con una fuente propuesta que tiene más capítulos (se confirma en su ficha). */
+    val suggested: List<String> = emptyList(),
 )
 
 /**
@@ -58,6 +65,8 @@ class MalSync(
     private val providers: ReadingProviders = RepositoryProviders(repository),
     /** Pausa entre peticiones a MyAnimeList y MangaDex (para respetar sus límites). */
     private val spacingMs: Long = REQUEST_SPACING_MS,
+    /** Dónde se busca fuente primero (Ajustes > MyAnimeList). */
+    private val priorityOf: suspend () -> SourcePriority = { SourcePriority.MANGADEX_FIRST },
 ) {
     private val dao get() = db.malLinkDao()
     private val prefs = context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE)
@@ -113,19 +122,130 @@ class MalSync(
     /** Envía ya una obra (para las pruebas; la app usa [schedulePush]). */
     internal suspend fun pushNow(mangaId: String) = lock.withLock { push(mangaId) }
 
-    /** Vincula a mano una obra con su entrada de MyAnimeList y le envía su estado. */
-    suspend fun link(id: String, entry: MalEntry) {
+    /**
+     * Vincula a mano una obra con su entrada de MyAnimeList y le envía su estado. [alias]: texto
+     * con el que el usuario la encontró, que se guarda como otro título de la obra (para buscarla).
+     */
+    suspend fun link(id: String, entry: MalEntry, alias: String? = null) {
         val account = account()
         val workId = works.ensure(id, entry.title)
+        // El vínculo anterior (si lo había) se sustituye; lo leído en Shiori se envía a la cuenta (dirty).
         dao.upsert(MalLinkEntity(workId, entry.id, entry.title, entry.chaptersRead, System.currentTimeMillis(), dirty = true, account = account))
         // Elegida a mano: pasa a ser su número de MyAnimeList preferido.
         works.attach(workId, MalIds.of(entry.id), prefer = true)
+        val now = System.currentTimeMillis()
+        val titles = (listOf(entry.title) + entry.altTitles).filter { it.isNotBlank() }
+            .map { WorkTitleEntity(workId, TitleQueries.norm(it), it, WorkTitleEntity.MAL, now) }
+        val user = alias?.trim()?.takeIf { isAliasCandidate(it) }
+            ?.let { listOf(WorkTitleEntity(workId, TitleQueries.norm(it), it, WorkTitleEntity.USER, now)) }.orEmpty()
+        db.workTitleDao().upsertAll((titles + user).filter { it.norm.isNotEmpty() }.distinctBy { it.norm })
         runCatching { lock.withLock { push(workId) } }
     }
 
-    /** Búsqueda que ve el usuario (vincular a mano): sin obras +18 si el filtro está puesto. */
-    suspend fun search(query: String): List<MalEntry> =
-        client.search(query, nsfw = com.mangamanhwa.app.data.ContentPrefs.adultNow)
+    /**
+     * Obras de MyAnimeList para vincular a mano la obra [id]: nunca se vincula sola, el usuario
+     * elige (sin obras +18 si el botón +18 está apagado, salvo buscando por número). Entiende:
+     * - el número o el enlace de MyAnimeList ("12345", "https://myanimelist.net/manga/12345/…");
+     * - el título tal cual, sin lo que va entre paréntesis, sin signos, y lo de dentro del paréntesis;
+     * - los alias y otros títulos guardados de la obra;
+     * - títulos en español u otros idiomas a través de MangaDex (que sabe muchos títulos en español
+     *   y el número de MyAnimeList de la obra), p. ej. «Campo de Batalla Superhumano».
+     */
+    suspend fun searchCandidates(query: String, id: String? = null): List<MalCandidate> {
+        val text = query.trim()
+        if (text.isEmpty()) return emptyList()
+        val nsfw = com.mangamanhwa.app.data.ContentPrefs.adultNow
+        // Por su número: el usuario sabe cuál es, se muestra aunque sea +18.
+        MalRefs.parse(text)?.let { malId ->
+            return listOfNotNull(client.byId(malId)).map { MalCandidate(it, "Por su número en MyAnimeList ($malId)") }
+        }
+        val workId = id?.let { works.workIdOf(it) }
+        val saved = workId?.let { db.workTitleDao().of(it) }.orEmpty().map { it.title }
+        val wanted = (TitleQueries.variants(text) + saved).map(TitleQueries::norm).filter { it.isNotEmpty() }.toSet()
+
+        val exact = LinkedHashMap<Int, MalCandidate>()
+        val others = LinkedHashMap<Int, MalCandidate>()
+        fun add(entry: MalEntry, via: String) {
+            if (entry.id in exact || entry.id in others) return
+            val same = (listOf(entry.title) + entry.altTitles).any { TitleQueries.norm(it) in wanted }
+            (if (same) exact else others)[entry.id] = MalCandidate(entry, via)
+        }
+
+        // 1) MyAnimeList directamente, con las variantes del texto y los títulos guardados.
+        var searches = 0
+        for (q in (TitleQueries.variants(text) + saved).distinctBy(TitleQueries::simple)) {
+            if (searches >= MAX_LINK_SEARCHES) break
+            val found = try {
+                client.search(q, nsfw)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Sin conexión o sesión caducada: se avisa (salvo si ya hay algo que enseñar).
+                if (searches == 0) throw e else break
+            }
+            searches++
+            found.forEach { add(it, if (TitleQueries.simple(q) == TitleQueries.simple(text)) "" else "Buscando «$q»") }
+            if (exact.isNotEmpty()) break
+            delay(spacingMs)
+        }
+
+        // 2) MangaDex: de un título en español (u otro idioma) a su número o título de MyAnimeList.
+        if (exact.isEmpty()) {
+            for (md in providers.mangaDexTitles(text).take(MAX_LINK_MANGADEX)) {
+                val titles = listOf(md.manga.title) + md.manga.altTitles + md.spanishTitles
+                val matches = titles.any { TitleQueries.norm(it) in wanted }
+                val via = "Vía MangaDex: «${md.manga.title}»" + if (matches) "" else " (título parecido)"
+                val malId = md.manga.malId
+                if (malId != null) {
+                    if (malId in exact || malId in others) continue
+                    val entry = try {
+                        client.byId(malId, nsfw)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    // MangaDex dice su número: es la misma obra si el título encaja.
+                    (if (matches) exact else others)[entry.id] = MalCandidate(entry, via)
+                } else if (searches < MAX_LINK_SEARCHES + 1) {
+                    searches++
+                    val found = try {
+                        client.search(md.manga.title, nsfw)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val names = WorkMatcher.names(titles)
+                    found.filter { r -> (listOf(r.title) + r.altTitles).any { normalizeTitle(it) in names } }
+                        .forEach { if (it.id !in exact && it.id !in others) others[it.id] = MalCandidate(it, via) }
+                }
+                delay(spacingMs)
+            }
+        }
+        return exact.values.toList() + others.values.toList()
+    }
+
+    /** Un alias que merece guardarse: no es un número ni un enlace, y tiene letras. */
+    fun isAliasCandidate(text: String): Boolean =
+        text.length >= 3 && MalRefs.parse(text) == null && "://" !in text && TitleQueries.norm(text).length >= 3
+
+    /** Alias y otros títulos guardados de la obra [id]. */
+    suspend fun titlesOf(id: String): List<WorkTitleEntity> =
+        works.workIdOf(id)?.let { db.workTitleDao().of(it) }.orEmpty()
+
+    /** Guarda un alias escrito por el usuario para la obra [id] (sirve para buscarla en MyAnimeList y en las fuentes). */
+    suspend fun addAlias(id: String, title: String, fallbackTitle: String) {
+        val alias = title.trim()
+        if (!isAliasCandidate(alias)) return
+        val workId = works.workIdOf(id) ?: works.ensure(id, fallbackTitle)
+        db.workTitleDao().upsert(WorkTitleEntity(workId, TitleQueries.norm(alias), alias, WorkTitleEntity.USER, System.currentTimeMillis()))
+    }
+
+    suspend fun removeAlias(id: String, norm: String) {
+        val workId = works.workIdOf(id) ?: return
+        db.workTitleDao().delete(workId, norm)
+    }
 
     /** "Sincronizar ahora": sigue aunque se salga de la pantalla. */
     fun syncNow() {
@@ -139,7 +259,14 @@ class MalSync(
         scope.launch { runCatching { importList() } }
     }
 
-    fun clearNotFound() = _state.update { it.copy(notFound = emptyList()) }
+    fun clearNotFound() = _state.update { it.copy(notFound = emptyList(), suggested = emptyList()) }
+
+    /** Obras de la biblioteca con una fuente con más capítulos propuesta (títulos). */
+    private suspend fun suggestedTitles(): List<String> {
+        val library = db.libraryDao().getAll().associateBy { it.mangaId }
+        return db.sourceCheckDao().all().filter { it.outcome == SearchOutcome.SUGGESTED && it.candidate != null }
+            .mapNotNull { library[it.workId]?.title }.sorted()
+    }
 
     /**
      * Sincroniza toda la biblioteca. Las obras sin vincular se buscan en MyAnimeList (primero por el
@@ -322,19 +449,26 @@ class MalSync(
                     _state.update { it.copy(running = true, progress = "Leyendo tu lista de MyAnimeList…", message = null, notFound = emptyList()) }
                     var message = "No se pudo buscar."
                     var missing = emptyList<String>()
+                    var suggested = emptyList<String>()
                     try {
                         val found = findSourcesFor(client.myList(), account())
                         missing = db.libraryDao().getAll().filter { it.sourceId == null }.map { it.title }
+                        suggested = suggestedTitles()
                         message = when {
                             found == 0 && missing.isEmpty() -> "Todas tus obras tienen dónde leerse."
                             found == 0 -> "No se encontró fuente para ninguna obra nueva. Puedes buscarla a mano desde su ficha."
                             else -> "Fuente encontrada para $found ${if (found == 1) "obra" else "obras"}."
-                        } + if (missing.isNotEmpty() && found > 0) " ${missing.size} siguen sin fuente." else ""
+                        } + (if (missing.isNotEmpty() && found > 0) " ${missing.size} siguen sin fuente." else "") +
+                            if (suggested.isNotEmpty()) {
+                                " ${suggested.size} ${if (suggested.size == 1) "tiene" else "tienen"} otra fuente con más capítulos: confírmalo en su ficha."
+                            } else {
+                                ""
+                            }
                     } catch (e: Exception) {
                         if (e !is CancellationException) message = "No se pudo buscar: ${e.message}"
                         throw e
                     } finally {
-                        _state.update { it.copy(running = false, progress = null, message = message, notFound = missing) }
+                        _state.update { it.copy(running = false, progress = null, message = message, notFound = missing, suggested = suggested) }
                     }
                 }
             }
@@ -359,8 +493,14 @@ class MalSync(
     }
 
     /**
-     * Busca proveedor para las obras sin fuente y para las de MangaDex que allí no tienen capítulos
-     * en español. De una en una (las fuentes, unas pocas a la vez). Devuelve cuántas se resolvieron.
+     * Busca proveedor, una obra cada vez (las fuentes, unas pocas a la vez), para:
+     * - las obras sin fuente y las de MangaDex que allí no tienen capítulos en español: se les asigna
+     *   la fuente encontrada (comprobada: mismo número de MyAnimeList, o mismo título sin contradecir
+     *   autores ni país), mejor si llega hasta donde va el usuario;
+     * - las que tienen fuente pero no llegan a donde va el usuario (p. ej. 8 capítulos y vas por el
+     *   100): si otra fuente comprobada tiene más, se propone en su ficha; nunca se cambia sola.
+     * Solo se llama al pulsar "Importar" o "Buscar fuente": siempre busca de nuevo (el resultado se
+     * guarda para enseñarlo en la ficha). Devuelve a cuántas se les asignó fuente.
      */
     private suspend fun findSourcesFor(list: List<MalEntry>, account: Int): Int {
         val byMalId = list.associateBy { it.id }
@@ -370,30 +510,79 @@ class MalSync(
         val placeholders = links.filter { sourceOf(it) == null }
         val mangaDex = links.filter { sourceOf(it)?.let(::isMangaDexId) == true }
         val readable = if (mangaDex.isEmpty()) emptyMap() else providers.mangaDexReadable(mangaDex.mapNotNull { sourceOf(it) })
-        val broken = mangaDex.filter { readable[sourceOf(it)] == false }
-        val todo = (placeholders + broken).filter { byMalId[it.malId]?.isNovel == false }
+        val broken = mangaDex.filter { readable[sourceOf(it)] == false }.mapTo(HashSet()) { it.mangaId }
+        // Hasta dónde va el usuario: lo leído en MyAnimeList o en Shiori (lo que sea más).
+        val progress = links.associate { link ->
+            link.mangaId to maxOf(byMalId[link.malId]?.chaptersRead?.toDouble() ?: 0.0, repository.readUpTo(link.mangaId))
+        }
+        val short = links.filter { link ->
+            val entry = library.getValue(link.mangaId)
+            entry.sourceId != null && link.mangaId !in broken && entry.lastCheckedAt > 0 &&
+                (entry.latestChapter ?: 0.0) < progress.getValue(link.mangaId)
+        }
+        val todo = (placeholders + links.filter { it.mangaId in broken } + short).distinctBy { it.mangaId }
+            .filter { byMalId[it.malId]?.isNovel == false }
         if (todo.isEmpty()) return 0
+        val priority = priorityOf()
         val pool = SourcePool(providers.extensionSources())
         var found = 0
         todo.forEachIndexed { index, link ->
             val entry = byMalId.getValue(link.malId)
+            val current = library.getValue(link.mangaId)
+            val active = current.sourceId
+            // Tiene una fuente que se puede leer, aunque se quede corta: solo se propone otra.
+            val replacing = active != null && link.mangaId !in broken
             val step = "${index + 1} de ${todo.size}"
             _state.update { it.copy(progress = "Buscando dónde leer $step: ${entry.title}") }
-            val hit = try {
-                locate(entry, pool, step, allowMangaDex = sourceOf(link) == null)
+            val search = try {
+                locate(
+                    entry, pool, step, priority,
+                    allowMangaDex = active == null || !isMangaDexId(active),
+                    progress = progress.getValue(link.mangaId),
+                    exclude = active,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             }
-            // Si esa obra ya es otra de la biblioteca, no se toca: se elige a mano (moveToSource no las une).
-            if (hit != null && repository.moveToSource(link.mangaId, hit.manga, notify = false)) {
-                applyProgress(link.mangaId, hit.chapters)
-                found++
+            val hit = search?.hit
+            val tried = search?.tried ?: 0
+            when {
+                hit == null -> record(link.mangaId, if (replacing) SearchOutcome.NO_BETTER else SearchOutcome.NOT_FOUND, tried)
+                replacing -> if (hit.last > (current.latestChapter ?: 0.0)) {
+                    record(link.mangaId, SearchOutcome.SUGGESTED, tried, hit)
+                } else {
+                    record(link.mangaId, SearchOutcome.NO_BETTER, tried)
+                }
+                // Si esa obra ya es otra de la biblioteca, no se toca: se propone (moveToSource no las une).
+                repository.moveToSource(link.mangaId, hit.manga, notify = false) -> {
+                    applyProgress(link.mangaId, hit.chapters)
+                    record(link.mangaId, SearchOutcome.FOUND, tried)
+                    found++
+                }
+                else -> record(link.mangaId, SearchOutcome.NOT_FOUND, tried)
             }
             delay(spacingMs)
         }
         return found
+    }
+
+    /** Apunta el resultado de buscar fuente para la obra (lo que se ve en su ficha). */
+    private suspend fun record(workId: String, outcome: String, tried: Int, hit: Hit? = null) {
+        val dao = db.sourceCheckDao()
+        val previous = dao.get(workId)
+        dao.upsert(
+            SourceCheckEntity(
+                workId = workId,
+                outcome = outcome,
+                candidate = hit?.manga?.let(SourceCheckEntity::encode),
+                candidateLast = hit?.last,
+                sourcesTried = tried,
+                checkedAt = System.currentTimeMillis(),
+                updateFailedAt = previous?.updateFailedAt,
+            ),
+        )
     }
 
     /** Fuentes de las extensiones para buscar; las que fallan dos veces se dejan de usar. */
@@ -403,22 +592,59 @@ class MalSync(
     }
 
     /** Una obra encontrada, ya comprobada, con sus capítulos. */
-    private class Hit(val manga: Manga, val chapters: List<Chapter>)
+    private class Hit(val manga: Manga, val chapters: List<Chapter>) {
+        /** Último capítulo en español. */
+        val last: Double = chapters.mapNotNull { it.numberValue }.maxOrNull() ?: 0.0
+    }
+
+    /** La mejor obra encontrada (o ninguna) y en cuántos proveedores se buscó. */
+    private class Search(val hit: Hit?, val tried: Int)
 
     /**
-     * Dónde leer en español una obra de MyAnimeList: MangaDex si tiene capítulos (y es la misma
-     * obra: mismo número de MyAnimeList, o mismo título sin contradecirlo); si no, una extensión.
+     * Dónde leer en español una obra de MyAnimeList, por orden de [priority]: MangaDex (si tiene
+     * capítulos y es la misma obra: mismo número de MyAnimeList, o mismo título sin contradecirlo) y
+     * las extensiones. Si lo primero que aparece no llega a [progress] (hasta dónde va el usuario),
+     * se sigue buscando y se queda la que más capítulos tenga. [exclude]: su fuente actual.
      */
-    private suspend fun locate(entry: MalEntry, pool: SourcePool, step: String, allowMangaDex: Boolean): Hit? {
-        if (allowMangaDex) {
+    private suspend fun locate(
+        entry: MalEntry,
+        pool: SourcePool,
+        step: String,
+        priority: SourcePriority,
+        allowMangaDex: Boolean,
+        progress: Double = 0.0,
+        exclude: String? = null,
+    ): Search {
+        var best: Hit? = null
+        var tried = 0
+        fun consider(hit: Hit) {
+            if (hit.manga.id != exclude && (best == null || hit.last > best!!.last)) best = hit
+        }
+        fun enough() = best?.let { it.last >= progress } == true
+        suspend fun fromMangaDex() {
+            tried++
             for (candidate in mangaDexCandidates(entry)) {
+                if (candidate.id == exclude) continue
                 val chapters = providers.chapters(candidate)
-                if (!chapters.isNullOrEmpty() && plausible(entry, chapters)) return Hit(candidate, chapters)
+                if (!chapters.isNullOrEmpty() && plausible(entry, chapters)) consider(Hit(candidate, chapters))
+                if (enough()) return
             }
         }
-        val md = mangaDexMatch(entry)
-        val hit = findInExtensions(entry, md, pool, step) ?: return null
-        return Hit(withOrigin(hit.manga, entry, md), hit.chapters)
+        suspend fun fromExtensions() {
+            val md = mangaDexMatch(entry)
+            val found = findInExtensions(entry, md, pool, step, progress, exclude)
+            tried += found.tried
+            found.hit?.let { consider(Hit(withOrigin(it.manga, entry, md), it.chapters)) }
+        }
+        val mangaDex = allowMangaDex && priority != SourcePriority.EXTENSIONS_ONLY
+        if (priority == SourcePriority.EXTENSIONS_FIRST) {
+            fromExtensions()
+            if (!enough() && mangaDex) fromMangaDex()
+        } else {
+            if (mangaDex) fromMangaDex()
+            if (!enough()) fromExtensions()
+        }
+        return Search(best, tried)
     }
 
     /** Obras de MangaDex (con capítulos en español) que son esta entrada de MyAnimeList. */
@@ -454,18 +680,29 @@ class MalSync(
 
     /**
      * Busca la obra en las extensiones instaladas, con sus títulos en español (de MangaDex), en
-     * inglés y el original. Primero en las fuentes que más se usan; en las demás, solo con los dos
-     * primeros títulos. Cada candidata con el mismo título se comprueba antes de aceptarla.
+     * inglés, el original y los alias guardados. Primero en las fuentes que más se usan; en las
+     * demás, solo con los dos primeros títulos. Cada candidata con el mismo título se comprueba
+     * antes de aceptarla; si no llega a [progress], se sigue buscando una que llegue.
      */
-    private suspend fun findInExtensions(entry: MalEntry, md: MdLookup?, pool: SourcePool, step: String): Hit? {
-        if (pool.active.isEmpty()) return null
+    private suspend fun findInExtensions(
+        entry: MalEntry,
+        md: MdLookup?,
+        pool: SourcePool,
+        step: String,
+        progress: Double = 0.0,
+        exclude: String? = null,
+    ): Search {
+        if (pool.active.isEmpty()) return Search(null, 0)
         val titles = listOf(entry.title) + entry.altTitles +
             md?.let { listOf(it.manga.title) + it.manga.altTitles + it.spanishTitles }.orEmpty()
         val names = WorkMatcher.names(titles)
         val authors = entry.authors + md?.manga?.authors.orEmpty()
         val queries = (md?.spanishTitles.orEmpty().take(2) + listOfNotNull(entry.altTitles.firstOrNull(), entry.title))
-            .filter { it.isNotBlank() }.distinct().take(3)
+            .flatMap { TitleQueries.variants(it).take(2) }
+            .filter { it.isNotBlank() }.distinctBy(TitleQueries::simple).take(3)
         val tried = HashSet<String>()
+        val asked = HashSet<Long>()
+        var best: Hit? = null
         var checked = 0
         for ((chunkIndex, chunk) in pool.active.toList().chunked(SOURCES_PER_ROUND).withIndex()) {
             val chunkQueries = if (chunkIndex == 0) queries else queries.take(2)
@@ -473,6 +710,7 @@ class MalSync(
                 val sources = chunk.filter { it in pool.active }
                 if (sources.isEmpty()) break
                 _state.update { it.copy(progress = "Buscando dónde leer $step: «$query» en tus extensiones…") }
+                sources.forEach { asked += it.id }
                 val results = providers.searchSources(sources, query)
                 results.forEach { (src, items) ->
                     if (items == null) {
@@ -484,14 +722,16 @@ class MalSync(
                     }
                 }
                 val candidates = results.flatMap { (_, items) -> items.orEmpty() }
-                    .filter { WorkMatcher.sameTitle(it, names) && tried.add(it.id) }
+                    .filter { it.id != exclude && WorkMatcher.sameTitle(it, names) && tried.add(it.id) }
                 for (candidate in candidates) {
-                    if (checked++ >= MAX_CHECKED) return null
-                    verify(candidate, entry, authors)?.let { return it }
+                    if (checked++ >= MAX_CHECKED) return Search(best, asked.size)
+                    val hit = verify(candidate, entry, authors) ?: continue
+                    if (best == null || hit.last > best.last) best = hit
+                    if (hit.last >= progress) return Search(best, asked.size)
                 }
             }
         }
-        return null
+        return Search(best, asked.size)
     }
 
     /** Comprueba una obra de extensión con el mismo título: mismos autores, mismo país y con capítulos. */
@@ -652,6 +892,9 @@ class MalSync(
         private const val RETRY_NOT_FOUND_MS = 7 * 24 * 60 * 60 * 1000L
         /** Candidatas con el mismo título que se comprueban por obra (cada una son 2 peticiones). */
         private const val MAX_CHECKED = 4
+        /** Búsquedas de texto en MyAnimeList al vincular a mano (más una por título de MangaDex). */
+        private const val MAX_LINK_SEARCHES = 3
+        private const val MAX_LINK_MANGADEX = 3
 
         /** ¿Gana el estado de MyAnimeList? (ver [syncOne]). */
         fun pickRemote(
@@ -742,7 +985,9 @@ class MalSync(
             works.attach(entry.mangaId, MalIds.of(id))
             return MalLinkEntity(entry.mangaId, id, manga.title, 0, now, account = account).also { dao.upsert(it) }
         }
-        var titles = listOf(entry.title) + manga?.altTitles.orEmpty()
+        // Los alias que escribió el usuario también valen (solo para coincidencias exactas de título).
+        val aliases = db.workTitleDao().of(entry.mangaId).filter { it.kind == WorkTitleEntity.USER }.map { it.title }
+        var titles = listOf(entry.title) + aliases + manga?.altTitles.orEmpty()
         if (source != null && ExtIds.isExt(source)) {
             // Las webs en español dan el título en español: MangaDex lo conoce y sabe su número de MyAnimeList.
             repository.extMeta.saved(source)?.malId?.let { id ->
@@ -848,5 +1093,21 @@ data class ImportResult(
             append(" ${withoutSource.size} ${if (withoutSource.size == 1) "está" else "están"} «Sin fuente»: conservan su estado y progreso, y puedes buscarles fuente más tarde.")
         }
         if (novels.isNotEmpty()) append(" ${novels.size} ${if (novels.size == 1) "novela no se importó" else "novelas no se importaron"}.")
+    }
+}
+
+/** Una obra de MyAnimeList propuesta para vincular a mano; [via]: cómo se encontró ("" = buscando el texto tal cual). */
+data class MalCandidate(val entry: MalEntry, val via: String)
+
+/** El número de una obra de MyAnimeList escrito o pegado por el usuario. */
+object MalRefs {
+    private val URL = Regex("myanimelist\\.net/manga/(\\d+)", RegexOption.IGNORE_CASE)
+
+    /** "12345", "mal:12345" o "https://myanimelist.net/manga/12345/Titulo" → 12345; null si no es eso. */
+    fun parse(text: String): Int? {
+        val t = text.trim()
+        URL.find(t)?.let { return it.groupValues[1].toIntOrNull()?.takeIf { id -> id > 0 } }
+        MalIds.parse(t)?.let { return it.takeIf { id -> id > 0 } }
+        return t.takeIf { it.length in 1..9 && it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it > 0 }
     }
 }

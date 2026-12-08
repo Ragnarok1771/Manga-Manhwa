@@ -8,7 +8,6 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
 import com.mangamanhwa.app.BuildConfig
-import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.ReadingStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +59,7 @@ private data class MalMangaNode(
     @SerialName("media_type") val mediaType: String? = null,
     val authors: List<MalAuthorRef> = emptyList(),
     val genres: List<MalGenre> = emptyList(),
+    val nsfw: String? = null,
 )
 
 @Serializable
@@ -358,6 +358,21 @@ class MalClient(
             .addQueryParameter("fields", "alternative_titles,num_chapters,media_type,authors{first_name,last_name}")
             .build().toString()
         return get<MalPage>(url).data.map { it.toEntry() }
+    }
+
+    /**
+     * Una obra por su número de MyAnimeList. Si no existe, falla con "Esa obra no existe en
+     * MyAnimeList."; null si es +18 y [nsfw] es false.
+     */
+    suspend fun byId(malId: Int, nsfw: Boolean = true): MalEntry? {
+        if (malId <= 0) return null
+        val url = "$API/manga/$malId".toHttpUrl().newBuilder()
+            .addQueryParameter("fields", "alternative_titles,num_chapters,media_type,authors{first_name,last_name},nsfw")
+            .build().toString()
+        val node = get<MalMangaNode>(url)
+        // "white" = para todo público; "gray"/"black" = con contenido para adultos.
+        if (!nsfw && node.nsfw != null && node.nsfw != "white") return null
+        return MalListItem(node).toEntry()
     }
 
     /** Toda la lista de mangas del usuario. */

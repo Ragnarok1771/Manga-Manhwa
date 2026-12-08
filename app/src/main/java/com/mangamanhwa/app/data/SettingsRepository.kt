@@ -28,6 +28,10 @@ data class Settings(
     val statusOrder: List<ReadingStatus> = ReadingStatus.DEFAULT_ORDER,
     /** El usuario confirmó que tiene 18 años o más y quiere ver contenido para adultos. */
     val adultContent: Boolean = false,
+    /** Botón "+18" encendido (apagado en una instalación nueva; luego se recuerda). */
+    val showAdult: Boolean = false,
+    /** En qué orden se buscan proveedores para las obras de MyAnimeList (ver [SourcePriority]). */
+    val sourcePriority: SourcePriority = SourcePriority.MANGADEX_FIRST,
     /** Cada cuánto se hace la copia automática (por defecto, una al día). */
     val backupFrequency: com.mangamanhwa.app.data.backup.BackupFrequency = com.mangamanhwa.app.data.backup.BackupFrequency.DAILY,
     /** Cuántas copias automáticas se conservan (las manuales no se borran solas). */
@@ -51,6 +55,8 @@ class SettingsRepository(private val context: Context) {
         val showIncomplete = booleanPreferencesKey("show_incomplete")
         val statusOrder = stringPreferencesKey("status_order")
         val adultContent = booleanPreferencesKey("adult_content")
+        val showAdult = booleanPreferencesKey("show_adult")
+        val sourcePriority = stringPreferencesKey("source_priority")
         /** Ajuste antiguo («cada tantas horas»): solo se lee para elegir la frecuencia la primera vez. */
         val autoBackupHours = stringPreferencesKey("auto_backup_hours")
         val backupFrequency = stringPreferencesKey("backup_frequency")
@@ -75,6 +81,8 @@ class SettingsRepository(private val context: Context) {
         showIncomplete = this[Keys.showIncomplete] ?: false,
         statusOrder = ReadingStatus.parseOrder(this[Keys.statusOrder]),
         adultContent = this[Keys.adultContent] ?: false,
+        showAdult = (this[Keys.adultContent] ?: false) && (this[Keys.showAdult] ?: false),
+        sourcePriority = SourcePriority.from(this[Keys.sourcePriority]),
         backupFrequency = com.mangamanhwa.app.data.backup.BackupFrequency.from(
             this[Keys.backupFrequency],
             this[Keys.autoBackupHours]?.toIntOrNull(),
@@ -95,8 +103,20 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAdultContent(enabled: Boolean) {
         ContentPrefs.adult.value = enabled
         if (!enabled) ContentPrefs.showAdult.value = false
-        edit { it[Keys.adultContent] = enabled }
+        edit {
+            it[Keys.adultContent] = enabled
+            if (!enabled) it[Keys.showAdult] = false
+        }
     }
+
+    /** Botón "+18": se recuerda (solo se puede encender con la edad confirmada). */
+    suspend fun setShowAdult(enabled: Boolean) = edit {
+        val allowed = enabled && (it[Keys.adultContent] ?: false)
+        ContentPrefs.showAdult.value = allowed
+        it[Keys.showAdult] = allowed
+    }
+
+    suspend fun setSourcePriority(priority: SourcePriority) = edit { it[Keys.sourcePriority] = priority.name }
     suspend fun setBackupFrequency(frequency: com.mangamanhwa.app.data.backup.BackupFrequency) =
         edit { it[Keys.backupFrequency] = frequency.name }
     suspend fun setBackupKeep(count: Int) = edit { it[Keys.backupKeep] = count.toString() }
@@ -161,5 +181,17 @@ class SettingsRepository(private val context: Context) {
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
+    }
+}
+
+/** Dónde se busca primero una fuente para las obras de MyAnimeList. MangaDex no es obligatorio. */
+enum class SourcePriority(val label: String, val description: String) {
+    MANGADEX_FIRST("MangaDex primero", "Si MangaDex no la tiene o le faltan capítulos, se busca en tus extensiones."),
+    EXTENSIONS_FIRST("Extensiones primero", "Si tus extensiones no la tienen o les faltan capítulos, se busca en MangaDex."),
+    EXTENSIONS_ONLY("Solo extensiones", "No se usa MangaDex para buscar fuente."),
+    ;
+
+    companion object {
+        fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: MANGADEX_FIRST
     }
 }

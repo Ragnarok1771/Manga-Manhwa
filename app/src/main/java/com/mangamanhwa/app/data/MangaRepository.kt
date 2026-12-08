@@ -123,6 +123,10 @@ class MangaRepository(
     /** Busca una obra en todo MangaDex por sus títulos (aunque no tenga capítulos en español). */
     suspend fun findOnMangaDexByTitle(titles: List<String>, maxQueries: Int = 2): MdLookup? =
         api.findByTitle(titles, maxQueries)
+
+    /** Obras de todo MangaDex por título (cualquier idioma), las más relevantes primero. */
+    suspend fun lookupOnMangaDex(title: String, limit: Int = 5): List<MdLookup> =
+        if (title.isBlank()) emptyList() else api.lookup(title, limit)
     private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
     private val genreMutex = Mutex()
     private var genreCache: List<Genre>? = null
@@ -671,6 +675,8 @@ class MangaRepository(
         }
         // Lo leído según MyAnimeList se vuelve a marcar en la nueva fuente (applyProgress).
         db.malLinkDao().get(workId)?.let { db.malLinkDao().upsert(it.copy(appliedRead = 0)) }
+        // La fuente propuesta (si la había) ya no hace falta: se averigua de nuevo con la nueva.
+        db.sourceCheckDao().clearSuggestion(workId)
         runCatching { checkUpdates(listOf(workId)) }
         if (notify) onLibraryChanged?.invoke(listOf(workId))
         return true
@@ -726,7 +732,12 @@ class MangaRepository(
             val source = entry.sourceId ?: continue
             val chapters = runCatching {
                 if (ExtIds.isExt(source)) extensions.chapters(source) else api.getLatestChapters(source)
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Se apunta el fallo: la ficha dice "Error de consulta" en vez de dar por buenos datos viejos.
+                markUpdateCheck(entry.mangaId, failed = true)
             }.getOrNull() ?: continue
+            markUpdateCheck(entry.mangaId, failed = false)
             val numbers = chapters.mapNotNull { it.numberValue }.distinct()
             val latest = numbers.maxOrNull()
             val schedule = UpdateSchedule.estimate(chapters, now, zone)
@@ -757,6 +768,34 @@ class MangaRepository(
         if (ids == null) chapterCache.clear()
         return found
     }
+
+    /** Apunta si la última revisión de capítulos de la fuente activa falló. */
+    private suspend fun markUpdateCheck(workId: String, failed: Boolean) {
+        val dao = db.sourceCheckDao()
+        val at = if (failed) System.currentTimeMillis() else null
+        if (dao.setUpdateFailed(workId, at) == 0 && failed) {
+            dao.upsert(com.mangamanhwa.app.data.works.SourceCheckEntity(workId, com.mangamanhwa.app.data.works.SearchOutcome.NONE, checkedAt = 0, updateFailedAt = at))
+        }
+    }
+
+    /** Lo averiguado sobre dónde leer la obra [id] (fuente mejor propuesta, fallos de revisión). */
+    fun observeSourceCheck(id: String): Flow<com.mangamanhwa.app.data.works.SourceCheckEntity?> =
+        works.observeWorkId(id).flatMapLatest { workId ->
+            workId?.let { db.sourceCheckDao().observe(it) } ?: flowOf(null)
+        }
+
+    /** Otros títulos guardados de una obra de Shiori (alias del usuario primero). */
+    suspend fun workTitles(workId: String): List<com.mangamanhwa.app.data.works.WorkTitleEntity> = db.workTitleDao().of(workId)
+
+    /** El usuario descartó la fuente propuesta para la obra [id]. */
+    suspend fun dismissSuggestion(id: String) {
+        val workId = works.workIdOf(id) ?: return
+        db.sourceCheckDao().clearSuggestion(workId, com.mangamanhwa.app.data.works.SearchOutcome.NO_BETTER)
+    }
+
+    /** Hasta qué capítulo se ha terminado de leer en Shiori (cualquier fuente); 0 si ninguno. */
+    suspend fun readUpTo(workId: String): Double =
+        db.progressDao().completedFor(workId).mapNotNull { it.chapterNumber?.toDoubleOrNull() }.maxOrNull() ?: 0.0
 
     // ---- Progreso ----
 

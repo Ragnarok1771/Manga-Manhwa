@@ -60,7 +60,7 @@ data class ExploreState(
     val error: String? = null,
     /** El usuario confirmó su edad en Ajustes: se muestra el botón "+18". */
     val adult: Boolean = false,
-    /** Botón "+18" encendido (apagado al abrir la app). */
+    /** Botón "+18" encendido (apagado en una instalación nueva; luego se recuerda). */
     val showAdult: Boolean = false,
     /** Filtros de la fuente de extensión elegida (null si no tiene o aún no se han cargado). */
     val extFilters: FilterList? = null,
@@ -83,10 +83,6 @@ data class ExploreState(
     val adultNow: Boolean get() = adult && showAdult
 
     val visibleGenres: List<Genre> get() = if (adultNow) genres else genres.filterNot { it.adult }
-
-    /** Filtros de MangaDex distintos de los de por defecto (entonces "Todas" solo puede usar MangaDex). */
-    val hasMangaDexFilters: Boolean
-        get() = kind != ComicKind.ALL || status != PublicationStatus.ANY || selectedGenres.isNotEmpty()
 
     val sourceLabel: String
         get() = when (source) {
@@ -167,8 +163,7 @@ class ExploreViewModel(
                 val previous = _state.value
                 // Con extensiones, por defecto se busca en todas las fuentes a la vez.
                 val source = when {
-                    previous.allSources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX &&
-                        previous.selectedGenres.isEmpty() -> SOURCE_ALL
+                    previous.allSources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX -> SOURCE_ALL
                     previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
                     sources.isEmpty() && previous.source == SOURCE_ALL -> SOURCE_MANGADEX
                     else -> previous.source
@@ -192,7 +187,8 @@ class ExploreViewModel(
         ExploreRequests.genre.value = null
         _state.update {
             it.copy(
-                source = SOURCE_MANGADEX,
+                // Con extensiones, el género se busca en todas las fuentes (las extensiones se filtran en el móvil).
+                source = if (it.sources.isNotEmpty()) SOURCE_ALL else SOURCE_MANGADEX,
                 query = "",
                 kind = ComicKind.ALL,
                 status = PublicationStatus.ANY,
@@ -206,10 +202,12 @@ class ExploreViewModel(
         return true
     }
 
-    /** Botón "+18" de Explorar. */
+    /** Botón "+18" de Explorar (se recuerda al volver a abrir Shiori). */
     fun toggleAdult() {
         if (!ContentPrefs.adult.value) return
-        ContentPrefs.showAdult.value = !ContentPrefs.showAdult.value
+        val show = !ContentPrefs.showAdult.value
+        ContentPrefs.showAdult.value = show
+        viewModelScope.launch { settings.setShowAdult(show) }
     }
 
     /**
@@ -407,7 +405,8 @@ class ExploreViewModel(
     private suspend fun fetch(s: ExploreState, offset: Int, known: Set<String>): Batch = when {
         s.isExtSource -> fetchExtension(s, offset, known)
         s.source == SOURCE_ALL && s.query.isNotBlank() -> fetchAll(s) { _, _, _ -> }
-        s.source == SOURCE_ALL && s.sources.isNotEmpty() && !s.hasMangaDexFilters -> fetchAllBrowse(s, offset)
+        // Con filtros de MangaDex también se piden las extensiones: se filtran en el móvil (LocalFilters).
+        s.source == SOURCE_ALL && s.sources.isNotEmpty() -> fetchAllBrowse(s, offset)
         else -> fetchMangaDex(s, offset, known)
     }
 

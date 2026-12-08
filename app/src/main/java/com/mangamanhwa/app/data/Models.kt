@@ -188,7 +188,7 @@ object ContentPrefs {
 
     /**
      * Botón "+18" de Explorar: aunque esté permitido, el contenido para adultos solo se ve al
-     * activarlo. No se guarda: cada vez que se abre Shiori vuelve a estar apagado.
+     * activarlo. Apagado en una instalación nueva; luego se recuerda (ajuste "show_adult").
      */
     val showAdult = kotlinx.coroutines.flow.MutableStateFlow(false)
 

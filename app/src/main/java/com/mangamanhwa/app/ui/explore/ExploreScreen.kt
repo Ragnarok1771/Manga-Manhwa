@@ -43,7 +43,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,12 +66,13 @@ fun ExploreScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
-    // El tipo elegido (Manga/Manhwa/Manhua) también vale para las extensiones, si ya se sabe.
-    val items = remember(state.items, metas, state.kind) {
+    // Tipo, géneros, estado y +18 también valen para las obras de extensiones, con lo que se sabe de cada una.
+    val genreNames = remember(state.genres, state.selectedGenres) {
+        state.genres.filter { it.id in state.selectedGenres }.map { it.name }
+    }
+    val items = remember(state.items, metas, state.kind, genreNames, state.status, state.adultNow) {
         state.items.filter { m ->
-            val meta = metas[m.id]
-            val origin = m.originalLanguage ?: meta?.originalLanguage
-            state.kind == ComicKind.ALL || origin == null || origin in state.kind.languages
+            LocalFilters.keep(m, metas[m.id], state.kind, genreNames, state.status, state.adultNow)
         }
     }
     // Cada búsqueda o filtro nuevo empieza desde arriba.
@@ -131,7 +131,7 @@ fun ExploreScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // "+18": solo si se confirmó la edad en Ajustes; apagado cada vez que se abre la app.
+            // "+18": solo si se confirmó la edad en Ajustes; apagado al instalar y luego se recuerda.
             if (state.adult) item {
                 FilterChip(
                     selected = state.showAdult,
@@ -216,6 +216,20 @@ fun ExploreScreen(
             }
         }
 
+        // Lo que no se puede filtrar en las extensiones se dice (no se quitan sin avisar).
+        val localNote = if (state.source == SOURCE_ALL) {
+            LocalFilters.note(state.sources.isNotEmpty(), state.kind, state.selectedGenres.isNotEmpty(), state.status)
+        } else {
+            null
+        }
+        if (localNote != null) {
+            Text(
+                localNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
         if (state.searchingMore) {
             // Buscando en todas las fuentes: lo encontrado ya se ve y el resto va llegando.
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
