@@ -13,7 +13,6 @@ import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.mal.MalStatus
 import com.mangamanhwa.app.data.mal.MalSync
 import com.mangamanhwa.app.data.mal.ReadingProviders
-import com.mangamanhwa.app.data.extensions.AdultFilter
 import com.mangamanhwa.app.data.extensions.SourceInfo
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import kotlinx.coroutines.CoroutineScope
@@ -367,26 +366,16 @@ class MalSyncTest {
     }
 
     /**
-     * Filtro +18 con extensiones: una obra con géneros +18 se oculta con el filtro puesto; las que aún
-     * no se han clasificado se ven sin portada. Lo comprobado se guarda (sobrevive a reiniciar).
+     * Las obras de extensiones se comprueban para saber su tipo (manga/manhwa/manhua) y sus géneros;
+     * lo comprobado se guarda (sobrevive a reiniciar). No se usa para ocultar obras (+18 por obra).
      */
-    @Test fun adultFilterWorksWithExtensions() = runBlocking {
+    @Test fun remembersExtensionChecks() = runBlocking {
         val adultWork = work("ext:7:/adulta", "Adulta").copy(genres = listOf("Romance", "Ecchi"), originalLanguage = "ko")
         val safeWork = work("ext:7:/normal", "Normal").copy(genres = listOf("Acción"), originalLanguage = "ja")
         repository.extMeta.record(adultWork)
         repository.extMeta.record(safeWork)
-        val adultMeta = repository.extMeta.saved(adultWork.id)
-        val safeMeta = repository.extMeta.saved(safeWork.id)
-
-        assertEquals(false, AdultFilter.allows(adultMeta, adultNow = false))
-        assertTrue(AdultFilter.allows(adultMeta, adultNow = true))
-        assertTrue(AdultFilter.allows(safeMeta, adultNow = false))
-        // Sin clasificar: se ve, pero sin portada mientras el filtro está puesto.
-        assertTrue(AdultFilter.allows(null, adultNow = false))
-        assertTrue(AdultFilter.hidesCover("ext:7:/nueva", null, adultNow = false))
-        assertEquals(false, AdultFilter.hidesCover("ext:7:/nueva", null, adultNow = true))
-        assertEquals(false, AdultFilter.hidesCover(safeWork.id, safeMeta, adultNow = false))
-        assertEquals(false, AdultFilter.hidesCover("md1", null, adultNow = false))
+        assertEquals("ko", repository.extMeta.saved(adultWork.id)!!.originalLanguage)
+        assertEquals(listOf("Acción"), repository.extMeta.saved(safeWork.id)!!.genres)
 
         // Otra sesión (la app reiniciada) lo sabe sin volver a comprobarlo.
         val again = MangaRepository(MangaDexApi(client, json), db, repository.extensions)

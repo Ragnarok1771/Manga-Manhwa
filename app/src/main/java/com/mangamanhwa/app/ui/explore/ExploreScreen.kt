@@ -67,15 +67,12 @@ fun ExploreScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
-    val failed by viewModel.extMeta.failed.collectAsStateWithLifecycle()
-    // Con el +18 apagado, las obras de extensiones que resultan ser +18 desaparecen.
-    val items = remember(state.items, metas, state.showAdult, state.kind) {
+    // El tipo elegido (Manga/Manhwa/Manhua) también vale para las extensiones, si ya se sabe.
+    val items = remember(state.items, metas, state.kind) {
         state.items.filter { m ->
             val meta = metas[m.id]
             val origin = m.originalLanguage ?: meta?.originalLanguage
-            com.mangamanhwa.app.data.extensions.AdultFilter.allows(meta, state.showAdult) &&
-                // El tipo elegido (Manga/Manhwa/Manhua) también vale para las extensiones, si ya se sabe.
-                (state.kind == ComicKind.ALL || origin == null || origin in state.kind.languages)
+            state.kind == ComicKind.ALL || origin == null || origin in state.kind.languages
         }
     }
     // Cada búsqueda o filtro nuevo empieza desde arriba.
@@ -251,14 +248,12 @@ fun ExploreScreen(
                 items(items, key = { it.id }) { manga ->
                     val isExt = ExtIds.isExt(manga.id)
                     val meta = metas[manga.id]
-                    // Cada obra de extensión que se ve se comprueba (+18, país); al salir de la pantalla se deja.
+                    // Cada obra de extensión que se ve se comprueba (país y géneros); al salir de la pantalla se deja.
                     if (isExt && meta == null) LaunchedEffect(manga.id) { viewModel.extMeta.check(manga) }
                     MangaCoverCard(
                         title = manga.title,
                         coverUrl = manga.coverUrl,
                         badge = manga.kind ?: kindOf(meta?.originalLanguage),
-                        coverHidden = com.mangamanhwa.app.data.extensions.AdultFilter.hidesCover(manga.id, meta, state.showAdult),
-                        checking = manga.id !in failed,
                         caption = listOfNotNull(
                             state.readable[manga.id]?.let { r -> if (r.isIncomplete) "${r.label} · incompleta" else r.label },
                             state.captions[manga.id],

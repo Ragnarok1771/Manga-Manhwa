@@ -261,14 +261,10 @@ fun DetailScreen(
     }
 
     if (otherDialog) {
-        val checkedMeta by viewModel.extMeta.known.collectAsStateWithLifecycle()
-        val adultNow = com.mangamanhwa.app.data.ContentPrefs.adultNow
         OtherSourcesDialog(
             initialQuery = state.manga?.title.orEmpty(),
             inLibrary = state.status != null,
             results = state.otherSources.orEmpty(),
-            checked = checkedMeta,
-            adultAllowed = adultNow,
             searching = state.otherSearching,
             progress = state.otherProgress,
             onSearch = viewModel::searchOtherSources,

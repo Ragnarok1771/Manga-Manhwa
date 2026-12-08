@@ -40,7 +40,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.mangamanhwa.app.data.extensions.AdultFilter
 
 /**
  * Buscar la obra en las otras fuentes (extensiones instaladas y MangaDex) y pasarla a la elegida.
@@ -51,10 +50,6 @@ internal fun OtherSourcesDialog(
     initialQuery: String,
     inLibrary: Boolean,
     results: List<SourceHit>,
-    /** Obras de extensiones ya comprobadas (para el filtro +18). */
-    checked: Map<String, com.mangamanhwa.app.data.extensions.ExtMeta>,
-    /** Se está mostrando contenido +18 ahora mismo. */
-    adultAllowed: Boolean,
     searching: Boolean,
     progress: String?,
     onSearch: (String) -> Unit,
@@ -62,9 +57,7 @@ internal fun OtherSourcesDialog(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
-    // Con el filtro +18 puesto: fuera las obras +18 y, hasta comprobarlas, sin portada.
-    val visible = results.filter { AdultFilter.allows(checked[it.manga.id], adultAllowed) }
-    fun coverHidden(hit: SourceHit) = AdultFilter.hidesCover(hit.manga.id, checked[hit.manga.id], adultAllowed)
+    val visible = results
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Buscar en otras fuentes") },
@@ -115,7 +108,7 @@ internal fun OtherSourcesDialog(
                                 .padding(4.dp),
                         ) {
                             AsyncImage(
-                                model = if (coverHidden(hit)) null else hit.manga.coverUrl,
+                                model = hit.manga.coverUrl,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

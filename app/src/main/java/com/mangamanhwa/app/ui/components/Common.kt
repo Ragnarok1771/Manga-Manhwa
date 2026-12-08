@@ -49,10 +49,6 @@ fun MangaCoverCard(
     highlight: String? = null,
     /** Texto pequeño bajo la portada (p. ej. "45 caps." o "Cap. 12"). */
     caption: String? = null,
-    /** Obra aún sin comprobar con el +18 apagado: la portada no se carga hasta saber que no es +18. */
-    coverHidden: Boolean = false,
-    /** false: no se pudo comprobar (fuente caída o sin internet). */
-    checking: Boolean = true,
 ) {
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
@@ -62,28 +58,12 @@ fun MangaCoverCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
-            if (coverHidden) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.align(Alignment.Center).padding(bottom = 24.dp),
-                ) {
-                    if (checking) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Text(
-                        if (checking) "Comprobando…" else "Sin clasificar\n(portada oculta por el filtro +18)",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-            } else {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()

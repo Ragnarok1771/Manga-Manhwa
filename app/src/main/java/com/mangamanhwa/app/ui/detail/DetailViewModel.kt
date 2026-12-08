@@ -205,7 +205,7 @@ class DetailViewModel(
                         )
                     }
             }
-            // Con el filtro +18 puesto no se buscan fuentes para adultos (y cada obra se comprueba antes de enseñarla).
+            // Con el filtro +18 puesto no se buscan fuentes para adultos.
             val sources = repository.extensionSourcesByUse()
                 .filter { it.id != currentSource && (!it.adult || ContentPrefs.adultNow) }
             sources.chunked(8).forEachIndexed { index, chunk ->
@@ -215,21 +215,10 @@ class DetailViewModel(
                     items.orEmpty().take(3).map { SourceHit(it, src.name, normalizeTitle(it.title) in names) }
                 }
                 add(hits)
-                if (!ContentPrefs.adultNow) {
-                    hits.forEach { hit ->
-                        launch {
-                            repository.extensions.remember(hit.manga)
-                            runCatching { repository.extMeta.check(hit.manga) }
-                        }
-                    }
-                }
             }
             remote.update { it.copy(otherSearching = false, otherProgress = null) }
         }
     }
-
-    /** Lo comprobado de las obras de extensiones (+18), para el filtro del diálogo de otras fuentes. */
-    val extMeta get() = repository.extMeta
 
     /** Pasa esta obra a [hit] (si está en la biblioteca, con su estado, progreso y vínculo con MyAnimeList). */
     fun switchSource(hit: SourceHit) {

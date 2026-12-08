@@ -68,6 +68,8 @@ jobs:
         with:
           name: Shiori-v${{ env.VERSION_NAME }}
           path: Shiori-v*.apk
+          # El APK de cada compilación solo hace falta unos días (las versiones están en Releases).
+          retention-days: 7
 
       - name: Publicar versión
         if: github.ref == 'refs/heads/main' && env.SIGNING_KEYSTORE_PATH != ''
@@ -77,3 +79,17 @@ jobs:
           git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' > notes.txt
           gh release create "v$VERSION_NAME" "Shiori-v$VERSION_NAME.apk" \
             --title "Shiori v$VERSION_NAME" --notes-file notes.txt --target "$GITHUB_SHA"
+
+      # Solo se guardan las 3 últimas versiones (la app siempre se actualiza a la última; las
+      # anteriores quedan por si una falla). Se borra también su etiqueta; el código no se toca.
+      - name: Borrar versiones antiguas
+        if: github.ref == 'refs/heads/main' && env.SIGNING_KEYSTORE_PATH != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 200 --exclude-drafts --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+          while read -r tag; do
+            echo "Borrando $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          done

@@ -21,8 +21,8 @@ import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lo que se sabe de una obra de extensión tras comprobarla: si es +18, de qué país es, sus
- * géneros y su número en MyAnimeList. Los listados de las fuentes solo traen título y portada.
+ * Lo que se sabe de una obra de extensión tras comprobarla: de qué país es, sus géneros y su
+ * número en MyAnimeList (y si sus géneros son de adultos, solo como dato: no se filtra por obra). Los listados de las fuentes solo traen título y portada.
  */
 data class ExtMeta(
     val adult: Boolean,
@@ -65,20 +65,6 @@ fun isAdultGenres(genres: List<String>): Boolean = genres.any { genre ->
     ADULT_WORDS.any { it in g } && "young adult" !in g
 }
 
-/**
- * El filtro +18 para obras de extensiones, igual en todas las pantallas. Las fuentes no clasifican
- * sus obras, así que cada una se comprueba (géneros y clasificación de MangaDex) y, hasta saberlo,
- * se trata con prudencia: se ve el título pero no la portada.
- */
-object AdultFilter {
-    /** La obra se puede mostrar. */
-    fun allows(meta: ExtMeta?, adultNow: Boolean): Boolean = adultNow || meta?.adult != true
-
-    /** Se muestra sin portada (aún sin clasificar y con el filtro puesto). */
-    fun hidesCover(mangaId: String, meta: ExtMeta?, adultNow: Boolean): Boolean =
-        !adultNow && ExtIds.isExt(mangaId) && meta == null
-}
-
 /** La obra de MangaDex que corresponde a estos títulos (cualquiera de sus títulos coincide). */
 suspend fun MangaDexApi.findByTitle(titles: List<String>, maxQueries: Int = 2): MdLookup? {
     val names = titles.map(::normalizeTitle).filter { it.length >= 2 }.toSet()
@@ -107,11 +93,6 @@ class ExtMetaStore(
     /** Obras ya comprobadas (las que se han pedido en esta sesión). */
     val known: StateFlow<Map<String, ExtMeta>> = _known.asStateFlow()
 
-    private val _failed = MutableStateFlow<Set<String>>(emptySet())
-
-    /** Obras que no se pudieron comprobar en esta sesión. */
-    val failed: StateFlow<Set<String>> = _failed.asStateFlow()
-
     private val gate = Semaphore(MAX_PARALLEL)
     private val running = ConcurrentHashMap.newKeySet<String>()
 
@@ -126,12 +107,7 @@ class ExtMetaStore(
         if (!running.add(manga.id)) return null
         return try {
             val meta = gate.withPermit { fetch(manga) }
-            if (meta != null) {
-                store(manga.id, meta)
-                if (manga.id in _failed.value) _failed.update { it - manga.id }
-            } else {
-                _failed.update { it + manga.id }
-            }
+            if (meta != null) store(manga.id, meta)
             meta
         } finally {
             running.remove(manga.id)

@@ -135,6 +135,19 @@ class UpdateViewModel(
     fun clearMessage() = _state.update { it.copy(message = null) }
 }
 
+/**
+ * "Descargando… 42 % (2,9 de 7,0 MB)". El porcentaje se pone aparte: un "%" dentro del patrón de
+ * format() lo rompía y cerraba la app al empezar a descargar (versiones 1.0.31 a 1.0.37).
+ */
+internal fun downloadText(progress: Float, sizeBytes: Long): String {
+    val p = progress.coerceIn(0f, 1f)
+    val percent = "Descargando… ${(p * 100).toInt()} %"
+    val mb = sizeBytes / 1_048_576f
+    if (mb <= 0f) return percent
+    fun oneDecimal(value: Float) = String.format(java.util.Locale.forLanguageTag("es"), "%.1f", value)
+    return "$percent (${oneDecimal(p * mb)} de ${oneDecimal(mb)} MB)"
+}
+
 @Composable
 fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -182,14 +195,8 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                 }
                 if (downloading) {
                     Spacer(Modifier.height(12.dp))
-                    val progress = state.downloadProgress ?: 0f
-                    val mb = update.sizeBytes / 1_048_576f
                     Text(
-                        if (mb > 0f) {
-                            "Descargando… ${(progress * 100).toInt()} % (%.1f de %.1f MB)".format(progress * mb, mb)
-                        } else {
-                            "Descargando… ${(progress * 100).toInt()} %"
-                        },
+                        downloadText(state.downloadProgress ?: 0f, update.sizeBytes),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(4.dp))
