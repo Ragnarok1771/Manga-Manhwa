@@ -20,6 +20,7 @@ import com.mangamanhwa.app.data.mal.MalClient
 import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.local.ReadingTimeEntity
+import com.mangamanhwa.app.data.works.WorkStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -149,11 +150,89 @@ class BackupTest {
         db.statsDao().upsertDay(ReadingTimeEntity(1, 1_000))
         backups.restoreData(copy)
 
-        assertEquals("COMPLETED", db.libraryDao().get("m1")!!.status)
+        assertEquals("COMPLETED", db.libraryDao().get(w("m1"))!!.status)
         val p = db.progressDao().get("c1")!!
         assertEquals(5, p.lastPage)
         assertTrue(p.completed)
         assertEquals(5_000L, db.statsDao().getAllReadingTime().single().millis)
+    }
+
+    /**
+     * Prueba 14: una copia nueva (formato 3, con identidades) en un móvil donde la obra ya existe con
+     * otra identidad: se reconoce por sus referencias, sin duplicar; restaurarla dos veces no cambia
+     * nada. Una copia de una versión futura se rechaza sin tocar nada.
+     */
+    @Test fun restoresNewFormatOntoExistingWorks() = runBlocking {
+        val other = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val copy = try {
+            val ws = WorkStore(other)
+            val a = ws.ensure("m1", "Obra A")
+            ws.attach(a, "ext:7:/a", prefer = true)
+            ws.attach(a, "mal:100")
+            val c = ws.ensure("mal:300", "Obra C")
+            other.libraryDao().upsert(LibraryEntity(a, "Obra A", null, "ko", "READING", 1, 100, sourceId = "ext:7:/a"))
+            other.libraryDao().upsert(LibraryEntity(c, "Obra C", null, "ko", "COMPLETED", 1, 100))
+            other.progressDao().upsert(ChapterProgressEntity("e1", a, "1", 4, 10, false, 100, sourceId = "ext:7:/a"))
+            other.progressDao().upsert(ChapterProgressEntity("c1", a, "1", 10, 10, true, 50, sourceId = "m1"))
+            other.malLinkDao().upsert(MalLinkEntity(a, 100, "Obra A", 1, 1, malScore = 8, account = 1))
+            other.malLinkDao().upsert(MalLinkEntity(c, 300, "Obra C", 12, 1, malScore = 9, account = 1))
+            BackupManager(context, other, SettingsRepository(context), manager()).build(full = true)
+        } finally {
+            other.close()
+        }
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        val decoded = backups.decode(backups.encode(copy))
+        assertEquals(ShioriBackup.FORMAT, decoded.format)
+
+        // En este móvil "m1" ya es una obra, con otra identidad.
+        val mine = w("m1")
+        db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "PLANNED"))
+        backups.restoreData(decoded)
+        backups.restoreData(decoded)
+
+        val works = WorkStore(db)
+        assertEquals(2, db.workDao().allWorks().size)
+        assertEquals(2, db.libraryDao().getAll().size)
+        val a = db.libraryDao().get(mine)!!
+        assertEquals("READING", a.status)
+        assertEquals("ext:7:/a", a.sourceId)
+        assertEquals(mine, works.workIdOf("ext:7:/a"))
+        assertEquals(mine, works.workIdOf("mal:100"))
+        db.progressDao().get("e1")!!.let {
+            assertEquals(mine, it.mangaId); assertEquals("ext:7:/a", it.sourceId); assertEquals(4, it.lastPage)
+        }
+        assertEquals("m1", db.progressDao().get("c1")!!.sourceId)
+        db.malLinkDao().get(mine)!!.let { assertEquals(8, it.malScore); assertEquals(1, it.account) }
+        val c = works.workIdOf("mal:300")!!
+        assertEquals(null, db.libraryDao().get(c)!!.sourceId)
+        assertEquals(12, db.malLinkDao().get(c)!!.malChaptersRead)
+
+        val future = backups.encode(copy.copy(format = ShioriBackup.FORMAT + 1))
+        try {
+            backups.decode(future)
+            fail("Una copia de una versión más nueva no se restaura")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message!!.contains("más nueva"))
+        }
+    }
+
+    /** Copia antigua (formato 2, sin identidades) en un móvil que ya tiene esa obra: es la misma. */
+    @Test fun oldFormatMapsToTheExistingWork() = runBlocking {
+        val mine = w("m1")
+        db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "PLANNED"))
+        val old = """{"app":"${ShioriBackup.APP_ID}","format":2,"createdAt":1,"appVersion":"1.0.45",
+            "library":[{"mangaId":"m1","title":"m1","coverUrl":null,"originalLanguage":"ko","status":"COMPLETED","addedAt":1,"updatedAt":99}],
+            "progress":[{"chapterId":"c9","mangaId":"m1","chapterNumber":"9","lastPage":3,"totalPages":10,"completed":false,"updatedAt":5}],
+            "malLinks":[{"mangaId":"m1","malId":7,"malTitle":"m1","malChaptersRead":3,"checkedAt":1}]}"""
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        backups.restoreData(backups.decode(old))
+        assertEquals(1, db.workDao().allWorks().size)
+        assertEquals("COMPLETED", db.libraryDao().get(mine)!!.status)
+        assertEquals("m1", db.libraryDao().get(mine)!!.sourceId)
+        assertEquals(mine, db.progressDao().get("c9")!!.mangaId)
+        assertEquals("m1", db.progressDao().get("c9")!!.sourceId)
+        assertEquals(7, db.malLinkDao().get(mine)!!.malId)
+        assertEquals(mine, WorkStore(db).workIdOf("mal:7"))
     }
 
     @Test fun rejectsOtherFiles() {
@@ -181,9 +260,9 @@ class BackupTest {
         db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "READING"))
         db.libraryDao().upsert(entry(MalIds.of(42), updatedAt = 10, status = "PAUSED"))
         db.progressDao().upsert(progress("c1", page = 9, completed = true, at = 100))
-        db.historyDao().upsert(HistoryEntity("c1", "m1", "m1", null, "ko", "1", 9, 10, 100))
-        db.malLinkDao().upsert(MalLinkEntity("m1", 7, "Obra", malChaptersRead = 12, checkedAt = 5, appliedRead = 10, syncedStatus = "READING", malScore = 8))
-        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(42), 42, "Sin fuente", malChaptersRead = 30, checkedAt = 5, syncedStatus = "PAUSED", malScore = 9))
+        db.historyDao().upsert(HistoryEntity("c1", w("m1"), "m1", null, "ko", "1", 9, 10, 100))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 7, "Obra", malChaptersRead = 12, checkedAt = 5, appliedRead = 10, syncedStatus = "READING", malScore = 8))
+        db.malLinkDao().upsert(MalLinkEntity(w(MalIds.of(42)), 42, "Sin fuente", malChaptersRead = 30, checkedAt = 5, syncedStatus = "PAUSED", malScore = 9))
 
         val text = backups.encode(backups.build(full = true))
         assertFalse("La copia no debe llevar llaves", "secreto" in text)
@@ -193,17 +272,17 @@ class BackupTest {
         db.clearAllTables()
         backups.restoreData(copy)
 
-        assertEquals("READING", db.libraryDao().get("m1")!!.status)
-        assertEquals("PAUSED", db.libraryDao().get(MalIds.of(42))!!.status)
+        assertEquals("READING", db.libraryDao().get(w("m1"))!!.status)
+        assertEquals("PAUSED", db.libraryDao().get(w(MalIds.of(42)))!!.status)
         assertTrue(db.progressDao().get("c1")!!.completed)
         assertEquals(1, db.historyDao().getAll().size)
-        val link = db.malLinkDao().get("m1")!!
+        val link = db.malLinkDao().get(w("m1"))!!
         assertEquals(7, link.malId)
         assertEquals(12, link.malChaptersRead)
         assertEquals(10, link.appliedRead)
         assertEquals("READING", link.syncedStatus)
         assertEquals(8, link.malScore)
-        assertEquals(30, db.malLinkDao().get(MalIds.of(42))!!.malChaptersRead)
+        assertEquals(30, db.malLinkDao().get(w(MalIds.of(42)))!!.malChaptersRead)
         context.getSharedPreferences(MalClient.PREFS, 0).edit().clear().commit()
         Unit
     }
@@ -211,15 +290,15 @@ class BackupTest {
     /** Una copia hecha con una versión anterior (formato 1, sin MyAnimeList) se sigue restaurando. */
     @Test fun restoresOldFormatWithoutMalLinks() = runBlocking {
         val backups = BackupManager(context, db, SettingsRepository(context), manager())
-        db.malLinkDao().upsert(MalLinkEntity("m1", 7, "Obra", malChaptersRead = 12, checkedAt = 5))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 7, "Obra", malChaptersRead = 12, checkedAt = 5))
         val old = """{"app":"Shiori","format":1,"settings":{},"library":[{"mangaId":"m1","title":"m1","coverUrl":null,
             "originalLanguage":"ko","status":"READING","addedAt":1,"updatedAt":10}]}"""
         val copy = backups.decode(old)
         assertTrue(copy.malLinks.isEmpty())
         backups.restoreData(copy)
-        assertEquals("READING", db.libraryDao().get("m1")!!.status)
+        assertEquals("READING", db.libraryDao().get(w("m1"))!!.status)
         // Lo que ya había en el móvil no se toca.
-        assertEquals(12, db.malLinkDao().get("m1")!!.malChaptersRead)
+        assertEquals(12, db.malLinkDao().get(w("m1"))!!.malChaptersRead)
     }
 
     /** Al unir con lo que ya hay, nada de MyAnimeList baja ni se pierde. */
@@ -253,11 +332,15 @@ class BackupTest {
         assertEquals(null, kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(MalLinkEntity.serializer(), old).account)
     }
 
-    private fun entry(id: String, updatedAt: Long, status: String) = LibraryEntity(
-        mangaId = id, title = id, coverUrl = null, originalLanguage = "ko", status = status,
-        addedAt = 1, updatedAt = updatedAt, genres = "Acción",
+    /** La obra de Shiori de una referencia (se crea si no existe, como al leerla o guardarla). */
+    private suspend fun w(id: String): String =
+        com.mangamanhwa.app.data.works.WorkStore(db).let { it.workIdOf(id) ?: it.ensure(id, id) }
+
+    private suspend fun entry(id: String, updatedAt: Long, status: String) = LibraryEntity(
+        mangaId = w(id), title = id, coverUrl = null, originalLanguage = "ko", status = status,
+        addedAt = 1, updatedAt = updatedAt, genres = "Acción", sourceId = id.takeIf { hasReadingSource(it) },
     )
 
-    private fun progress(id: String, page: Int, completed: Boolean, at: Long) =
-        ChapterProgressEntity(id, "m1", "1", page, 10, completed, at)
+    private suspend fun progress(id: String, page: Int, completed: Boolean, at: Long) =
+        ChapterProgressEntity(id, w("m1"), "1", page, 10, completed, at, sourceId = "m1")
 }

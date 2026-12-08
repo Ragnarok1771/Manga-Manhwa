@@ -15,7 +15,10 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** Obra guardada en la biblioteca con su estado (Leyendo, Completado, ...). */
+/**
+ * Obra guardada en la biblioteca con su estado (Leyendo, Completado, ...). [mangaId] es la identidad
+ * de Shiori ("w:<uuid>", ver WorkIds); [sourceId], la fuente con la que se lee ahora (null = sin fuente).
+ */
 @Serializable
 @Entity(tableName = "library")
 data class LibraryEntity(
@@ -41,6 +44,8 @@ data class LibraryEntity(
     @ColumnInfo(defaultValue = "0") val lastCheckedAt: Long = 0,
     /** Géneros separados por "|" (para las estadísticas). */
     @ColumnInfo(defaultValue = "") val genres: String = "",
+    /** Fuente de lectura activa (identificador de la obra en MangaDex o en una extensión); null = sin fuente. */
+    val sourceId: String? = null,
 ) {
     val genreList: List<String> get() = genres.split('|').filter { it.isNotBlank() }
 }
@@ -61,6 +66,8 @@ data class HistoryEntity(
     val lastPage: Int,
     val totalPages: Int,
     val readAt: Long,
+    /** La obra en la fuente de ese capítulo ([mangaId] es la identidad de Shiori). */
+    val sourceId: String? = null,
 )
 
 /** Capítulo terminado y cuándo (la primera vez): para el mapa de actividad. */
@@ -70,6 +77,7 @@ data class ChapterReadEntity(
     @PrimaryKey val chapterId: String,
     val mangaId: String,
     val readAt: Long,
+    val sourceId: String? = null,
 )
 
 /** Tiempo de lectura por día (día = días desde 1970 en la zona horaria local). */
@@ -91,6 +99,8 @@ data class ChapterProgressEntity(
     val totalPages: Int,
     val completed: Boolean,
     val updatedAt: Long,
+    /** La obra en la fuente de ese capítulo ([mangaId] es la identidad de Shiori). */
+    val sourceId: String? = null,
 )
 
 /** Caché de cuántos capítulos en español se pueden leer de cada obra (ver Readability). */
@@ -110,6 +120,9 @@ interface HistoryDao {
 
     @Upsert
     suspend fun upsert(entity: HistoryEntity)
+
+    @Query("SELECT * FROM history WHERE chapterId = :chapterId")
+    suspend fun get(chapterId: String): HistoryEntity?
 
     @Query("DELETE FROM history WHERE chapterId = :chapterId")
     suspend fun delete(chapterId: String)
@@ -205,7 +218,7 @@ interface LibraryDao {
     suspend fun setOrigin(mangaId: String, language: String)
 
     /** Obras de extensiones marcadas como manga: se vuelven a comprobar (ver repairGuessedOrigins). */
-    @Query("UPDATE library SET originalLanguage = NULL WHERE mangaId LIKE 'ext:%' AND originalLanguage = 'ja'")
+    @Query("UPDATE library SET originalLanguage = NULL WHERE sourceId LIKE 'ext:%' AND originalLanguage = 'ja'")
     suspend fun forgetJapaneseExtOrigins(): Int
 
     /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
@@ -270,8 +283,10 @@ interface ProgressDao {
         com.mangamanhwa.app.data.download.DownloadEntity::class,
         com.mangamanhwa.app.data.mal.MalLinkEntity::class,
         com.mangamanhwa.app.data.extensions.ExtMetaEntity::class,
+        com.mangamanhwa.app.data.works.WorkEntity::class,
+        com.mangamanhwa.app.data.works.WorkRefEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -283,8 +298,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadDao(): com.mangamanhwa.app.data.download.DownloadDao
     abstract fun malLinkDao(): com.mangamanhwa.app.data.mal.MalLinkDao
     abstract fun extMetaDao(): com.mangamanhwa.app.data.extensions.ExtMetaDao
+    abstract fun workDao(): com.mangamanhwa.app.data.works.WorkDao
 
     companion object {
+        /** v9: identidad propia de cada obra (ver IdentityMigration). */
+        val MIGRATION_8_9: Migration = IdentityMigration
+
+
         /** v8: a qué cuenta de MyAnimeList pertenece cada vínculo (para no mezclar cuentas). */
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {

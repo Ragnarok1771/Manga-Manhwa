@@ -68,11 +68,14 @@ class ReaderViewModel(
             _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
             try {
                 if (chapters.isEmpty()) {
-                    val loaded = repository.manga(mangaId)
+                    // La fuente de ese capítulo (la obra pudo pasarse a otra fuente después de leerlo).
+                    val source = repository.readingRefFor(mangaId, chapterId)
+                        ?: error("Esta obra no tiene fuente de lectura.")
+                    val loaded = repository.manga(source)
                     manga = loaded
                     originalLanguage = loaded.originalLanguage
                     _state.update { it.copy(mangaTitle = loaded.title) }
-                    chapters = repository.chapters(mangaId)
+                    chapters = repository.chapters(source)
                 }
                 var chapter = chapters.firstOrNull { it.id == chapterId }
                     ?: error("No se encontró el capítulo.")
@@ -84,7 +87,7 @@ class ReaderViewModel(
                 }
                 firstOpen = false
                 val userSettings = settings.current()
-                val selected = settings.mangaReaderMode(mangaId) ?: userSettings.readerMode
+                val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
                 val pages = repository.pageUrls(chapter.id, userSettings.dataSaver)
                 val saved = repository.progress(chapter.id)
                 val start = if (saved != null && !saved.completed) saved.lastPage.coerceIn(0, pages.lastIndex) else 0
@@ -186,7 +189,16 @@ class ReaderViewModel(
 
     fun setMode(mode: ReaderMode) {
         _state.update { it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage) }
-        viewModelScope.launch { settings.setMangaReaderMode(mangaId, mode) }
+        viewModelScope.launch {
+            val workId = repository.works.ensure(manga?.id ?: mangaId, manga?.title.orEmpty())
+            settings.setMangaReaderMode(workId, mode)
+        }
+    }
+
+    /** Dónde buscar el modo elegido para esta obra: su identidad y después sus referencias. */
+    private suspend fun modeKeys(): List<String> {
+        val workId = repository.works.workIdOf(manga?.id ?: mangaId) ?: return listOf(mangaId)
+        return listOf(workId) + repository.works.refs(workId).map { it.ref } + mangaId
     }
 
     private companion object {

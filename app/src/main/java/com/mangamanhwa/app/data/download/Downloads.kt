@@ -32,6 +32,7 @@ import com.mangamanhwa.app.data.remote.Chapters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okio.Buffer
@@ -69,14 +70,19 @@ data class DownloadEntity(
     val bytes: Long = 0,
     val error: String? = null,
     val createdAt: Long,
+    /** La obra en la fuente del capítulo ([mangaId] es la identidad de Shiori). Da también su carpeta. */
+    val sourceId: String? = null,
 ) {
     val downloadState: DownloadState get() = DownloadState.entries.firstOrNull { it.name == state } ?: DownloadState.FAILED
 
     val progress: Float get() = if (pageCount > 0) pagesDone.toFloat() / pageCount else 0f
 
+    /** La obra en su fuente (las filas de antes de la identidad propia no tienen [sourceId]). */
+    val source: String get() = sourceId ?: mangaId
+
     fun toChapter() = Chapter(
         id = chapterId,
-        mangaId = mangaId,
+        mangaId = source,
         number = chapterNumber,
         volume = chapterVolume,
         title = chapterTitle,
@@ -87,7 +93,7 @@ data class DownloadEntity(
     )
 
     fun toManga() = Manga(
-        id = mangaId,
+        id = source,
         title = mangaTitle,
         coverUrl = coverUrl,
         description = "",
@@ -109,6 +115,9 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE mangaId = :mangaId")
     suspend fun forManga(mangaId: String): List<DownloadEntity>
+
+    @Query("SELECT * FROM downloads WHERE sourceId = :sourceId")
+    suspend fun forSource(sourceId: String): List<DownloadEntity>
 
     @Query("SELECT * FROM downloads WHERE chapterId = :chapterId")
     suspend fun get(chapterId: String): DownloadEntity?
@@ -142,17 +151,23 @@ interface DownloadDao {
  * Descargas de capítulos para leer sin conexión. Se guardan en la carpeta privada de la app
  * (nadie más las ve y se borran al desinstalarla), un archivo comprimido por capítulo.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DownloadManager(private val context: Context, private val db: AppDatabase) {
     private val dao get() = db.downloadDao()
+    private val works = com.mangamanhwa.app.data.works.WorkStore(db)
     private val root = File(context.filesDir, "downloads")
 
     fun observeAll(): Flow<List<DownloadEntity>> = dao.observeAll()
 
-    fun observeManga(mangaId: String): Flow<List<DownloadEntity>> = dao.observeManga(mangaId)
+    /** Descargas de la obra [id] (identidad o referencia), de cualquiera de sus fuentes. */
+    fun observeManga(id: String): Flow<List<DownloadEntity>> = works.observeWorkId(id).flatMapLatest { workId ->
+        workId?.let { dao.observeManga(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }
 
     /** Pone en cola los capítulos que aún no están descargados ni en cola. */
     suspend fun enqueue(manga: Manga, chapters: List<Chapter>) {
         if (chapters.isEmpty()) return
+        val workId = works.ensure(manga.id, manga.title, manga.coverUrl, manga.originalLanguage)
         val existing = dao.get(chapters.map { it.id }).associateBy { it.chapterId }
         val now = System.currentTimeMillis()
         // Se descargan en orden de lectura (del primero al último).
@@ -162,7 +177,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
             if (old != null && old.downloadState != DownloadState.FAILED) return@mapIndexedNotNull null
             DownloadEntity(
                 chapterId = c.id,
-                mangaId = manga.id,
+                mangaId = workId,
+                sourceId = c.mangaId,
                 mangaTitle = manga.title,
                 coverUrl = manga.coverUrl,
                 originalLanguage = manga.originalLanguage,
@@ -194,11 +210,11 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         dao.delete(chapterIds)
         withContext(Dispatchers.IO) {
             rows.forEach { row ->
-                val file = fileFor(row.mangaId, row.chapterId)
+                val file = fileFor(row)
                 forgetCachedPages(file)
                 file.delete()
             }
-            rows.map { it.mangaId }.distinct().forEach { id -> mangaDir(id).takeIf { it.list().isNullOrEmpty() }?.delete() }
+            rows.map { it.source }.distinct().forEach { id -> mangaDir(id).takeIf { it.list().isNullOrEmpty() }?.delete() }
         }
     }
 
@@ -219,19 +235,24 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         withContext(Dispatchers.IO) { root.deleteRecursively() }
     }
 
-    /** Capítulos descargados de una obra (para leerla sin internet). */
+    /** Filas de la obra [id]: de una fuente si es una referencia, de todas si es una identidad de Shiori. */
+    private suspend fun rowsOf(id: String): List<DownloadEntity> =
+        if (com.mangamanhwa.app.data.works.WorkIds.isWork(id)) dao.forManga(id)
+        else dao.forSource(id) + dao.forManga(id).filter { it.sourceId == null }
+
+    /** Capítulos descargados de una obra en una fuente (para leerla sin internet). */
     suspend fun downloadedChapters(mangaId: String): List<Chapter> =
-        dao.forManga(mangaId).filter { it.downloadState == DownloadState.DONE }
+        rowsOf(mangaId).filter { it.downloadState == DownloadState.DONE }
             .map { it.toChapter() }
             .sortedWith(Chapters.descending)
 
     /** Datos básicos de una obra con descargas (sin internet). */
-    suspend fun downloadedManga(mangaId: String): Manga? = dao.forManga(mangaId).firstOrNull()?.toManga()
+    suspend fun downloadedManga(mangaId: String): Manga? = rowsOf(mangaId).firstOrNull()?.toManga()
 
     /** Páginas de un capítulo descargado, o null si no lo está (o se borró su archivo). */
     suspend fun localPages(chapterId: String): List<String>? {
         val row = dao.get(chapterId)?.takeIf { it.downloadState == DownloadState.DONE } ?: return null
-        val file = fileFor(row.mangaId, row.chapterId)
+        val file = fileFor(row)
         return withContext(Dispatchers.IO) {
             if (!file.exists()) return@withContext null
             runCatching {
@@ -247,6 +268,12 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
 
     internal fun fileFor(mangaId: String, chapterId: String) = File(mangaDir(mangaId), "${hash(chapterId)}.cbz")
 
+    /**
+     * Archivo de un capítulo descargado. La carpeta sale del identificador de la obra en su fuente,
+     * igual que antes de la identidad propia: los archivos ya descargados no se mueven.
+     */
+    internal fun fileFor(row: DownloadEntity) = fileFor(row.source, row.chapterId)
+
     /** Descarga un capítulo de la cola. Devuelve false si se canceló mientras tanto. */
     internal suspend fun download(row: DownloadEntity, isStopped: () -> Boolean): Boolean {
         val container = context.appContainer
@@ -254,7 +281,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         val urls = container.repository.remotePageUrls(row.chapterId, dataSaver)
         if (urls.isEmpty()) throw IOException("El capítulo no tiene páginas.")
         dao.setState(row.chapterId, DownloadState.RUNNING.name, 0, urls.size, null)
-        val target = fileFor(row.mangaId, row.chapterId)
+        val target = fileFor(row)
         val partial = File(target.parentFile, target.name + ".part")
         withContext(Dispatchers.IO) {
             target.parentFile?.mkdirs()
@@ -313,7 +340,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         val all = dao.all()
         // Tras restaurar una copia en otro móvil quedan filas "descargadas" sin su archivo: se quitan.
         val missing = withContext(Dispatchers.IO) {
-            all.filter { it.downloadState == DownloadState.DONE && !fileFor(it.mangaId, it.chapterId).exists() }
+            all.filter { it.downloadState == DownloadState.DONE && !fileFor(it).exists() }
         }
         if (missing.isNotEmpty()) missing.map { it.chapterId }.chunked(500).forEach { dao.delete(it) }
         if (all.any { it.downloadState == DownloadState.QUEUED || it.downloadState == DownloadState.RUNNING }) {

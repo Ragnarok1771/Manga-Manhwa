@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.SettingsRepository
-import com.mangamanhwa.app.data.MalIds
 import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.HistoryEntity
@@ -47,7 +46,7 @@ data class LibraryItem(
     val status: ReadingStatus get() = ReadingStatus.from(entry.status)
 
     /** Viene de MyAnimeList y aún no tiene dónde leerse. */
-    val withoutSource: Boolean get() = MalIds.isMal(entry.mangaId)
+    val withoutSource: Boolean get() = entry.sourceId == null
 
     /** "Cap. 12 · Pág. 5/30", "Cap. 12 · Leído", "Cap. 40 · MyAnimeList" o "Sin empezar". */
     val progressText: String

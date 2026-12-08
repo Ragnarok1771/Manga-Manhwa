@@ -127,13 +127,24 @@ class MalSyncTest {
         context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    /** La obra de Shiori de una referencia ("m1", "ext:…", "mal:…"); se crea si no existe. */
+    private suspend fun w(id: String): String = repository.works.workIdOf(id) ?: repository.works.ensure(id, id)
+
+    /** La obra de la biblioteca a la que pertenece esa referencia. */
+    private suspend fun lib(id: String): LibraryEntity? = db.libraryDao().get(w(id))
+
+    /** Guarda en la biblioteca una obra dada por su referencia (como hace la app). */
+    private suspend fun put(e: LibraryEntity) =
+        db.libraryDao().upsert(e.copy(mangaId = w(e.mangaId), sourceId = e.mangaId.takeIf { hasReadingSource(it) }))
+
     private suspend fun addToLibrary(id: String, title: String, status: ReadingStatus, updatedAt: Long) {
-        db.libraryDao().upsert(LibraryEntity(id, title, null, "ko", status.name, 1, updatedAt))
+        put(LibraryEntity(id, title, null, "ko", status.name, 1, updatedAt))
     }
 
     private suspend fun completed(mangaId: String, vararg numbers: String) {
+        val work = w(mangaId)
         db.progressDao().upsertAll(
-            numbers.map { ChapterProgressEntity("$mangaId-$it", mangaId, it, 9, 10, true, 1) },
+            numbers.map { ChapterProgressEntity("$mangaId-$it", work, it, 9, 10, true, 1, sourceId = mangaId) },
         )
     }
 
@@ -171,10 +182,10 @@ class MalSyncTest {
     @Test fun sendsShioriProgress() = runBlocking {
         addToLibrary("m1", "Obra", ReadingStatus.READING, System.currentTimeMillis())
         completed("m1", "1", "2", "3.5")
-        db.malLinkDao().upsert(MalLinkEntity("m1", 100, "Obra", 0, System.currentTimeMillis()))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 0, System.currentTimeMillis()))
         assertEquals(1, sync.syncAll())
         assertEquals(listOf("100 status=reading&num_chapters_read=3"), patches.toList())
-        assertEquals(3, db.malLinkDao().get("m1")!!.malChaptersRead)
+        assertEquals(3, db.malLinkDao().get(w("m1"))!!.malChaptersRead)
         // La segunda vez ya está al día: no se envía nada.
         myList = """{"data":[{"node":{"id":100,"title":"Obra"},"list_status":{"status":"reading","num_chapters_read":3,"updated_at":"2000-01-01T00:00:00+00:00"}}]}"""
         patches.clear()
@@ -188,20 +199,20 @@ class MalSyncTest {
      */
     @Test fun appliesNewerMalChanges() = runBlocking {
         addToLibrary("m2", "Otra", ReadingStatus.PAUSED, 1)
-        db.malLinkDao().upsert(MalLinkEntity("m2", 200, "Otra", 0, 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("m2"), 200, "Otra", 0, 1))
         myList = """{"data":[{"node":{"id":200,"title":"Otra"},"list_status":{"status":"completed","num_chapters_read":20,"updated_at":"2030-01-01T00:00:00+00:00"}}]}"""
         assertEquals(1, sync.syncAll())
         assertTrue(patches.isEmpty())
-        assertEquals(ReadingStatus.COMPLETED.name, db.libraryDao().get("m2")!!.status)
+        assertEquals(ReadingStatus.COMPLETED.name, lib("m2")!!.status)
 
         val list = chapters("m2", 25)
         sync.applyProgress("m2", list)
-        val read = db.progressDao().completedFor("m2").map { it.chapterNumber!!.toInt() }.sorted()
+        val read = db.progressDao().completedFor(w("m2")).map { it.chapterNumber!!.toInt() }.sorted()
         assertEquals((1..20).toList(), read)
 
         repository.setChaptersRead(listOf(list[4]), read = false)
         sync.applyProgress("m2", list)
-        assertEquals(19, db.progressDao().completedFor("m2").size)
+        assertEquals(19, db.progressDao().completedFor(w("m2")).size)
     }
 
     /** Sin vínculo: se busca por título y vale el título en inglés que da MyAnimeList. */
@@ -209,7 +220,7 @@ class MalSyncTest {
         addToLibrary("ext:1:x", "My Bias Gets on the Last Train", ReadingStatus.PLANNED, System.currentTimeMillis())
         searchResult = """{"data":[{"node":{"id":300,"title":"Oshi ga Shuuden ni Noru","alternative_titles":{"en":"My bias gets on the last train","synonyms":[]}}}]}"""
         sync.syncAll()
-        val link = db.malLinkDao().get("ext:1:x")!!
+        val link = db.malLinkDao().get(w("ext:1:x"))!!
         assertEquals(300, link.malId)
         assertEquals(listOf("300 status=plan_to_read"), patches.toList())
     }
@@ -227,26 +238,113 @@ class MalSyncTest {
 
     /** Cambiar de fuente conserva el estado, la fecha de alta y el vínculo con MyAnimeList. */
     @Test fun movesToAnotherSource() = runBlocking {
-        db.libraryDao().upsert(LibraryEntity("md1", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
-        db.malLinkDao().upsert(MalLinkEntity("md1", 400, "Player", 3, 1, syncedStatus = "PAUSED"))
+        put(LibraryEntity("md1", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
+        db.malLinkDao().upsert(MalLinkEntity(w("md1"), 400, "Player", 3, 1, syncedStatus = "PAUSED"))
         val target = Manga("ext:7:/player", "Player", null, "", null, null, null, emptyList(), emptyList(), sourceName = "Fuente")
-        repository.moveToSource("md1", target)
-        assertEquals(null, db.libraryDao().get("md1"))
-        val moved = db.libraryDao().get("ext:7:/player")!!
+        val before = w("md1")
+        assertTrue(repository.moveToSource("md1", target))
+        // La misma obra (misma identidad), ahora con la otra fuente; la anterior queda como referencia.
+        val moved = lib("ext:7:/player")!!
+        assertEquals(before, moved.mangaId)
+        assertEquals(before, w("md1"))
+        assertEquals("ext:7:/player", moved.sourceId)
         assertEquals(ReadingStatus.PAUSED.name, moved.status)
         assertEquals(5L, moved.addedAt)
-        assertEquals(null, db.malLinkDao().get("md1"))
-        assertEquals(400, db.malLinkDao().get("ext:7:/player")!!.malId)
+        assertEquals(400, db.malLinkDao().get(before)!!.malId)
+        assertEquals(1, db.libraryDao().getAll().size)
+    }
+
+    /**
+     * Pruebas 10 y 11: varias fuentes en una misma identidad. Al cambiar de fuente (y volver) la obra
+     * es la misma, conserva estado, valoración y vínculo, y lo leído en la fuente anterior sigue
+     * guardado con su página exacta y su fuente (se puede abrir). Sin la lista de capítulos de la nueva
+     * fuente no se marca nada como leído.
+     */
+    @Test fun switchingSourcesKeepsTheIdentityAndProgress() = runBlocking {
+        put(LibraryEntity("md1", "Player", null, "ko", ReadingStatus.READING.name, 5, 10))
+        val workId = w("md1")
+        completed("md1", "1", "2")
+        db.progressDao().upsert(ChapterProgressEntity("md1-3", workId, "3", 6, 20, false, 2, sourceId = "md1"))
+        db.malLinkDao().upsert(MalLinkEntity(workId, 400, "Player", 2, 1, malScore = 9, account = 1))
+        repository.works.attach(workId, "mal:400") // como al vincular (MalSync.link)
+        val ext = Manga("ext:7:/player", "Player", null, "", null, null, null, emptyList(), emptyList(), sourceName = "Fuente")
+
+        assertTrue(repository.moveToSource(workId, ext))
+        assertEquals(workId, w("ext:7:/player"))
+        assertEquals("ext:7:/player", repository.readingRef(workId))
+        // Lo leído en MangaDex: misma obra, su fuente, su página. Se abre en MangaDex.
+        val partial = db.progressDao().get("md1-3")!!
+        assertEquals(workId, partial.mangaId)
+        assertEquals("md1", partial.sourceId)
+        assertEquals(6, partial.lastPage)
+        assertEquals(false, partial.completed)
+        assertEquals("md1", repository.readingRefFor(workId, "md1-3"))
+        // La extensión no está instalada (no hay lista de capítulos): nada se marca solo.
+        assertEquals(setOf("md1-1", "md1-2"), db.progressDao().completedFor(workId).map { it.chapterId }.toSet())
+        // Vuelta a MangaDex: la misma obra otra vez, sin duplicados.
+        assertTrue(repository.moveToSource("ext:7:/player", work("md1", "Player")))
+        assertEquals("md1", lib("md1")!!.sourceId)
+        assertEquals(workId, w("ext:7:/player"))
+        assertEquals(ReadingStatus.READING.name, lib("md1")!!.status)
+        assertEquals(1, db.libraryDao().getAll().size)
+        assertEquals(1, db.workDao().allWorks().size)
+        assertEquals(setOf("md1", "ext:7:/player", "mal:400"), repository.works.refs(workId).map { it.ref }.toSet())
+        db.malLinkDao().get(workId)!!.let { assertEquals(400, it.malId); assertEquals(9, it.malScore); assertEquals(1, it.account) }
+    }
+
+    /** Cambiar a una fuente que ya es de otra obra de la biblioteca no une las dos obras. */
+    @Test fun doesNotMergeTwoLibraryWorks() = runBlocking {
+        put(LibraryEntity("md1", "Obra", null, "ko", ReadingStatus.READING.name, 5, 10))
+        put(LibraryEntity("ext:7:/obra", "Obra", null, "ko", ReadingStatus.PLANNED.name, 6, 11))
+        val target = Manga("ext:7:/obra", "Obra", null, "", null, null, null, emptyList(), emptyList(), sourceName = "Fuente")
+        assertEquals(false, repository.moveToSource("md1", target))
+        assertEquals("md1", lib("md1")!!.sourceId)
+        assertEquals("ext:7:/obra", lib("ext:7:/obra")!!.sourceId)
+        assertTrue(w("md1") != w("ext:7:/obra"))
+        assertEquals(2, db.libraryDao().getAll().size)
+    }
+
+    /**
+     * Quitar una obra de la biblioteca conserva su identidad, su progreso y su vínculo; al volver a
+     * añadirla (también una «Sin fuente») es la misma obra, con su fuente y lo leído.
+     */
+    @Test fun readdedWorkIsTheSameWork() = runBlocking {
+        put(LibraryEntity("ext:7:/b", "Obra B", null, "ko", ReadingStatus.READING.name, 5, 10))
+        val workId = w("ext:7:/b")
+        completed("ext:7:/b", "1", "2")
+        db.malLinkDao().upsert(MalLinkEntity(workId, 200, "Obra B", 2, 1, account = 1))
+        repository.works.attach(workId, "mal:200") // como al vincular (MalSync.link)
+        repository.removeFromLibrary(workId)
+        assertEquals(null, db.libraryDao().get(workId))
+        assertEquals(2, db.progressDao().completedFor(workId).size)
+        assertEquals(200, db.malLinkDao().get(workId)!!.malId)
+
+        // Vuelve desde MyAnimeList (su número): la misma obra con la fuente que tenía.
+        val again = repository.setStatus(work("mal:200", "Obra B"), ReadingStatus.PAUSED)
+        assertEquals(workId, again)
+        assertEquals("ext:7:/b", db.libraryDao().get(workId)!!.sourceId)
+        assertEquals(2, db.progressDao().completedFor(workId).size)
+        // Y desde la fuente: sigue siendo la misma.
+        repository.removeFromLibrary(workId)
+        assertEquals(workId, repository.setStatus(work("ext:7:/b", "Obra B"), ReadingStatus.READING))
+        assertEquals(1, db.workDao().allWorks().size)
+
+        // Una «Sin fuente» quitada y vuelta a añadir conserva su identidad y sigue sin fuente.
+        val c = repository.setStatus(work(MalIds.of(300), "Obra C"), ReadingStatus.COMPLETED)
+        repository.removeFromLibrary(c)
+        assertEquals(c, repository.setStatus(work(MalIds.of(300), "Obra C"), ReadingStatus.COMPLETED))
+        assertEquals(null, db.libraryDao().get(c)!!.sourceId)
+        assertEquals(null, repository.readingRef(c))
     }
 
     /** Si no se encuentra, queda apuntado para no buscarla en cada sincronización. */
     @Test fun remembersNotFound() = runBlocking {
         addToLibrary("ext:1:y", "Obra rarísima", ReadingStatus.READING, System.currentTimeMillis())
         sync.syncAll()
-        assertEquals(0, db.malLinkDao().get("ext:1:y")!!.malId)
+        assertEquals(0, db.malLinkDao().get(w("ext:1:y"))!!.malId)
         searchResult = """{"data":[{"node":{"id":9,"title":"Obra rarísima"}}]}"""
         sync.syncAll()
-        assertEquals(0, db.malLinkDao().get("ext:1:y")!!.malId)
+        assertEquals(0, db.malLinkDao().get(w("ext:1:y"))!!.malId)
         assertTrue(patches.isEmpty())
     }
 
@@ -271,8 +369,7 @@ class MalSyncTest {
 
         val result = importer.importList()
 
-        val library = db.libraryDao().getAll().associateBy { it.mangaId }
-        assertEquals(45, library.size)
+        assertEquals(45, db.libraryDao().getAll().size)
         assertEquals(45, result.added)
         assertEquals(35, result.sourced)
         assertEquals((36..45).map { "Obra $it" }.toSet(), result.withoutSource.toSet())
@@ -283,32 +380,46 @@ class MalSyncTest {
                 in 21..35 -> "ext:7:/obra$i"
                 else -> MalIds.of(i)
             }
-            val entry = library[id] ?: error("Falta la obra $i ($id)")
+            val entry = lib(id) ?: error("Falta la obra $i ($id)")
             assertEquals(MalStatus.fromMal(statuses[i % 5])!!.name, entry.status)
-            val link = db.malLinkDao().get(id)!!
+            val link = db.malLinkDao().get(w(id))!!
             assertEquals(i, link.malId)
             assertEquals(8, link.malScore)
             assertEquals(5, link.malChaptersRead)
             // Lo leído en MyAnimeList ya se ve en la biblioteca (sin abrir la ficha).
-            if (i <= 35) assertEquals(5, db.progressDao().completedFor(id).size)
+            if (i <= 35) assertEquals(5, db.progressDao().completedFor(w(id)).size)
         }
-        assertEquals("ko", library.getValue(MalIds.of(40)).originalLanguage)
+        assertEquals("ko", lib(MalIds.of(40))!!.originalLanguage)
+        assertEquals(null, lib(MalIds.of(40))!!.sourceId)
         assertTrue(patches.isEmpty())
 
         // Más tarde aparece una de las «Sin fuente» en la extensión: se le asigna conservándolo todo.
         providers.extension["Obra 40"] = listOf(work("ext:7:/obra40", "Obra 40"))
         providers.chapters["ext:7:/obra40"] = chapters("ext:7:/obra40", 10)
+        val obra40 = w(MalIds.of(40))
+        val worksBefore = db.workDao().allWorks().size
+        val linksBefore = db.malLinkDao().all().size
         importer.importList()
-        assertEquals(null, db.libraryDao().get(MalIds.of(40)))
-        assertEquals(MalStatus.fromMal(statuses[0])!!.name, db.libraryDao().get("ext:7:/obra40")!!.status)
-        assertEquals(5, db.progressDao().completedFor("ext:7:/obra40").size)
+        // Es la misma obra: ahora con fuente.
+        assertEquals(obra40, w("ext:7:/obra40"))
+        assertEquals("ext:7:/obra40", lib(MalIds.of(40))!!.sourceId)
+        assertEquals(MalStatus.fromMal(statuses[0])!!.name, lib("ext:7:/obra40")!!.status)
+        assertEquals(5, db.progressDao().completedFor(w("ext:7:/obra40")).size)
         assertEquals(45, db.libraryDao().getAll().size)
+        // Prueba 16: importar y sincronizar otra vez no duplica obras ni vínculos.
+        assertEquals(worksBefore, db.workDao().allWorks().size)
+        assertEquals(linksBefore, db.malLinkDao().all().size)
+        importer.importList()
+        importer.syncAll()
+        assertEquals(45, db.libraryDao().getAll().size)
+        assertEquals(worksBefore, db.workDao().allWorks().size)
+        assertEquals(linksBefore, db.malLinkDao().all().size)
     }
 
     /** Una obra importada de MangaDex sin capítulos en español pasa a la extensión que sí los tiene. */
     @Test fun movesZeroChapterMangaDexWork() = runBlocking {
-        db.libraryDao().upsert(LibraryEntity("md-player", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
-        db.malLinkDao().upsert(MalLinkEntity("md-player", 400, "Player", 12, 1, syncedStatus = "PAUSED"))
+        put(LibraryEntity("md-player", "Player", null, "ko", ReadingStatus.PAUSED.name, 5, 10))
+        db.malLinkDao().upsert(MalLinkEntity(w("md-player"), 400, "Player", 12, 1, syncedStatus = "PAUSED"))
         myList = malList(malItem(400, "Player", "on_hold", read = 12))
         providers.readable["md-player"] = false
         providers.extension["Player"] = listOf(work("ext:7:/player", "Player"))
@@ -316,12 +427,13 @@ class MalSyncTest {
 
         importer.importList()
 
-        assertEquals(null, db.libraryDao().get("md-player"))
-        val moved = db.libraryDao().get("ext:7:/player")!!
+        val moved = lib("ext:7:/player")!!
+        assertEquals(w("md-player"), moved.mangaId)
+        assertEquals("ext:7:/player", moved.sourceId)
         assertEquals(ReadingStatus.PAUSED.name, moved.status)
         assertEquals(5L, moved.addedAt)
-        assertEquals(400, db.malLinkDao().get("ext:7:/player")!!.malId)
-        assertEquals((1..12).toList(), db.progressDao().completedFor("ext:7:/player").map { it.chapterNumber!!.toInt() }.sorted())
+        assertEquals(400, db.malLinkDao().get(w("ext:7:/player"))!!.malId)
+        assertEquals((1..12).toList(), db.progressDao().completedFor(w("ext:7:/player")).map { it.chapterNumber!!.toInt() }.sorted())
         assertTrue(patches.isEmpty())
     }
 
@@ -336,17 +448,17 @@ class MalSyncTest {
 
         importer.importList()
         val id = "ext:7:/largo"
-        assertEquals(30, db.progressDao().completedFor(id).size)
-        assertEquals(50, db.malLinkDao().get(id)!!.malChaptersRead)
+        assertEquals(30, db.progressDao().completedFor(w(id)).size)
+        assertEquals(50, db.malLinkDao().get(w(id))!!.malChaptersRead)
 
         // Sincronizar no baja MyAnimeList a 30.
         importer.syncAll()
         assertTrue(patches.none { "num_chapters_read=30" in it })
-        assertEquals(50, db.malLinkDao().get(id)!!.malChaptersRead)
+        assertEquals(50, db.malLinkDao().get(w(id))!!.malChaptersRead)
 
         repository.setChaptersRead(listOf(chapters(id, 30)[4]), read = false)
         importer.applyProgress(id, chapters(id, 35))
-        val read = db.progressDao().completedFor(id).map { it.chapterNumber!!.toInt() }.sorted()
+        val read = db.progressDao().completedFor(w(id)).map { it.chapterNumber!!.toInt() }.sorted()
         assertEquals((1..35).filter { it != 5 }, read)
     }
 
@@ -362,10 +474,10 @@ class MalSyncTest {
         val result = importer.importList()
 
         assertEquals(listOf("Player"), result.withoutSource)
-        assertEquals(null, db.libraryDao().get("ext:7:/otro"))
-        val placeholder = db.libraryDao().get(MalIds.of(600))!!
+        assertEquals(null, lib("ext:7:/otro"))
+        val placeholder = lib(MalIds.of(600))!!
         assertEquals(ReadingStatus.READING.name, placeholder.status)
-        assertEquals(3, db.malLinkDao().get(MalIds.of(600))!!.malChaptersRead)
+        assertEquals(3, db.malLinkDao().get(w(MalIds.of(600)))!!.malChaptersRead)
         assertEquals(emptyList<Chapter>(), repository.chapters(MalIds.of(600)))
     }
 
@@ -379,32 +491,32 @@ class MalSyncTest {
      */
     @Test fun fixesKindGuessedFromTheSourceName() = runBlocking {
         addToLibrary("ext:7:/mago", "Mago Infinito", ReadingStatus.READING, 1)
-        db.libraryDao().setOrigin("ext:7:/mago", "ja")
+        db.libraryDao().setOrigin(w("ext:7:/mago"), "ja")
         addToLibrary("md-japonesa", "Obra japonesa", ReadingStatus.READING, 1)
-        db.libraryDao().setOrigin("md-japonesa", "ja")
+        db.libraryDao().setOrigin(w("md-japonesa"), "ja")
         repository.repairGuessedOrigins()
-        assertEquals(null, db.libraryDao().get("ext:7:/mago")!!.originalLanguage)
-        assertEquals("ja", db.libraryDao().get("md-japonesa")!!.originalLanguage)
+        assertEquals(null, lib("ext:7:/mago")!!.originalLanguage)
+        assertEquals("ja", lib("md-japonesa")!!.originalLanguage)
 
-        db.libraryDao().setOrigin("ext:7:/mago", "ja")
-        db.malLinkDao().upsert(MalLinkEntity("ext:7:/mago", 500, "Mugeun-ui Mabeopsa", 0, 1))
-        db.malLinkDao().upsert(MalLinkEntity("md-japonesa", 501, "Obra japonesa", 0, 1))
+        db.libraryDao().setOrigin(w("ext:7:/mago"), "ja")
+        db.malLinkDao().upsert(MalLinkEntity(w("ext:7:/mago"), 500, "Mugeun-ui Mabeopsa", 0, 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("md-japonesa"), 501, "Obra japonesa", 0, 1))
         myList = malList(malItem(500, "Mugeun-ui Mabeopsa", "reading", 0), malItem(501, "Obra japonesa", "reading", 0, type = "manga"))
         sync.syncAll()
-        assertEquals("ko", db.libraryDao().get("ext:7:/mago")!!.originalLanguage)
-        assertEquals("ja", db.libraryDao().get("md-japonesa")!!.originalLanguage)
+        assertEquals("ko", lib("ext:7:/mago")!!.originalLanguage)
+        assertEquals("ja", lib("md-japonesa")!!.originalLanguage)
     }
 
     /** Desconectar la cuenta no borra el seguimiento: vínculos, capítulos leídos y valoración se quedan. */
     @Test fun disconnectKeepsTracking() = runBlocking {
         addToLibrary(MalIds.of(9), "Sin fuente", ReadingStatus.PAUSED, 1)
-        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(9), 9, "Sin fuente", malChaptersRead = 40, checkedAt = 1, dirty = true, syncedStatus = "PAUSED", malScore = 7))
+        db.malLinkDao().upsert(MalLinkEntity(w(MalIds.of(9)), 9, "Sin fuente", malChaptersRead = 40, checkedAt = 1, dirty = true, syncedStatus = "PAUSED", malScore = 7))
         sync.disconnect()
         // Se guarda en segundo plano: se espera a que termine.
         kotlinx.coroutines.withTimeout(5_000) {
-            while (db.malLinkDao().get(MalIds.of(9))!!.syncedStatus != null) kotlinx.coroutines.delay(20)
+            while (db.malLinkDao().get(w(MalIds.of(9)))!!.syncedStatus != null) kotlinx.coroutines.delay(20)
         }
-        val link = db.malLinkDao().get(MalIds.of(9))!!
+        val link = db.malLinkDao().get(w(MalIds.of(9)))!!
         assertEquals(9, link.malId)
         assertEquals(40, link.malChaptersRead)
         assertEquals(7, link.malScore)
@@ -439,10 +551,10 @@ class MalSyncTest {
     @Test fun oldSessionAdoptsItsLinks() = runBlocking {
         addToLibrary("m1", "Obra", ReadingStatus.READING, System.currentTimeMillis())
         completed("m1", "1", "2")
-        db.malLinkDao().upsert(MalLinkEntity("m1", 100, "Obra", 0, System.currentTimeMillis()))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 0, System.currentTimeMillis()))
         assertEquals(1, sync.syncAll())
         assertEquals(listOf("100 status=reading&num_chapters_read=2"), patches.toList())
-        assertEquals(1, db.malLinkDao().get("m1")!!.account)
+        assertEquals(1, db.malLinkDao().get(w("m1"))!!.account)
         assertEquals(1, sync.client.knownAccountId)
         assertEquals(false, sync.client.isLegacySession)
     }
@@ -455,14 +567,14 @@ class MalSyncTest {
         addToLibrary("m1", "Obra", ReadingStatus.READING, System.currentTimeMillis())
         addToLibrary("m2", "Sin cuenta", ReadingStatus.PAUSED, System.currentTimeMillis())
         completed("m1", "1", "2", "3")
-        db.malLinkDao().upsert(MalLinkEntity("m1", 100, "Obra", 5, 1, account = 1))
-        db.malLinkDao().upsert(MalLinkEntity("m2", 200, "Sin cuenta", 0, 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 5, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("m2"), 200, "Sin cuenta", 0, 1))
         val other = connectAs(2)
         assertEquals(0, other.syncAll())
         assertTrue("No se envía nada a la otra cuenta", patches.isEmpty())
         assertTrue(other.state.value.message!!.contains("otra cuenta"))
-        assertEquals(1, db.malLinkDao().get("m1")!!.account)
-        assertEquals(null, db.malLinkDao().get("m2")!!.account)
+        assertEquals(1, db.malLinkDao().get(w("m1"))!!.account)
+        assertEquals(null, db.malLinkDao().get(w("m2"))!!.account)
         // Lo que se lee tampoco se envía.
         other.pushNow("m1")
         assertTrue(patches.isEmpty())
@@ -476,8 +588,8 @@ class MalSyncTest {
         // El usuario lo pasa a esta cuenta: se envía lo de Shiori (3 capítulos leídos aquí).
         other.transferToThisAccount()
         withTimeout(5_000) { while (other.state.value.running || patches.size < 2) kotlinx.coroutines.delay(20) }
-        assertEquals(2, db.malLinkDao().get("m1")!!.account)
-        assertEquals(2, db.malLinkDao().get("m2")!!.account)
+        assertEquals(2, db.malLinkDao().get(w("m1"))!!.account)
+        assertEquals(2, db.malLinkDao().get(w("m2"))!!.account)
         assertTrue(patches.toString(), patches.any { it.startsWith("100 ") && "num_chapters_read=3" in it })
         assertTrue(patches.any { it.startsWith("200 ") && "status=on_hold" in it })
     }
@@ -485,15 +597,15 @@ class MalSyncTest {
     /** Al importar la lista de otra cuenta no se duplica una obra que ya sigue otra cuenta. */
     @Test fun importDoesNotDuplicateOtherAccountWorks() = runBlocking {
         addToLibrary("ext:7:/obra", "Obra", ReadingStatus.READING, 1)
-        db.malLinkDao().upsert(MalLinkEntity("ext:7:/obra", 100, "Obra", 5, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("ext:7:/obra"), 100, "Obra", 5, 1, account = 1))
         myList = malList(malItem(100, "Obra", "reading", 9), malItem(300, "Nueva", "plan_to_read", 0))
         val other = connectAs(2)
         other.importList()
-        assertEquals(null, db.libraryDao().get(MalIds.of(100)))
-        assertTrue(db.libraryDao().get(MalIds.of(300)) != null)
-        assertEquals(1, db.malLinkDao().get("ext:7:/obra")!!.account)
-        assertEquals(5, db.malLinkDao().get("ext:7:/obra")!!.malChaptersRead)
-        assertEquals(2, db.malLinkDao().get(MalIds.of(300))!!.account)
+        assertEquals(null, lib(MalIds.of(100)))
+        assertTrue(lib(MalIds.of(300)) != null)
+        assertEquals(1, db.malLinkDao().get(w("ext:7:/obra"))!!.account)
+        assertEquals(5, db.malLinkDao().get(w("ext:7:/obra"))!!.malChaptersRead)
+        assertEquals(2, db.malLinkDao().get(w(MalIds.of(300)))!!.account)
     }
 
     /** «Revisar vínculos»: cuenta encontrados, no encontrados, obras quitadas y duplicados; no borra nada. */
@@ -503,11 +615,11 @@ class MalSyncTest {
         addToLibrary("c", "Obra C", ReadingStatus.READING, 1)
         addToLibrary(MalIds.of(5), "Sin fuente", ReadingStatus.PLANNED, 1)
         addToLibrary("d", "Sin buscar", ReadingStatus.PLANNED, 1)
-        db.malLinkDao().upsert(MalLinkEntity("a", 1, "Uno", 0, 1, account = 1))
-        db.malLinkDao().upsert(MalLinkEntity("b", 1, "Uno", 0, 1, account = 1))
-        db.malLinkDao().upsert(MalLinkEntity("c", 0, "", 0, 1, account = 1))
-        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(5), 5, "Sin fuente", 0, 1, account = 1))
-        db.malLinkDao().upsert(MalLinkEntity("quitada", 9, "Quitada", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("a"), 1, "Uno", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("b"), 1, "Uno", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("c"), 0, "", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w(MalIds.of(5)), 5, "Sin fuente", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("quitada"), 9, "Quitada", 0, 1, account = 1))
         val r = connectAs(1).review()
         assertEquals(5, r.total)
         assertEquals(1, r.notFound)

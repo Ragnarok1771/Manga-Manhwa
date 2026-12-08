@@ -15,6 +15,11 @@ import com.mangamanhwa.app.data.local.HistoryEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.local.ReadingTimeEntity
 import com.mangamanhwa.app.data.mal.MalLinkEntity
+import com.mangamanhwa.app.data.MalIds
+import com.mangamanhwa.app.data.hasReadingSource
+import com.mangamanhwa.app.data.works.WorkEntity
+import com.mangamanhwa.app.data.works.WorkRefEntity
+import com.mangamanhwa.app.data.works.WorkStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +57,9 @@ data class ShioriBackup(
     val readingTime: List<ReadingTimeEntity> = emptyList(),
     /** Vínculos con MyAnimeList (desde el formato 2; las copias anteriores no los tienen). */
     val malLinks: List<MalLinkEntity> = emptyList(),
+    /** Obras de Shiori y sus referencias (desde el formato 3; antes, cada obra era el id de su fuente). */
+    val works: List<WorkEntity> = emptyList(),
+    val workRefs: List<WorkRefEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -61,8 +69,11 @@ data class ShioriBackup(
 
     companion object {
         const val APP_ID = "Shiori"
-        /** 2: añade [malLinks]. Las copias del formato 1 se siguen pudiendo restaurar. */
-        const val FORMAT = 2
+        /**
+         * 2: añade [malLinks]. 3: identidad propia de las obras ([works], [workRefs] y la fuente de cada
+         * fila). Las copias de los formatos 1 y 2 se siguen pudiendo restaurar: se convierten al restaurar.
+         */
+        const val FORMAT = 3
     }
 }
 
@@ -120,6 +131,8 @@ class BackupManager(
             chapterReads = db.statsDao().getAllReads(),
             readingTime = db.statsDao().getAllReadingTime(),
             malLinks = db.malLinkDao().all(),
+            works = db.workDao().allWorks(),
+            workRefs = db.workDao().allRefs(),
         )
     }
 
@@ -293,15 +306,26 @@ class BackupManager(
     suspend fun restoreData(backup: ShioriBackup): String {
         backup.settings?.let { settings.importAll(it) }
         db.withTransaction {
+            // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
+            val ids = BackupIdentity(db).map(backup)
+            fun work(id: String) = ids.getValue(id)
+            // Copias de antes de la identidad propia: la fuente de cada fila es su id antiguo.
+            fun source(id: String, given: String?) = given ?: id.takeIf { backup.format < 3 && hasReadingSource(it) }
             val library = db.libraryDao()
-            backup.library.forEach { entry ->
+            backup.library.forEach { raw ->
+                val entry = raw.copy(mangaId = work(raw.mangaId), sourceId = source(raw.mangaId, raw.sourceId))
                 val current = library.get(entry.mangaId)
                 if (current == null || entry.updatedAt > current.updatedAt) {
-                    library.upsert(if (current != null && entry.genres.isEmpty()) entry.copy(genres = current.genres) else entry)
+                    library.upsert(
+                        entry.copy(
+                            genres = entry.genres.ifEmpty { current?.genres.orEmpty() },
+                            sourceId = entry.sourceId ?: current?.sourceId,
+                        ),
+                    )
                 }
             }
             val progress = db.progressDao()
-            backup.progress.forEach { p ->
+            backup.progress.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { p ->
                 val current = progress.get(p.chapterId)
                 when {
                     current == null -> progress.upsert(p)
@@ -311,12 +335,12 @@ class BackupManager(
             }
             val history = db.historyDao()
             val currentHistory = history.getAll().associateBy { it.chapterId }
-            backup.history.forEach { h ->
+            backup.history.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { h ->
                 val current = currentHistory[h.chapterId]
                 if (current == null || h.readAt > current.readAt) history.upsert(h)
             }
             val stats = db.statsDao()
-            backup.chapterReads.forEach { r ->
+            backup.chapterReads.map { it.copy(mangaId = work(it.mangaId), sourceId = source(it.mangaId, it.sourceId)) }.forEach { r ->
                 val current = stats.getRead(r.chapterId)
                 if (current == null || r.readAt < current.readAt) stats.upsertRead(r)
             }
@@ -326,7 +350,10 @@ class BackupManager(
             }
             val links = db.malLinkDao()
             val currentLinks = links.all().associateBy { it.mangaId }
-            links.upsertAll(backup.malLinks.mapNotNull { mergeMalLink(currentLinks[it.mangaId], it) })
+            links.upsertAll(
+                backup.malLinks.map { it.copy(mangaId = work(it.mangaId)) }
+                    .mapNotNull { mergeMalLink(currentLinks[it.mangaId], it) },
+            )
         }
         return "Restauradas ${backup.library.size} obras de la biblioteca, ${backup.progress.size} capítulos con progreso, " +
             "${backup.history.size} entradas del historial y ${backup.malLinks.count { it.malId > 0 }} vínculos con MyAnimeList"
@@ -357,6 +384,47 @@ class BackupManager(
  * ya aplicado nunca bajan, un vínculo encontrado gana a "no encontrado", y la valoración y el estado
  * sincronizado se toman del más reciente. Devuelve null si no hay nada que cambiar.
  */
+/**
+ * Relaciona las obras de una copia con las de este móvil, sin duplicar ni unir de más:
+ * - Formato 3: cada obra de la copia es la obra del móvil con su misma identidad o con alguna de sus
+ *   referencias; si no hay ninguna, se crea con su identidad y sus referencias.
+ * - Formatos 1 y 2 (cada obra era el id de su fuente): ese id es una referencia; si en el móvil ya es
+ *   de una obra, es esa; si no, se crea una obra nueva.
+ * Los números de MyAnimeList de los vínculos quedan además como referencia de su obra (si están libres).
+ */
+internal class BackupIdentity(private val db: AppDatabase) {
+    private val dao = db.workDao()
+    private val works = WorkStore(db)
+
+    suspend fun map(backup: ShioriBackup): Map<String, String> {
+        val result = HashMap<String, String>()
+        val refsByWork = backup.workRefs.groupBy { it.workId }
+        for (w in backup.works) {
+            val refs = refsByWork[w.id].orEmpty()
+            val target = dao.work(w.id)?.id
+                ?: refs.firstNotNullOfOrNull { dao.ref(it.ref)?.workId }
+                ?: w.id.also { dao.insertWork(w) }
+            refs.filter { dao.ref(it.ref) == null }.forEach { dao.insertRef(it.copy(workId = target)) }
+            result[w.id] = target
+        }
+        // Lo que no venga en la lista de obras (copias antiguas): por su id.
+        val titles = HashMap<String, String>()
+        backup.library.forEach { titles.putIfAbsent(it.mangaId, it.title) }
+        backup.history.forEach { titles.putIfAbsent(it.mangaId, it.title) }
+        backup.malLinks.forEach { titles.putIfAbsent(it.mangaId, it.malTitle) }
+        val ids = backup.library.map { it.mangaId } + backup.progress.map { it.mangaId } + backup.history.map { it.mangaId } +
+            backup.chapterReads.map { it.mangaId } + backup.malLinks.map { it.mangaId }
+        for (id in ids.distinct()) {
+            if (id in result) continue
+            result[id] = works.ensure(id, titles[id].orEmpty())
+        }
+        backup.malLinks.filter { it.malId > 0 }.forEach { link ->
+            works.attach(result.getValue(link.mangaId), MalIds.of(link.malId))
+        }
+        return result
+    }
+}
+
 internal fun mergeMalLink(current: MalLinkEntity?, backup: MalLinkEntity): MalLinkEntity? {
     if (current == null) return backup
     // Seguimiento de cuentas distintas (o de una cuenta y sin cuenta): no se mezclan. Se queda el del

@@ -1,5 +1,8 @@
 package com.mangamanhwa.app.ui.update
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Arrangement
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -207,20 +210,22 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                 }
             }
         },
+        // Los tres botones en una sola columna, alineados a la derecha y con el mismo espacio entre
+        // ellos (antes «Actualizar ahora» iba aparte y quedaba desplazado en algunos móviles).
         confirmButton = {
-            if (state.installing) {
-                TextButton(onClick = viewModel::later) { Text("Ocultar") }
-            } else {
-                TextButton(onClick = { viewModel.updateNow(context) }, enabled = !busy) {
-                    Text(if (downloading) "Descargando…" else "Actualizar ahora")
-                }
-            }
-        },
-        dismissButton = {
-            if (!state.installing) {
-                Column {
-                    TextButton(onClick = viewModel::later, enabled = !busy) { Text("Más tarde") }
-                    TextButton(onClick = viewModel::skip, enabled = !busy) { Text("Omitir esta versión") }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (state.installing) {
+                    TextButton(onClick = viewModel::later) { Text("Ocultar") }
+                } else {
+                    TextButton(onClick = { viewModel.updateNow(context) }, enabled = !busy) {
+                        Text(if (downloading) "Descargando…" else "Actualizar ahora", textAlign = TextAlign.End)
+                    }
+                    TextButton(onClick = viewModel::later, enabled = !busy) { Text("Más tarde", textAlign = TextAlign.End) }
+                    TextButton(onClick = viewModel::skip, enabled = !busy) { Text("Omitir esta versión", textAlign = TextAlign.End) }
                 }
             }
         },

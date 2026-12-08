@@ -9,7 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Download
-import com.mangamanhwa.app.data.MalIds
+import com.mangamanhwa.app.data.hasReadingSource
 import com.mangamanhwa.app.data.extensions.ExtIds
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.animation.animateContentSize
@@ -208,7 +208,7 @@ fun DetailScreen(
                     state.chapters.isEmpty() -> item {
                         Column(Modifier.padding(16.dp)) {
                             Text(
-                                if (MalIds.isMal(manga.id)) {
+                                if (!hasReadingSource(manga.id)) {
                                     "Esta obra viene de tu lista de MyAnimeList y aún no tiene dónde leerse. " +
                                         "Búscala en tus extensiones y en MangaDex: al elegir una, se pasa con su estado " +
                                         "y tus capítulos leídos."
@@ -224,7 +224,7 @@ fun DetailScreen(
                             FilledTonalButton(onClick = { otherDialog = true; viewModel.searchOtherSources() }) {
                                 Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (MalIds.isMal(manga.id)) "Buscar dónde leerla" else "Buscar en mis extensiones")
+                                Text(if (!hasReadingSource(manga.id)) "Buscar dónde leerla" else "Buscar en mis extensiones")
                             }
                         }
                     }
@@ -244,7 +244,7 @@ fun DetailScreen(
                 }
                 item {
                     Text(
-                        if (MalIds.isMal(manga.id)) {
+                        if (!hasReadingSource(manga.id)) {
                             "Sin fuente · importada de tu lista de MyAnimeList"
                         } else if (ExtIds.isExt(manga.id)) {
                             "Fuente: ${manga.sourceName ?: "extensión"} (extensión instalada)"

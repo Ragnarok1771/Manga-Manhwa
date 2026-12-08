@@ -15,6 +15,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import com.mangamanhwa.app.data.works.WorkIds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
@@ -79,6 +82,7 @@ data class ReadingStats(
 /** Última lectura de una obra de la biblioteca (sección "Últimos leídos"). */
 data class LastRead(val entry: LibraryEntity, val progress: ChapterProgressEntity)
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class MangaRepository(
     private val api: MangaDexApi,
     private val db: AppDatabase,
@@ -110,6 +114,9 @@ class MangaRepository(
 
     private val mangaCache = ConcurrentHashMap<String, Manga>()
 
+    /** Identidad propia de las obras y sus referencias en cada proveedor. */
+    val works = com.mangamanhwa.app.data.works.WorkStore(db)
+
     /** Lo comprobado de las obras de extensiones (+18, país, géneros, número de MyAnimeList). */
     val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api)
 
@@ -138,11 +145,44 @@ class MangaRepository(
         page.items.forEach { mangaCache.putIfAbsent(it.id, it) }
     }
 
-    suspend fun manga(id: String, refresh: Boolean = false): Manga = try {
-        if (MalIds.isMal(id)) {
-            // Obra sin fuente: lo que se guardó al importarla de MyAnimeList.
-            libraryHint(id) ?: throw java.io.IOException("Esta obra ya no está en tu biblioteca.")
-        } else if (ExtIds.isExt(id)) {
+    /**
+     * La obra [id] (identidad de Shiori o referencia de un proveedor). Si es una obra de Shiori, se
+     * carga de su fuente activa; si no tiene fuente, con lo que se guardó de ella.
+     */
+    suspend fun manga(id: String, refresh: Boolean = false): Manga {
+        val ref = readingRef(id)
+            ?: return libraryHint(id) ?: throw java.io.IOException("Esta obra ya no está en tu biblioteca.")
+        return sourceManga(ref, refresh)
+    }
+
+    /**
+     * La referencia con la que se lee [id]: la misma si ya es de una fuente; si es una obra de Shiori
+     * (o su número de MyAnimeList), su fuente activa. null = sin fuente.
+     */
+    suspend fun readingRef(id: String): String? {
+        val workId = when {
+            WorkIds.isWork(id) -> id
+            MalIds.isMal(id) -> works.workIdOf(id) ?: return null
+            else -> return id
+        }
+        val entry = db.libraryDao().get(workId)
+        return if (entry != null) entry.sourceId else works.readRef(workId)
+    }
+
+    /**
+     * La referencia del capítulo [chapterId] de la obra [id] (el historial, el progreso y las descargas
+     * guardan de qué fuente era cada capítulo, aunque la obra se haya pasado después a otra).
+     */
+    suspend fun readingRefFor(id: String, chapterId: String): String? {
+        if (!WorkIds.isWork(id) && !MalIds.isMal(id)) return id
+        val known = db.progressDao().get(chapterId)?.sourceId
+            ?: db.historyDao().get(chapterId)?.sourceId
+            ?: db.downloadDao().get(chapterId)?.sourceId
+        return known ?: readingRef(id)
+    }
+
+    private suspend fun sourceManga(id: String, refresh: Boolean): Manga = try {
+        if (ExtIds.isExt(id)) {
             val details = extensions.details(id, hint = libraryHint(id), refresh = refresh)
             runCatching { extMeta.record(details) }
             // Si la fuente no dice el país, vale lo que se comprobó (para la etiqueta Manga/Manhwa/Manhua).
@@ -159,27 +199,47 @@ class MangaRepository(
 
     fun cachedManga(id: String): Manga? = when {
         ExtIds.isExt(id) -> extensions.cached(id)
-        MalIds.isMal(id) -> null
+        MalIds.isMal(id) || WorkIds.isWork(id) -> null
         else -> mangaCache[id]
     }
 
-    /** Lo que se guardó de una obra al añadirla a la biblioteca (por si la fuente no lo devuelve). */
-    private suspend fun libraryHint(id: String): Manga? = db.libraryDao().get(id)?.let { e ->
-        Manga(
-            id = e.mangaId,
-            title = e.title,
-            coverUrl = e.coverUrl,
+    /**
+     * Lo que se guardó de una obra (en la biblioteca o, si se quitó, en su identidad), por si la fuente
+     * no lo devuelve. Su id es la referencia pedida, su fuente activa o, sin fuente, su identidad.
+     */
+    private suspend fun libraryHint(id: String): Manga? {
+        val workId = works.workIdOf(id) ?: return null
+        val asked = id.takeIf { hasReadingSource(it) }
+        db.libraryDao().get(workId)?.let { e ->
+            return Manga(
+                id = asked ?: e.sourceId ?: workId,
+                title = e.title,
+                coverUrl = e.coverUrl,
+                description = "",
+                status = null,
+                year = null,
+                originalLanguage = e.originalLanguage,
+                genres = e.genreList,
+                authors = emptyList(),
+            )
+        }
+        val w = works.work(workId) ?: return null
+        return Manga(
+            id = asked ?: works.readRef(workId) ?: workId,
+            title = w.title,
+            coverUrl = w.coverUrl,
             description = "",
             status = null,
             year = null,
-            originalLanguage = e.originalLanguage,
-            genres = e.genreList,
+            originalLanguage = w.originalLanguage,
+            genres = emptyList(),
             authors = emptyList(),
         )
     }
 
-    suspend fun chapters(mangaId: String, refresh: Boolean = false): List<Chapter> {
-        if (MalIds.isMal(mangaId)) return emptyList()
+    /** Capítulos de la obra [id] en su fuente activa (o en la fuente [id], si es una referencia). */
+    suspend fun chapters(id: String, refresh: Boolean = false): List<Chapter> {
+        val mangaId = readingRef(id) ?: return emptyList()
         if (!refresh) chapterCache[mangaId]?.let { return it }
         val list = try {
             if (ExtIds.isExt(mangaId)) {
@@ -311,7 +371,8 @@ class MangaRepository(
         val key = "${kind.name}:$seed"
         discoverCache[key]?.takeIf { System.currentTimeMillis() - it.first < HOME_CACHE_MS }?.let { return it.second }
         val library = db.libraryDao().getAll()
-        val owned = library.mapTo(HashSet()) { it.mangaId }
+        // Las obras de la biblioteca con cualquiera de sus referencias.
+        val owned = works.observeLibraryIds().first().toHashSet()
         val candidates: List<Manga> = when (kind) {
             Discovery.FOR_YOU -> {
                 // Los géneros más repetidos en la biblioteca, pasados a los de MangaDex
@@ -377,7 +438,11 @@ class MangaRepository(
 
     fun observeLibrary(): Flow<List<LibraryEntity>> = db.libraryDao().observeAll()
 
-    fun observeLibraryEntry(mangaId: String): Flow<LibraryEntity?> = db.libraryDao().observe(mangaId)
+    fun observeLibraryEntry(id: String): Flow<LibraryEntity?> =
+        works.observeWorkId(id).flatMapLatest { workId -> workId?.let { db.libraryDao().observe(it) } ?: flowOf(null) }
+
+    /** Identidades de las obras de la biblioteca y todas sus referencias (para saber si una obra ya está). */
+    fun observeLibraryIds(): Flow<Set<String>> = works.observeLibraryIds().map { it.toHashSet() }
 
     /** Último capítulo abierto de cada obra (para "Cap. X · Pág. Y"). */
     /** Capítulos leídos según MyAnimeList, por obra (para las que aún no tienen progreso en Shiori). */
@@ -395,53 +460,82 @@ class MangaRepository(
      */
     var onLibraryChanged: ((Collection<String>) -> Unit)? = null
 
-    suspend fun setStatus(manga: Manga, status: ReadingStatus, notify: Boolean = true) {
+    /**
+     * Pone la obra en la biblioteca con ese estado. [manga].id puede ser una referencia (se crea su
+     * obra si no existía) o una identidad. Devuelve la identidad de la obra.
+     */
+    suspend fun setStatus(manga: Manga, status: ReadingStatus, notify: Boolean = true): String {
         val now = System.currentTimeMillis()
-        val existing = db.libraryDao().get(manga.id)
+        val workId = works.ensure(manga.id, manga.title, manga.coverUrl, manga.originalLanguage)
+        val existing = db.libraryDao().get(workId)
         val genres = manga.genres.joinToString("|")
-        val entry = existing?.copy(
-            title = manga.title,
-            coverUrl = manga.coverUrl,
-            originalLanguage = manga.originalLanguage,
-            status = status.name,
-            updatedAt = now,
-            genres = genres.ifEmpty { existing.genres },
-        ) ?: LibraryEntity(
-            mangaId = manga.id,
-            title = manga.title,
-            coverUrl = manga.coverUrl,
-            originalLanguage = manga.originalLanguage,
-            status = status.name,
-            addedAt = now,
-            updatedAt = now,
-            genres = genres,
-        )
+        val readable = hasReadingSource(manga.id)
+        // Los datos de la obra se toman de su fuente activa (o de lo que haya si no tiene).
+        val fromActive = existing == null || existing.sourceId == null || existing.sourceId == manga.id
+        val entry = if (existing != null) {
+            if (fromActive) {
+                existing.copy(
+                    title = manga.title,
+                    coverUrl = manga.coverUrl ?: existing.coverUrl,
+                    originalLanguage = manga.originalLanguage ?: existing.originalLanguage,
+                    status = status.name,
+                    updatedAt = now,
+                    genres = genres.ifEmpty { existing.genres },
+                    sourceId = existing.sourceId ?: manga.id.takeIf { readable },
+                )
+            } else {
+                existing.copy(status = status.name, updatedAt = now)
+            }
+        } else {
+            LibraryEntity(
+                mangaId = workId,
+                title = manga.title,
+                coverUrl = manga.coverUrl,
+                originalLanguage = manga.originalLanguage,
+                status = status.name,
+                addedAt = now,
+                updatedAt = now,
+                genres = genres,
+                // Vuelve con la fuente con la que se abrió o, si no, con la que tenía.
+                sourceId = if (readable) manga.id else works.readRef(workId),
+            )
+        }
+        if (readable && entry.sourceId == manga.id) works.attach(workId, manga.id)
+        if (fromActive) works.updateInfo(workId, manga.title, manga.coverUrl, manga.originalLanguage)
         db.libraryDao().upsert(entry)
-        if (notify) onLibraryChanged?.invoke(listOf(manga.id))
+        if (notify) onLibraryChanged?.invoke(listOf(workId))
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
-        if (existing == null) runCatching { checkUpdates(listOf(manga.id)) }
+        if (existing == null) runCatching { checkUpdates(listOf(workId)) }
+        return workId
     }
 
-    suspend fun removeFromLibrary(mangaId: String) = db.libraryDao().delete(mangaId)
-
-    suspend fun removeFromLibrary(mangaIds: Collection<String>) {
-        mangaIds.chunked(500).forEach { db.libraryDao().deleteAll(it) }
+    /** Quita la obra de la biblioteca. Su identidad, su progreso y su vínculo con MyAnimeList se conservan. */
+    suspend fun removeFromLibrary(id: String) {
+        works.workIdOf(id)?.let { db.libraryDao().delete(it) }
     }
 
-    suspend fun setStatus(mangaIds: Collection<String>, status: ReadingStatus) {
+    suspend fun removeFromLibrary(ids: Collection<String>) {
+        ids.mapNotNull { works.workIdOf(it) }.chunked(500).forEach { db.libraryDao().deleteAll(it) }
+    }
+
+    suspend fun setStatus(ids: Collection<String>, status: ReadingStatus) {
         val now = System.currentTimeMillis()
-        mangaIds.chunked(500).forEach { db.libraryDao().setStatus(it, status.name, now) }
-        onLibraryChanged?.invoke(mangaIds)
+        val workIds = ids.mapNotNull { works.workIdOf(it) }
+        workIds.chunked(500).forEach { db.libraryDao().setStatus(it, status.name, now) }
+        onLibraryChanged?.invoke(workIds)
     }
 
     /** Guarda los géneros de una obra de la biblioteca (al abrir su ficha). */
     suspend fun rememberGenres(manga: Manga) {
-        val entry = db.libraryDao().get(manga.id) ?: return
+        val workId = works.workIdOf(manga.id) ?: return
+        val entry = db.libraryDao().get(workId) ?: return
+        // Solo con los datos de su fuente activa.
+        if (entry.sourceId != null && entry.sourceId != manga.id) return
         val genres = manga.genres.joinToString("|")
-        if (genres.isNotEmpty() && entry.genres != genres) db.libraryDao().setGenres(manga.id, genres)
+        if (genres.isNotEmpty() && entry.genres != genres) db.libraryDao().setGenres(workId, genres)
         // Obras de extensiones guardadas sin saber su tipo: se completa en cuanto se sabe (etiqueta Manhwa…).
         if (entry.originalLanguage == null && manga.originalLanguage != null) {
-            db.libraryDao().setOrigin(manga.id, manga.originalLanguage)
+            db.libraryDao().setOrigin(workId, manga.originalLanguage)
         }
     }
 
@@ -459,20 +553,24 @@ class MangaRepository(
     /** Completa los géneros (y el tipo, en las de extensiones) de obras guardadas sin ellos. */
     suspend fun backfillGenres() {
         db.libraryDao().getAll()
-            .filter { ExtIds.isExt(it.mangaId) && (it.genres.isEmpty() || it.originalLanguage == null) }
+            .filter { ExtIds.isExt(it.sourceId.orEmpty()) && (it.genres.isEmpty() || it.originalLanguage == null) }
             .take(BACKFILL_EXT_MAX)
             .forEach { entry ->
-                val hint = libraryHint(entry.mangaId) ?: return@forEach
+                val hint = libraryHint(entry.sourceId ?: return@forEach) ?: return@forEach
                 val meta = runCatching { extMeta.check(hint) }.getOrNull() ?: return@forEach
                 if (entry.genres.isEmpty() && meta.genres.isNotEmpty()) {
                     db.libraryDao().setGenres(entry.mangaId, meta.genres.joinToString("|"))
                 }
                 if (entry.originalLanguage == null) meta.originalLanguage?.let { db.libraryDao().setOrigin(entry.mangaId, it) }
             }
-        val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && isMangaDexId(it.mangaId) }
-        missing.map { it.mangaId }.chunked(100).forEach { ids ->
+        val missing = db.libraryDao().getAll().filter { it.genres.isEmpty() && it.sourceId?.let(::isMangaDexId) == true }
+        val workOf = missing.associate { it.sourceId!! to it.mangaId }
+        workOf.keys.chunked(100).forEach { ids ->
             val found = runCatching { api.getMangaBatch(ids, ratings = ContentPrefs.ALL_RATINGS) }.getOrNull() ?: return
-            found.forEach { m -> if (m.genres.isNotEmpty()) db.libraryDao().setGenres(m.id, m.genres.joinToString("|")) }
+            found.forEach { m ->
+                val workId = workOf[m.id] ?: return@forEach
+                if (m.genres.isNotEmpty()) db.libraryDao().setGenres(workId, m.genres.joinToString("|"))
+            }
         }
     }
 
@@ -481,7 +579,7 @@ class MangaRepository(
     /** Fuentes de las extensiones, primero las que más se usan en la biblioteca. */
     suspend fun extensionSourcesByUse(): List<com.mangamanhwa.app.data.extensions.SourceInfo> {
         val all = extensions.sources.first().filter { !it.adult || ContentPrefs.adult.value }
-        val use = db.libraryDao().getAll().mapNotNull { ExtIds.sourceId(it.mangaId) }.groupingBy { it }.eachCount()
+        val use = db.libraryDao().getAll().mapNotNull { e -> e.sourceId?.let { ExtIds.sourceId(it) } }.groupingBy { it }.eachCount()
         return all.sortedByDescending { use[it.id] ?: 0 }
     }
 
@@ -514,41 +612,68 @@ class MangaRepository(
     }
 
     /**
-     * Cambia una obra de la biblioteca a otra fuente (p. ej. de MangaDex sin capítulos a una
-     * extensión): conserva el estado, la fecha en que se añadió, los capítulos leídos (por número)
-     * y el vínculo con MyAnimeList.
+     * Cambia la fuente de lectura de una obra de la biblioteca (p. ej. de MangaDex sin capítulos a una
+     * extensión). La obra sigue siendo la misma: no se crea otra ni se borra nada. Conserva el estado,
+     * la fecha en que se añadió, el historial, las estadísticas, las descargas y MyAnimeList; la fuente
+     * anterior queda como otra referencia de la obra.
+     *
+     * Capítulos: solo se marcan como leídos en la nueva fuente los que tienen el mismo número que uno
+     * terminado (y no son de otro volumen). Los demás no se marcan: su progreso sigue guardado con la
+     * fuente anterior. Las páginas a medias no se trasladan (la paginación puede ser distinta).
+     *
+     * Devuelve false si [to] ya es otra obra de la biblioteca (no se unen solas).
      */
-    suspend fun moveToSource(fromId: String, to: Manga, notify: Boolean = true) {
-        if (fromId == to.id) return
-        val old = db.libraryDao().get(fromId)
-        val readUpTo = db.progressDao().completedFor(fromId).mapNotNull { it.chapterNumber?.toDoubleOrNull() }.maxOrNull()
-        val status = old?.let { ReadingStatus.from(it.status) } ?: db.libraryDao().get(to.id)?.let { ReadingStatus.from(it.status) }
-            ?: ReadingStatus.PLANNED
-        setStatus(to, status, notify = false)
-        if (old != null) {
-            db.libraryDao().get(to.id)?.let {
-                db.libraryDao().upsert(
-                    it.copy(
-                        addedAt = minOf(it.addedAt, old.addedAt),
-                        genres = it.genres.ifEmpty { old.genres },
-                        originalLanguage = it.originalLanguage ?: old.originalLanguage,
-                    ),
-                )
-            }
+    suspend fun moveToSource(fromId: String, to: Manga, notify: Boolean = true): Boolean {
+        // Solo a una fuente de lectura (nunca a un número de MyAnimeList ni a otra identidad).
+        if (!hasReadingSource(to.id)) return false
+        val workId = works.workIdOf(fromId)
+        val old = workId?.let { db.libraryDao().get(it) }
+        if (workId == null || old == null) {
+            setStatus(to, ReadingStatus.PLANNED, notify)
+            return true
         }
-        if (readUpTo != null) {
+        if (old.sourceId == to.id) return true
+        // Volúmenes de los capítulos en la fuente anterior (si se pueden leer), para no confundir capítulos.
+        val oldVolumes = old.sourceId?.let { src ->
+            runCatching { chapters(src) }.getOrNull()?.associate { it.id to it.volume }
+        }.orEmpty()
+        val owner = works.workIdOf(to.id)
+        if (owner != null && owner != workId) {
+            if (db.libraryDao().get(owner) != null) return false
+            // Era de una obra que ya no está en la biblioteca: esa obra conserva sus datos.
+            works.reassign(workId, to.id)
+        } else {
+            works.attach(workId, to.id, prefer = true)
+        }
+        db.libraryDao().upsert(
+            old.copy(
+                sourceId = to.id,
+                title = to.title.ifBlank { old.title },
+                coverUrl = to.coverUrl ?: old.coverUrl,
+                originalLanguage = to.originalLanguage ?: old.originalLanguage,
+                genres = to.genres.joinToString("|").ifEmpty { old.genres },
+                // Otra fuente, otra numeración: el calendario y "NUEVO" se calculan de nuevo.
+                knownChapter = null,
+                latestChapter = null,
+                newCount = 0,
+                updateDay = null,
+                updatePattern = null,
+                lastChapterAt = null,
+                lastCheckedAt = 0,
+            ),
+        )
+        works.updateInfo(workId, to.title, to.coverUrl, to.originalLanguage)
+        val done = db.progressDao().completedFor(workId)
+        if (done.isNotEmpty()) {
             val list = runCatching { chapters(to.id) }.getOrNull().orEmpty()
-            val done = db.progressDao().completedFor(to.id).mapTo(HashSet()) { it.chapterId }
-            val targets = list.filter { c -> c.numberValue?.let { it in 0.0..readUpTo } == true && c.id !in done }
+            val targets = ChapterMatch.sameChapters(done, list, oldVolumes)
             if (targets.isNotEmpty()) setChaptersRead(targets, read = true, notify = false)
         }
-        db.malLinkDao().get(fromId)?.let { link ->
-            // Lo leído según MyAnimeList se vuelve a marcar en la nueva fuente (applyProgress).
-            if (db.malLinkDao().get(to.id) == null) db.malLinkDao().upsert(link.copy(mangaId = to.id, appliedRead = 0))
-            db.malLinkDao().delete(fromId)
-        }
-        if (old != null) removeFromLibrary(fromId)
-        if (notify) onLibraryChanged?.invoke(listOf(to.id))
+        // Lo leído según MyAnimeList se vuelve a marcar en la nueva fuente (applyProgress).
+        db.malLinkDao().get(workId)?.let { db.malLinkDao().upsert(it.copy(appliedRead = 0)) }
+        runCatching { checkUpdates(listOf(workId)) }
+        if (notify) onLibraryChanged?.invoke(listOf(workId))
+        return true
     }
 
     // ---- Historial y estadísticas ----
@@ -576,8 +701,11 @@ class MangaRepository(
     }
 
     /** Quita la etiqueta "NUEVO": el usuario ya ha visto la lista de capítulos. */
-    suspend fun markSeen(mangaId: String, latestNumber: Double? = null) {
-        if (latestNumber != null) db.libraryDao().markSeenUpTo(mangaId, latestNumber) else db.libraryDao().markSeen(mangaId)
+    suspend fun markSeen(id: String, latestNumber: Double? = null) {
+        val workId = works.workIdOf(id) ?: return
+        // Solo con los capítulos de su fuente activa.
+        if (!WorkIds.isWork(id) && db.libraryDao().get(workId)?.sourceId != id) return
+        if (latestNumber != null) db.libraryDao().markSeenUpTo(workId, latestNumber) else db.libraryDao().markSeen(workId)
     }
 
     // ---- Novedades y calendario ----
@@ -589,14 +717,15 @@ class MangaRepository(
      */
     suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> {
         // Las obras sin fuente no tienen capítulos que revisar.
-        val entries = db.libraryDao().getAll().filter { (ids == null || it.mangaId in ids) && !MalIds.isMal(it.mangaId) }
+        val entries = db.libraryDao().getAll().filter { (ids == null || it.mangaId in ids) && it.sourceId != null }
         val found = mutableListOf<NewChapters>()
         val now = java.time.Instant.now()
         val zone = java.time.ZoneId.systemDefault()
         for ((index, entry) in entries.withIndex()) {
             if (index > 0) kotlinx.coroutines.delay(REQUEST_SPACING_MS) // respetar el límite de MangaDex
+            val source = entry.sourceId ?: continue
             val chapters = runCatching {
-                if (ExtIds.isExt(entry.mangaId)) extensions.chapters(entry.mangaId) else api.getLatestChapters(entry.mangaId)
+                if (ExtIds.isExt(source)) extensions.chapters(source) else api.getLatestChapters(source)
             }.getOrNull() ?: continue
             val numbers = chapters.mapNotNull { it.numberValue }.distinct()
             val latest = numbers.maxOrNull()
@@ -607,7 +736,8 @@ class MangaRepository(
             val known = entry.knownChapter ?: latest
             val newCount = if (known != null) numbers.count { it > known } else 0
             val previousLatest = entry.latestChapter
-            val current = db.libraryDao().get(entry.mangaId) ?: continue
+            // Si mientras tanto se cambió de fuente, estos capítulos ya no son los suyos.
+            val current = db.libraryDao().get(entry.mangaId)?.takeIf { it.sourceId == source } ?: continue
             db.libraryDao().upsert(
                 current.copy(
                     knownChapter = known,
@@ -630,8 +760,11 @@ class MangaRepository(
 
     // ---- Progreso ----
 
-    fun observeProgress(mangaId: String): Flow<List<ChapterProgressEntity>> =
-        db.progressDao().observeForManga(mangaId)
+    /** Progreso de todos los capítulos de la obra [id] (de cualquiera de sus fuentes). */
+    fun observeProgress(id: String): Flow<List<ChapterProgressEntity>> =
+        works.observeWorkId(id).flatMapLatest { workId ->
+            workId?.let { db.progressDao().observeForManga(it) } ?: flowOf(emptyList())
+        }
 
     suspend fun progress(chapterId: String): ChapterProgressEntity? = db.progressDao().get(chapterId)
 
@@ -640,29 +773,31 @@ class MangaRepository(
         val previous = db.progressDao().get(chapter.id)
         val reachedEnd = totalPages > 0 && page >= totalPages - 1
         val now = System.currentTimeMillis()
+        val workId = workFor(chapter, manga)
         if (reachedEnd && db.statsDao().getRead(chapter.id) == null) {
-            db.statsDao().upsertRead(ChapterReadEntity(chapter.id, chapter.mangaId, now))
+            db.statsDao().upsertRead(ChapterReadEntity(chapter.id, workId, now, sourceId = chapter.mangaId))
         }
         db.progressDao().upsert(
             ChapterProgressEntity(
                 chapterId = chapter.id,
-                mangaId = chapter.mangaId,
+                mangaId = workId,
                 chapterNumber = chapter.number,
                 lastPage = page,
                 totalPages = totalPages,
                 completed = reachedEnd || previous?.completed == true,
                 updatedAt = now,
+                sourceId = chapter.mangaId,
             ),
         )
         // Al leer, la obra pasa sola a "Leyendo": si no estaba en la biblioteca se añade, y si estaba
         // en "Plan para leer", "Pausado" o "Abandonado" se mueve. "Completado" se respeta (relectura).
-        val entry = db.libraryDao().get(chapter.mangaId)
+        val entry = db.libraryDao().get(workId)
         val title = manga?.title ?: entry?.title
         if (title != null) {
             db.historyDao().upsert(
                 HistoryEntity(
                     chapterId = chapter.id,
-                    mangaId = chapter.mangaId,
+                    mangaId = workId,
                     title = title,
                     coverUrl = manga?.coverUrl ?: entry?.coverUrl,
                     originalLanguage = manga?.originalLanguage ?: entry?.originalLanguage,
@@ -670,6 +805,7 @@ class MangaRepository(
                     lastPage = page,
                     totalPages = totalPages,
                     readAt = now,
+                    sourceId = chapter.mangaId,
                 ),
             )
         }
@@ -677,29 +813,36 @@ class MangaRepository(
             entry == null -> runCatching { setStatus(manga ?: manga(chapter.mangaId), ReadingStatus.READING) }
             entry.status != ReadingStatus.READING.name && entry.status != ReadingStatus.COMPLETED.name -> {
                 db.libraryDao().upsert(entry.copy(status = ReadingStatus.READING.name, updatedAt = now))
-                onLibraryChanged?.invoke(listOf(chapter.mangaId))
+                onLibraryChanged?.invoke(listOf(workId))
             }
             else -> {
-                db.libraryDao().touch(chapter.mangaId, now)
+                db.libraryDao().touch(workId, now)
                 // Capítulo terminado por primera vez: cuenta para MyAnimeList.
-                if (reachedEnd && previous?.completed != true) onLibraryChanged?.invoke(listOf(chapter.mangaId))
+                if (reachedEnd && previous?.completed != true) onLibraryChanged?.invoke(listOf(workId))
             }
         }
     }
 
+    /** La obra de Shiori de un capítulo (se crea si es la primera vez que se lee algo de esa obra). */
+    private suspend fun workFor(chapter: Chapter, manga: Manga? = null): String =
+        works.ensure(chapter.mangaId, manga?.title.orEmpty(), manga?.coverUrl, manga?.originalLanguage)
+
     suspend fun setChaptersRead(chapters: List<Chapter>, read: Boolean, notify: Boolean = true) {
+        val workIds = HashMap<String, String>()
         if (read) {
+            for (ref in chapters.map { it.mangaId }.distinct()) workIds[ref] = workFor(chapters.first { it.mangaId == ref })
             val now = System.currentTimeMillis()
             db.progressDao().upsertAll(
                 chapters.map {
                     ChapterProgressEntity(
                         chapterId = it.id,
-                        mangaId = it.mangaId,
+                        mangaId = workIds.getValue(it.mangaId),
                         chapterNumber = it.number,
                         lastPage = (it.pages - 1).coerceAtLeast(0),
                         totalPages = it.pages,
                         completed = true,
                         updatedAt = now,
+                        sourceId = it.mangaId,
                     )
                 },
             )
@@ -709,8 +852,7 @@ class MangaRepository(
                 db.statsDao().deleteReads(ids)
             }
         }
-        if (notify && read && chapters.isNotEmpty() && db.libraryDao().get(chapters.first().mangaId) != null) {
-            onLibraryChanged?.invoke(chapters.map { it.mangaId }.distinct())
-        }
+        val inLibrary = workIds.values.distinct().filter { db.libraryDao().get(it) != null }
+        if (notify && read && inLibrary.isNotEmpty()) onLibraryChanged?.invoke(inLibrary)
     }
 }

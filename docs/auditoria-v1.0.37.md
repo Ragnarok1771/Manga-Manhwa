@@ -21,16 +21,21 @@ eso se anota aparte y solo cuenta como verificado si se comprobó ese detalle.
 |---|---|---|---|---|---|
 | 5.1 | La copia completa no incluye `mal_links` | **Verificado en dispositivo** (restauración sobre la instalación existente: 73 vínculos). **No probado en instalación limpia** | v1.0.41 | `data/backup/BackupManager.kt`, `data/mal/MyAnimeList.kt` | `BackupTest.restoresLocalProgressAndMalTracking`, `restoresOldFormatWithoutMalLinks`, `malLinkMergeNeverLosesProgress` |
 | 5.2 | Compatibilidad con copias anteriores | Probado (simulado) | v1.0.41 | `data/backup/BackupManager.kt` | `BackupTest.restoresOldFormatWithoutMalLinks`, `rejectsOtherFiles` |
-| 5.3 | Tokens de MyAnimeList sin cifrar | Implementado y probado (simulado). En el móvil: **continuidad funcional verificada** (sigue conectado y sincroniza tras actualizar). **Almacenamiento interno sin verificar**: pendiente de «Revisar vínculos» → «Sesión en este móvil» (v1.0.45) | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
+| 5.3 | Tokens de MyAnimeList sin cifrar | Implementado y probado (simulado). **Verificado en dispositivo** con la v1.0.45: «Revisar vínculos» → «Sesión en este móvil» dice «cifrada con una clave de Android Keystore (AES-256-GCM). No hay llaves sin cifrar». **Limitación**: es la comprobación que hace la propia app; nadie ha abierto el archivo desde fuera | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
 | 5.4 | Tokens fuera de las copias | Probado (simulado); en el móvil no se abrió el archivo | v1.0.41 | `res/xml/*_rules.xml` (ya estaba), `BackupManager.kt` | `BackupTest.restoresLocalProgressAndMalTracking` (la copia no contiene las llaves) |
 | 5.5 | Desconectar MyAnimeList borraba todos los vínculos (hallado en este diagnóstico) | Probado (simulado) | v1.0.41 | `data/mal/MalSync.kt`, `data/mal/MyAnimeList.kt` | `MalSyncTest.disconnectKeepsTracking` |
 | 5.6 | Copias automáticas en la carpeta elegida (SAF) | **Verificado en dispositivo** (copias del 7-12 y de la 1:24 en «Copia Shiori») | — | — | — |
-| E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | Implementado y probado (simulado). Pendiente en dispositivo: abrir Mago Infinito | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
-| 5.7 | Mezcla de cuentas de MyAnimeList: los vínculos no sabían de qué cuenta eran; al conectar otra cuenta se le enviaba el seguimiento de la anterior (hallado en la revisión del bloque 1) | Implementado y probado (simulado). Pendiente en dispositivo | v1.0.45 | `data/mal/MyAnimeList.kt`, `data/mal/MalSync.kt`, `data/backup/BackupManager.kt`, `data/local/Database.kt` (v8), `MangaApp.kt`, `ui/settings/SettingsScreen.kt` | `MalSyncTest.oldSessionAdoptsItsLinks`, `anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart`, `LibraryTest.migratesFromVersion3` (3 → 8) |
-| 5.8 | 45 obras restauradas frente a 73 vínculos con MyAnimeList | Investigado en el código; herramienta de revisión implementada y probada (simulado). Pendiente: ver los números reales en el móvil | v1.0.45 | `data/mal/MalSync.kt` (`review`), `ui/settings/SettingsScreen.kt` | `MalSyncTest.reviewExplainsTheLinks` |
-| 2 | Identidad propia de las obras | Pendiente (bloque 2) | — | — | — |
+| E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | **Verificado en dispositivo** (v1.0.45): Mago Infinito se lee en vertical en automático; mangas y manhwas con su tipo correcto | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
+| 5.7 | Mezcla de cuentas de MyAnimeList: los vínculos no sabían de qué cuenta eran; al conectar otra cuenta se le enviaba el seguimiento de la anterior (hallado en la revisión del bloque 1) | Implementado y probado (simulado). En el móvil (v1.0.45): 74 vínculos de esta cuenta, 0 de otra, 0 sin cuenta; sincroniza bien. **Separación con una segunda cuenta real sin probar** (no hay otra cuenta) | v1.0.45 | `data/mal/MyAnimeList.kt`, `data/mal/MalSync.kt`, `data/backup/BackupManager.kt`, `data/local/Database.kt` (v8), `MangaApp.kt`, `ui/settings/SettingsScreen.kt` | `MalSyncTest.oldSessionAdoptsItsLinks`, `anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart`, `LibraryTest.migratesFromVersion3` (3 → 8) |
+| 5.8 | 45 obras restauradas frente a 73 vínculos con MyAnimeList | **Verificado en dispositivo** (v1.0.45): 74 vínculos, 45 de obras de la biblioteca (21 «Sin fuente»), 29 de obras quitadas, 0 no encontrados, 0 sin buscar. Coincide con la explicación | v1.0.45 | `data/mal/MalSync.kt` (`review`), `ui/settings/SettingsScreen.kt` | `MalSyncTest.reviewExplainsTheLinks` |
+| 2 | Identidad propia de las obras (base de datos v9) | Implementado y probado (simulado, 17 pruebas exigidas). **Pendiente en dispositivo** | v1.0.47 | ver «Informe del bloque 2» | `IdentityTest` (6), `MalSyncTest` (identidad y cambio de fuente), `BackupTest` (formatos 1, 2 y 3), `LibraryTest.migratesFromVersion3` |
+| UI1 | Botones del aviso de actualización desalineados («Actualizar ahora» más a la derecha; visto en la v1.0.45) | Implementado (cambio visual aparte: los tres botones en una columna, alineados a la derecha, con el mismo espacio). Pendiente en dispositivo | v1.0.47 | `ui/update/UpdateDialog.kt` | — (visual) |
 | 1, 3 | Independencia de MangaDex y MyAnimeList | Pendiente (bloque 3) | — | — | — |
 | 4 | +18 en tres estados y botón recordado | Pendiente (bloque 3) | — | — | — |
+
+Bloque 1 aprobado por el usuario tras probar la v1.0.45. Limitaciones que siguen anotadas: la
+comprobación del cifrado es la que hace la propia app; la restauración se probó sobre la instalación
+existente, no en una limpia; la separación de cuentas no se ha probado con una segunda cuenta real.
 
 Decisiones del usuario (8-12-2026):
 - +18: tres estados (no adulto, adulto, desconocido). Se ocultan solo las obras que una fuente fiable
@@ -304,82 +309,222 @@ progreso de MyAnimeList). **No se borra ningún registro.**
   añadida desde dos fuentes): se lista como duplicado, **sin unir nada**;
 - de qué cuenta es cada vínculo.
 
-**Pendiente:** abrir Ajustes → MyAnimeList → «Revisar vínculos» en el móvil y anotar los números
-reales aquí.
+**Números reales en el móvil (v1.0.45):** 74 vínculos guardados, 74 encontrados, 0 no
+encontrados, 0 sin buscar; 45 de obras de la biblioteca (21 de ellas «Sin fuente»); 29 de obras ya
+quitadas; 74 de esta cuenta, 0 de otra, 0 sin cuenta. Ejemplo comprobado: Bjorko-chan, quitada de Shiori, sigue en MyAnimeList (como se
+espera: Shiori nunca borra nada en MyAnimeList).
 
 ## Pendientes para fases posteriores (anotados, no implementados)
 
 | Asunto | Estado | Fase |
 |---|---|---|
-| Mago Infinito se leía como manga (de derecha a izquierda) | Corregido en código en la v1.0.43 (E1); pendiente de verificar en el móvil | Verificación con la v1.0.45 |
+| Mago Infinito se leía como manga (de derecha a izquierda) | Verificado en el móvil con la v1.0.45 (E1) | Cerrado |
+| Mieruko-chan: posible sentido de lectura incorrecto | Anotado; sin investigar | Fase posterior |
+| Dar fuente a las 21 obras «Sin fuente» | La identidad ya permite añadirles fuente sin perder nada (bloque 2). La búsqueda de proveedores es del bloque 3 | Bloque 3 |
+| Optimizar el sistema de fuentes | Anotado | Fase posterior |
+| Mejoras estéticas y funciones del documento maestro | Anotado; no se empieza hasta terminar la auditoría | Fase posterior |
 | Carga lenta de algunos capítulos | Sin reproducir; falta saber la fuente y el capítulo | Por investigar cuando se repita |
-| Quitar una obra de Shiori no la quita de MyAnimeList | Comportamiento actual a propósito. Más adelante, opciones explícitas: quitar solo de Shiori, solo de MyAnimeList o de las dos. **Nunca borrado remoto automático** | Fase posterior a los bloques de la auditoría |
+| Quitar una obra de Shiori no la quita de MyAnimeList (borrado independiente: solo Shiori, solo MyAnimeList o los dos) | Comportamiento actual a propósito. Más adelante, opciones explícitas: quitar solo de Shiori, solo de MyAnimeList o de las dos. **Nunca borrado remoto automático** | Fase posterior a los bloques de la auditoría |
 | Corregir a mano el formato de una obra (manga, manhwa, manhua) cuando los metadatos están mal | Anotado | Fase posterior a los bloques de la auditoría |
 
 ---
 
-# Diseño propuesto del bloque 2: identidad propia de cada obra (pendiente de aprobación)
+# Informe del bloque 2: identidad propia de cada obra (base de datos v9, v1.0.47)
 
-**Situación actual.** El identificador de una obra es el de su fuente (UUID de MangaDex,
-`ext:<fuente>:<url>` o `mal:<número>`) y aparece en 6 tablas, en el modo de lectura de cada obra y
-en las descargas. Cambiar de fuente obliga a crear otra obra y borrar la vieja.
+**Problema.** El identificador de una obra era el de su fuente (UUID de MangaDex,
+`ext:<fuente>:<url>` o `mal:<número>`). Cambiar de fuente creaba otra obra y borraba la anterior;
+quitar una extensión o que MangaDex perdiera los capítulos dejaba la obra sin forma de seguir
+siendo la misma.
 
-**Modelo nuevo (base de datos v9)**
-- `library.mangaId` pasa a ser el **id permanente de Shiori**: `w:<uuid>` para todas las obras.
-  Nunca cambia.
-- Nueva tabla `work_refs (workId, kind, provider, ref, priority, confirmed, addedAt)`. Guarda las
-  referencias de cada obra:
-  - `kind = READ`: fuentes de lectura (MangaDex, extensiones). Puede haber varias; la de mayor
-    prioridad es la activa.
-  - `kind = TRACK`: servicios de seguimiento (MyAnimeList hoy; preparado para otros).
-  - `confirmed = false`: coincidencia dudosa, nunca se usa sin que la confirmes.
-- `mal_links` sigue, pero colgada del id permanente.
-- Los datos propios de una fuente se quedan con el id de la fuente, porque describen a la fuente y
-  no a la obra: `readability` y `ext_meta`.
-- Progreso aproximado: columna `readUpTo` en `library` («leído hasta el N»). Viene de MyAnimeList o
-  de la fuente anterior, sin marcar capítulos sueltos. Los capítulos por debajo se ven como «leído
-  (aprox.)». Los que abres en el lector quedan como leídos seguros.
+## Modelo nuevo (v9)
 
-**Migración 8 → 9 (sin pérdidas)**
-1. **Antes de migrar**, se copia el archivo de la base de datos entero a la carpeta privada. Si
-   elegiste carpeta de copias, también a esa carpeta. Ajustes ofrecerá «Volver a la base de datos
-   anterior» hasta que confirmes que todo está bien.
-2. Cada obra de la biblioteca recibe su `w:<uuid>` y una referencia `READ` a su fuente actual. Las
-   «Sin fuente» no tienen ninguna; su `mal:<n>` pasa a una referencia `TRACK`.
-3. Se cambia el id en `chapter_progress`, `history`, `chapter_reads`, `downloads` y `mal_links`.
-   Las filas del historial y las estadísticas de obras que ya no están en la biblioteca reciben
-   también un id permanente, para no perderlas.
-4. Las descargas guardan su carpeta actual en una columna nueva: **no se mueve ningún archivo**.
-5. Los modos de lectura por obra (`reader_mode_<id>`) se pasan al id nuevo.
-6. Comprobación final: mismo número de filas en cada tabla. Si algo no cuadra, la migración se
-   aborta y la app sigue con la base de datos copiada.
+| Qué | Dónde | Clave |
+|---|---|---|
+| Identidad de la obra (permanente) y sus datos generales (título, portada, país, fecha de creación) | tabla `works` | `id` = `w:<uuid>` |
+| Referencias externas: fuentes de lectura (`READ`: MangaDex, `ext:<fuente>`) y seguimiento (`TRACK`: `mal:<número>`) | tabla `work_refs` (`ref`, `workId`, `provider`, `kind`, `priority`, `confirmed`, `addedAt`) | `ref` (cada referencia es de **una sola** obra) |
+| Biblioteca (estado, fechas, géneros, calendario) | `library` | `mangaId` = identidad; `sourceId` = fuente activa (null = «Sin fuente») |
+| Progreso por capítulo (página exacta) | `chapter_progress` | `chapterId`; `mangaId` = identidad; `sourceId` = fuente del capítulo |
+| Historial, capítulos leídos por día | `history`, `chapter_reads` | `chapterId`; `mangaId` = identidad; `sourceId` = fuente |
+| Descargas | `downloads` | `chapterId`; `mangaId` = identidad; `sourceId` = fuente (da la carpeta del archivo) |
+| Seguimiento por cuenta de MyAnimeList (capítulos, valoración, estado sincronizado, cuenta) | `mal_links` | `mangaId` = identidad |
+| Datos de una fuente concreta (capítulos legibles, +18/país/géneros de extensiones) | `readability`, `ext_meta` | id de la fuente (sin cambios: describen la fuente, no la obra) |
+| Tiempo de lectura por día | `reading_time` | día (sin cambios) |
+| Modo de lectura por obra | DataStore `reader_mode_<id>` | se busca por la identidad y luego por sus referencias; los nuevos se guardan con la identidad |
 
-**Cambio de fuente (`moveToSource`)**
-- Solo añade o activa una referencia `READ`: el id, el historial, las estadísticas, las descargas y
-  MyAnimeList no se tocan.
-- Capítulos:
-  - Mismo número en las dos fuentes = equivalencia **confirmada**: se marca como leído.
-  - Lo demás no se marca: queda como progreso **aproximado** (`readUpTo`). Si leíste el 1 y el 50,
-    en la fuente nueva se marcan el 1 y el 50, y «leído hasta el 50» se muestra como aproximado,
-    sin rellenar del 2 al 49.
-- Ninguna fusión automática: si dos obras de la biblioteca apuntan a la misma fuente o a la misma
-  obra de MyAnimeList, se avisa y eliges tú.
+**Decisiones de arquitectura**
+- La identidad nunca cambia: ni al cambiar de fuente, ni al quitar o romperse una extensión, ni si
+  MangaDex pierde los capítulos, ni al desconectar MyAnimeList, ni al cambiar título o portada.
+- Las pantallas pueden usar la identidad o una referencia; el repositorio traduce. Todo lo que se
+  guarda cuelga de la identidad y cada fila recuerda su fuente (`sourceId`). Así el progreso y el
+  historial de la fuente anterior siguen guardados y se pueden abrir.
+- El número de MyAnimeList es una referencia de la obra (`mal:<n>`, sin cuenta). Lo propio de cada
+  cuenta sigue en `mal_links` con su cuenta. Solo se añade como referencia cuando es seguro
+  (MangaDex o la extensión lo dan, vínculo a mano, importación por número); una coincidencia solo
+  por título queda como vínculo, no como referencia.
+- No hay identificadores sacados del título normalizado.
+- Nada se une solo: una referencia que ya es de otra obra no se mueve (salvo al cambiar de fuente a
+  una obra que **ya no está** en la biblioteca: esa obra conserva todos sus datos y solo deja de
+  usar esa referencia). Dos obras con el mismo título siguen siendo dos. Dos obras vinculadas al
+  mismo número de MyAnimeList siguen siendo dos (se listan como duplicado en «Revisar vínculos»).
+  Los vínculos de cuentas distintas nunca se mezclan.
+- Quitar una obra de la biblioteca solo quita su fila de `library`: su identidad, referencias,
+  progreso, historial, descargas y vínculos se conservan. Al volver a añadirla (desde Explorar, su
+  ficha o la importación de MyAnimeList) es la misma obra, con su fuente y lo leído.
+- Original, adaptación, secuela o edición: son obras distintas salvo que una referencia segura diga
+  lo contrario (en MyAnimeList cada una tiene su número). No se deduce nada del título.
 
-**Pantallas.** Ficha, lector, biblioteca, inicio, historial, calendario y descargas reciben el id
-permanente. Desde Explorar se abre una obra por el id de su fuente: si ya está en tu biblioteca, se
-muestra esa obra.
+**Diferencias con el diseño propuesto antes de empezar**
+- `library.mangaId` es la identidad y la fuente activa va en `library.sourceId` (en vez de una
+  referencia «activa» por prioridad): una consulta menos en cada pantalla.
+- **Sin** columna `readUpTo` (progreso aproximado): no se muestra nada como «leído (aprox.)». Lo no
+  equivalente con seguridad simplemente no se marca en la fuente nueva y sigue guardado con la
+  anterior.
+- La copia previa a la migración va solo a la carpeta privada de la app (no a la carpeta de copias
+  elegida) y **no** hay botón «Volver a la base de datos anterior» (ver «Recuperación»).
+- Los modos de lectura no se copian: se leen con la clave antigua si no hay una nueva.
 
-**Copias de seguridad.** El formato 3 incluye `work_refs` y `readUpTo`. Las copias de formato 1 y 2
-se convierten al restaurarlas (cada id antiguo pasa a su obra).
+## Migración 8 → 9 (`data/local/IdentityMigration.kt`)
 
-**Pruebas previstas (simuladas).** Migración con una base de datos v7 real de prueba, con todas las
-tablas llenas y comprobando cada dato:
-- obra «Sin fuente»;
-- obra con descargas;
-- obra con modo de lectura propio;
-- historial de una obra ya borrada;
-- cambio de fuente con saltos de capítulos;
-- restauración de copias de formato 1, 2 y 3.
+1. **Copia previa** (`data/local/PreMigrationCopy.kt`): antes de abrir la base de datos, si es de
+   una versión anterior, se vuelca lo pendiente del registro (WAL) y se copia el archivo entero a
+   `files/db-copias/manga-v8-<fecha>.db` (primero como `.part`, comprobando el tamaño). No se borra
+   sola y no entra en las copias de Google (`backup_rules.xml`, `data_extraction_rules.xml`).
+2. **Análisis**: se recogen todos los identificadores de obra de `library`, `history`, `downloads`,
+   `mal_links`, `chapter_progress` y `chapter_reads` (también los de obras ya quitadas). El título
+   sale, por este orden, de la biblioteca, el historial, las descargas o MyAnimeList; la fecha de
+   creación es la más antigua conocida.
+3. **Una obra por identificador antiguo**, con ese identificador como referencia confirmada
+   (`mal:<n>` como `TRACK`, el resto como `READ`). Nada se une.
+4. El número de MyAnimeList de cada vínculo encontrado pasa a ser referencia `TRACK` de su obra
+   (si dos obras tienen el mismo, solo la primera vinculada; las dos conservan su vínculo).
+5. Columna nueva `sourceId` en `library`, `chapter_progress`, `history`, `chapter_reads` y
+   `downloads` = identificador antiguo (null en las «Sin fuente»), y `mangaId` = la identidad.
+   `mal_links` cambia solo su `mangaId`.
+6. **Comprobación**: mismo número de filas en cada tabla, ninguna fila sin obra, ninguna obra de
+   más. Si algo no cuadra, la migración lanza un error.
+7. Todo ocurre en **una transacción** (Room la abre para las migraciones): si falla, se deshace
+   entera y la base de datos queda en la v8 sin cambios. No hay migración destructiva ni
+   `fallbackToDestructiveMigration`: la app nunca borra la biblioteca para arrancar.
 
-**Riesgo principal.** Es el cambio más grande hecho hasta ahora: toca casi todas las pantallas. Por
-eso la copia previa y la opción de volver atrás.
+Descargas: el archivo de cada capítulo sigue en `downloads/<hash fuente>/<hash capítulo>.cbz`
+(calculado con `sourceId`), así que **no se mueve ningún archivo**.
+
+## Cambio de fuente (`MangaRepository.moveToSource`)
+
+- No crea otra obra ni borra nada: añade la fuente como referencia preferida y cambia
+  `library.sourceId`. Estado, fecha de alta, valoración, vínculo con MyAnimeList, historial,
+  estadísticas y descargas se quedan.
+- El calendario y «NUEVO» se recalculan (otra fuente, otra numeración).
+- Capítulos (`data/ChapterMatch.kt`): solo se marca como leído en la fuente nueva un capítulo con
+  el **mismo número** que uno terminado y sin volúmenes que se contradigan. No se marca si el número
+  está en varios volúmenes de la fuente nueva, si el volumen no coincide, si no tiene número
+  (oneshots) o si la lista de capítulos de la fuente nueva no se pudo leer. Lo leído a medias nunca
+  se da por terminado y su página no se traslada (la paginación puede ser otra). Lo no marcado no
+  se pierde: sigue guardado con su fuente y su página, y se puede resolver más adelante.
+- Si la fuente elegida ya es otra obra de la biblioteca, no se cambia (devuelve false) y se abre
+  esa obra: no se unen solas.
+- Lo leído según MyAnimeList se vuelve a aplicar en la fuente nueva al abrir la ficha.
+
+## Copias de seguridad
+
+- **Formato 3**: añade `works` y `workRefs`. Al restaurar, cada obra de la copia es la del móvil
+  con su misma identidad o con alguna referencia en común; si no hay ninguna, se crea con su
+  identidad y sus referencias. Las referencias que en el móvil son de otra obra no se mueven.
+- **Formatos 1 y 2** (v1.0.45 y anteriores): cada id antiguo es una referencia; si en el móvil ya es
+  de una obra, es esa; si no, se crea. La fuente de cada fila es su id antiguo.
+- Restaurar dos veces la misma copia no duplica nada.
+- **No hay vuelta atrás de formato**: una copia de formato 3 no se puede restaurar en la v1.0.45 o
+  anteriores (dice «Esta copia es de una versión más nueva de Shiori»). Las copias antiguas siguen
+  sirviendo en las dos versiones.
+- Siguen fuera de las copias: la sesión de MyAnimeList y las extensiones (se vuelven a descargar con
+  su firma comprobada).
+
+## Recuperación ante una migración fallida
+
+1. Si la migración falla, Android deshace la transacción: la base de datos queda en la v8 con todos
+   sus datos. Esa versión de la app no podrá abrirse, pero **no borra nada**. **No desinstalar**
+   (desinstalar sí borra los datos).
+2. Se publica una versión corregida; al instalarla encima, migra la base de datos v8 que quedó
+   intacta. (Android no deja instalar encima una versión anterior, como la v1.0.45, sin desinstalar.)
+3. Si aun así faltara algo: la copia exacta de la v8 está en `files/db-copias/` (carpeta privada;
+   para sacarla hace falta `adb` en un móvil con depuración, o una versión futura con un botón para
+   exportarla), y las copias de seguridad JSON (automáticas o manuales) se pueden restaurar en la
+   versión nueva.
+4. Limitaciones: no hay botón para volver a la copia previa; volver a la v1.0.45 después de migrar
+   no es posible sin desinstalar, y las copias de formato 3 no se pueden abrir en la v1.0.45. Por eso
+   conviene hacer una copia manual **antes** de actualizar.
+
+## Archivos
+
+- Nuevos: `data/works/Works.kt` (`WorkIds`, `Providers`, `RefKind`, `WorkEntity`, `WorkRefEntity`,
+  `WorkDao`, `WorkStore`), `data/local/IdentityMigration.kt`, `data/local/PreMigrationCopy.kt`,
+  `data/ChapterMatch.kt`.
+- Cambiados: `data/local/Database.kt` (v9, `sourceId`), `MangaApp.kt` (copia previa y migración),
+  `data/MangaRepository.kt` (traducción identidad/referencia, `setStatus`, `moveToSource`,
+  progreso, calendario), `data/Models.kt` (`hasReadingSource`), `data/download/Downloads.kt`,
+  `data/mal/MalSync.kt`, `data/backup/BackupManager.kt` (formato 3, `BackupIdentity`),
+  `data/SettingsRepository.kt` (modo de lectura con varias claves), `ui/detail/*`,
+  `ui/home/HomeViewModel.kt`, `ui/library/LibraryViewModel.kt`, `ui/reader/ReaderViewModel.kt`,
+  `res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`.
+- Cambio visual aparte: `ui/update/UpdateDialog.kt` (botones del aviso de actualización).
+
+## Pruebas (simuladas, Robolectric; 81 pruebas, 0 fallos, 1 omitida que necesita internet)
+
+Datos de prueba inventados que imitan la biblioteca real (obras de MangaDex, de extensiones y «Sin
+fuente», obras quitadas con historial y vínculo, dos cuentas de MyAnimeList, vínculos «no
+encontrados», dos obras con el mismo título y dos con el mismo número de MyAnimeList, descargas con
+su archivo). Sin credenciales ni datos personales.
+
+| # | Prueba exigida | Cómo se prueba |
+|---|---|---|
+| 1 | Migración 8 → 9 | `IdentityTest.migratesVersion8KeepingEverything` (base v8 creada con las migraciones reales 3 → 8), `LibraryTest.migratesFromVersion3` (3 → 9) |
+| 2 | Todas las obras | ídem: 5 de la biblioteca + 2 quitadas = 7 obras, una por id antiguo |
+| 3 | Historial | ídem (también el de una obra quitada) |
+| 4 | Capítulos leídos y posiciones | ídem (página 7 de 20 a medias, terminados, `chapter_reads`, tiempo de lectura) |
+| 5 | Valoraciones y estados | ídem (estado de cada obra; valoración, capítulos y estado sincronizado de cada vínculo) |
+| 6 | Vínculos con MyAnimeList | ídem (7 vínculos con su cuenta) |
+| 7 | Vínculos huérfanos | ídem (obras quitadas conservan vínculo, sin volver a la biblioteca) |
+| 8 | Separación de cuentas | ídem (vínculo de la cuenta 2 intacto); `MalSyncTest.anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart` |
+| 9 | Obras «Sin fuente» | ídem (sin fuente, con estado, número de MyAnimeList y capítulos importados); `MalSyncTest.readdedWorkIsTheSameWork` |
+| 10 | Varias fuentes en una identidad | `IdentityTest.oneIdentityManyProviders`, `MalSyncTest.switchingSourcesKeepsTheIdentityAndProgress` |
+| 11 | Cambio de fuente sin cambiar la identidad | `MalSyncTest.switchingSourcesKeepsTheIdentityAndProgress`, `movesToAnotherSource`, `movesZeroChapterMangaDexWork`, `doesNotMergeTwoLibraryWorks`; equivalencia de capítulos: `IdentityTest.chapterEquivalenceOnlyWhenClear` |
+| 12 | Sin duplicados por la migración | `IdentityTest.migratesVersion8KeepingEverything` (las dos «Obra A» y las dos con el mismo número de MyAnimeList siguen separadas) |
+| 13 | Descargas | ídem: la fila apunta al mismo archivo `.cbz`, que sigue en su sitio |
+| 14 | Copias antiguas y nuevas | `BackupTest.restoresNewFormatOntoExistingWorks` (formato 3 en un móvil con la obra con otra identidad, dos veces; formato futuro rechazado), `oldFormatMapsToTheExistingWork` (formato 2), `restoresOldFormatWithoutMalLinks` (formato 1), `backupRoundTripAndMerge` |
+| 15 | Migración fallida | `IdentityTest.failedMigrationLeavesVersion8Intact` (estado inesperado simulado: la migración falla y la base de datos sigue en v8, con todas sus filas y sin columnas nuevas); `copiesTheDatabaseBeforeMigrating` |
+| 16 | Sincronizaciones repetidas | `MalSyncTest.importsTheWholeList` (importar tres veces y sincronizar: mismas obras y vínculos), `sendsShioriProgress` |
+| 17 | Funciones del bloque 1 | Toda la batería anterior sigue pasando: `MalTokensTest`, `BackupTest`, pruebas de cuentas y «Revisar vínculos» de `MalSyncTest` |
+
+Además: `IdentityTest.readerModeFallsBackToTheOldKey` (el modo de lectura elegido antes se
+conserva).
+
+**Nada de esto está verificado en dispositivo todavía.**
+
+## Riesgos pendientes
+
+- Es el cambio más grande hasta ahora: toca casi todas las pantallas. Las pruebas cubren los datos;
+  la navegación entre pantallas solo se puede comprobar en el móvil.
+- `mal_links` sigue teniendo una fila por obra: una obra no puede tener a la vez seguimiento de dos
+  cuentas (el de la otra cuenta se conserva y no se envía; no se sobrescribe).
+- Una obra creada por una copia de formato 3 cuya fuente activa en el móvil ya es referencia de otra
+  obra queda con esa fuente compartida (no se une ni se mueve). Caso raro; se verá en «Revisar
+  vínculos».
+- Sin vuelta atrás a la v1.0.45 tras migrar (ver «Recuperación»).
+
+## Qué comprobar en el móvil (v1.0.47)
+
+1. **Antes de actualizar**: hacer una copia de seguridad manual (Ajustes → Copia de seguridad).
+2. Actualizar sin desinstalar. La app abre sin errores.
+3. Biblioteca: mismas obras (45), mismos estados, mismas portadas; las 21 «Sin fuente» siguen ahí.
+4. Ajustes → MyAnimeList → «Revisar vínculos»: los mismos números que en la v1.0.45 (74 vínculos, 45
+   vinculadas, 21 sin fuente, 29 de obras quitadas, 74 de esta cuenta).
+5. Historial y estadísticas: mismas entradas y mismo tiempo de lectura.
+6. Abrir una obra a medias: «Continuar» lleva al mismo capítulo y página.
+7. Una obra descargada: se lee sin internet.
+8. Una obra con modo de lectura elegido a mano: lo conserva. Mago Infinito sigue en vertical.
+9. Cambiar de fuente una obra (ficha → «Buscar en mis extensiones»): sigue siendo la misma obra en la
+   biblioteca, con su estado, su vínculo y su historial; los capítulos se marcan solo si coinciden.
+10. Quitar una obra y volver a añadirla: vuelve con su progreso.
+11. «Sincronizar ahora» dos veces: «Todo está al día», sin obras repetidas.
+12. Hacer una copia nueva (formato 3) y, si se puede, restaurarla.
+13. El aviso de actualización: los tres botones juntos y alineados a la derecha.

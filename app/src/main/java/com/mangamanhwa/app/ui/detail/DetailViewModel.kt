@@ -189,13 +189,13 @@ class DetailViewModel(
         otherJob?.cancel()
         otherJob = viewModelScope.launch {
             remote.update { it.copy(otherSources = emptyList(), otherSearching = true, otherProgress = null) }
-            val currentSource = ExtIds.sourceId(mangaId)
+            val currentSource = ExtIds.sourceId(manga.id)
             fun add(hits: List<SourceHit>) = remote.update { s ->
                 val merged = (s.otherSources.orEmpty() + hits).distinctBy { it.manga.id }
                 s.copy(otherSources = merged.sortedByDescending { it.exact })
             }
             // MangaDex también, salvo que la obra ya sea de MangaDex (obras de extensiones y «Sin fuente»).
-            if (!isMangaDexId(mangaId)) {
+            if (!isMangaDexId(manga.id)) {
                 runCatching { repository.search(q, emptySet(), com.mangamanhwa.app.data.ComicKind.ALL, com.mangamanhwa.app.data.SortOrder.POPULAR, 0) }
                     .getOrNull()?.items?.take(5)?.let { found ->
                         val readable = runCatching { repository.readability(found.map { it.id }) }.getOrDefault(emptyMap())
@@ -227,6 +227,7 @@ class DetailViewModel(
             remote.update { it.copy(otherSearching = true, otherProgress = "Cambiando de fuente…") }
             runCatching {
                 repository.extensions.remember(hit.manga)
+                // Si esa obra ya es otra de la biblioteca, no se unen: se abre esa.
                 if (state.value.status != null) repository.moveToSource(mangaId, hit.manga)
             }
             remote.update { it.copy(otherSources = null, otherSearching = false, otherProgress = null, movedTo = hit.manga.id) }

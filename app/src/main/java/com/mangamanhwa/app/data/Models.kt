@@ -38,8 +38,12 @@ object MalIds {
     fun parse(id: String): Int? = if (isMal(id)) id.removePrefix(PREFIX).toIntOrNull() else null
 }
 
-/** Es una obra de MangaDex (ni de una extensión ni sin fuente). */
-fun isMangaDexId(id: String) = !com.mangamanhwa.app.data.extensions.ExtIds.isExt(id) && !MalIds.isMal(id)
+/** Es una obra de MangaDex (ni de una extensión, ni sin fuente, ni una identidad de Shiori). */
+fun isMangaDexId(id: String) =
+    !com.mangamanhwa.app.data.extensions.ExtIds.isExt(id) && !MalIds.isMal(id) && !com.mangamanhwa.app.data.works.WorkIds.isWork(id)
+
+/** El identificador es de una fuente de lectura (MangaDex o una extensión), no de una obra sin fuente. */
+fun hasReadingSource(id: String) = !MalIds.isMal(id) && !com.mangamanhwa.app.data.works.WorkIds.isWork(id)
 
 /** Una obra encontrada en MangaDex por su título, con su clasificación de edad. */
 data class MdLookup(

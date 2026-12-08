@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,12 +53,15 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, "migracion.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         try {
-            val entry = room.libraryDao().get("m1")!!
+            val entry = room.libraryDao().getAll().single()
             assertEquals("Obra", entry.title)
+            // v9: la obra tiene identidad propia y su id antiguo es la fuente.
+            assertTrue(entry.mangaId.startsWith("w:"))
+            assertEquals("m1", entry.sourceId)
             assertEquals("", entry.genres)
             val history = room.historyDao().observe().first()
             assertEquals(listOf("c2", "c1"), history.map { it.chapterId })
@@ -74,8 +78,8 @@ class LibraryTest {
             val latest = room.progressDao().observeLatestPerManga().first()
             assertEquals(listOf("c2"), latest.map { it.chapterId })
             // v8: los vínculos con MyAnimeList guardan la cuenta (los de antes quedan "sin cuenta").
-            room.malLinkDao().upsert(com.mangamanhwa.app.data.mal.MalLinkEntity("m1", 7, "Obra", 3, 1))
-            assertEquals(null, room.malLinkDao().get("m1")!!.account)
+            room.malLinkDao().upsert(com.mangamanhwa.app.data.mal.MalLinkEntity(entry.mangaId, 7, "Obra", 3, 1))
+            assertEquals(null, room.malLinkDao().get(entry.mangaId)!!.account)
         } finally {
             room.close()
         }

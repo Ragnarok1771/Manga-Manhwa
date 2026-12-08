@@ -77,13 +77,13 @@ class ScreenshotTour {
             }
             // Una obra importada de MyAnimeList que aún no tiene dónde leerse («Sin fuente»).
             val placeholder = manhwas[6].copy(id = com.mangamanhwa.app.data.MalIds.of(999), title = "Obra sin fuente")
-            repo.setStatus(placeholder, ReadingStatus.READING)
+            val placeholderWork = repo.setStatus(placeholder, ReadingStatus.READING)
             // La primera de la biblioteca, para que se vea en las capturas.
-            container.database.libraryDao().get(placeholder.id)?.let {
+            container.database.libraryDao().get(placeholderWork)?.let {
                 container.database.libraryDao().upsert(it.copy(updatedAt = System.currentTimeMillis() + 86_400_000))
             }
             container.database.malLinkDao().upsert(
-                com.mangamanhwa.app.data.mal.MalLinkEntity(placeholder.id, 999, "Obra sin fuente", 40, 1, malScore = 8),
+                com.mangamanhwa.app.data.mal.MalLinkEntity(placeholderWork, 999, "Obra sin fuente", 40, 1, malScore = 8),
             )
         }
         // Obras que se actualizan a menudo, para que el calendario tenga días con contenido.

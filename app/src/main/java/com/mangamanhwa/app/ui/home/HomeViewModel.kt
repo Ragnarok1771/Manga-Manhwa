@@ -74,9 +74,8 @@ class HomeViewModel(
         .map { list -> list.filter { it.newCount > 0 }.sortedByDescending { it.updatedAt } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Ids de la biblioteca (para el botón "Mi lista" de los destacados). */
-    val libraryIds: StateFlow<Set<String>> = library
-        .map { list -> list.mapTo(HashSet()) { it.mangaId } }
+    /** Obras de la biblioteca con todas sus referencias (para el botón "Mi lista" de los destacados). */
+    val libraryIds: StateFlow<Set<String>> = repository.observeLibraryIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     val myList: StateFlow<MyListSummary> = combine(library, settings) { list, s ->

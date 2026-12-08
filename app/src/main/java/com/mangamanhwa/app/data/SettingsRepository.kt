@@ -104,6 +104,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun mangaReaderMode(mangaId: String): ReaderMode? =
         context.dataStore.data.first()[Keys.mangaMode(mangaId)]?.let(ReaderMode::from)
 
+    /**
+     * El modo de la obra buscando en varios identificadores, en orden: su identidad y luego sus
+     * referencias (los modos elegidos antes de la identidad propia se guardaron con la de la fuente).
+     */
+    suspend fun mangaReaderMode(ids: List<String>): ReaderMode? {
+        val prefs = context.dataStore.data.first()
+        return ids.firstNotNullOfOrNull { id -> prefs[Keys.mangaMode(id)]?.let(ReaderMode::from) }
+    }
+
     suspend fun setMangaReaderMode(mangaId: String, mode: ReaderMode) =
         edit { it[Keys.mangaMode(mangaId)] = mode.name }
 

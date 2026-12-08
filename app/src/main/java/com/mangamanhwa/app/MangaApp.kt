@@ -35,6 +35,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.mangamanhwa.app.data.backup.AutoBackupWorker
+import com.mangamanhwa.app.data.local.PreMigrationCopy
+
+private const val DB_NAME = "manga.db"
+private const val DB_VERSION = 9
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -56,7 +60,10 @@ class AppContainer(context: Context) {
         }
         .build()
 
-    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "manga.db")
+    /** Copia del archivo de la base de datos hecha antes de migrarla (null si no hacía falta). */
+    val preMigrationCopy = PreMigrationCopy.copyIfNeeded(context, DB_NAME, DB_VERSION)
+
+    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
         .addMigrations(
             AppDatabase.MIGRATION_1_2,
             AppDatabase.MIGRATION_2_3,
@@ -65,6 +72,7 @@ class AppContainer(context: Context) {
             AppDatabase.MIGRATION_5_6,
             AppDatabase.MIGRATION_6_7,
             AppDatabase.MIGRATION_7_8,
+            AppDatabase.MIGRATION_8_9,
         )
         .build()
 
