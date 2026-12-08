@@ -271,7 +271,7 @@ interface ProgressDao {
         com.mangamanhwa.app.data.mal.MalLinkEntity::class,
         com.mangamanhwa.app.data.extensions.ExtMetaEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -285,6 +285,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun extMetaDao(): com.mangamanhwa.app.data.extensions.ExtMetaDao
 
     companion object {
+        /** v8: a qué cuenta de MyAnimeList pertenece cada vínculo (para no mezclar cuentas). */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE mal_links ADD COLUMN `account` INTEGER")
+            }
+        }
+
         /** v7: lo comprobado de cada obra de extensión (+18, país, géneros) y la valoración de MyAnimeList. */
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {

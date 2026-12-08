@@ -52,7 +52,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, "migracion.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
         try {
@@ -73,6 +73,9 @@ class LibraryTest {
 
             val latest = room.progressDao().observeLatestPerManga().first()
             assertEquals(listOf("c2"), latest.map { it.chapterId })
+            // v8: los vínculos con MyAnimeList guardan la cuenta (los de antes quedan "sin cuenta").
+            room.malLinkDao().upsert(com.mangamanhwa.app.data.mal.MalLinkEntity("m1", 7, "Obra", 3, 1))
+            assertEquals(null, room.malLinkDao().get("m1")!!.account)
         } finally {
             room.close()
         }

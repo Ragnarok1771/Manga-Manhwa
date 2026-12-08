@@ -38,7 +38,7 @@ private data class MalToken(
 )
 
 @Serializable
-private data class MalUser(val name: String = "", val picture: String? = null)
+private data class MalUser(val id: Int = 0, val name: String = "", val picture: String? = null)
 
 @Serializable
 private data class MalPicture(val medium: String? = null, val large: String? = null)
@@ -148,6 +148,12 @@ data class MalLinkEntity(
     val syncedStatus: String? = null,
     /** Valoración del usuario en MyAnimeList (0 = sin valorar). Shiori nunca la cambia. */
     @androidx.room.ColumnInfo(defaultValue = "0") val malScore: Int = 0,
+    /**
+     * Número de la cuenta de MyAnimeList a la que pertenecen los datos de este vínculo (capítulos
+     * leídos, valoración, estado sincronizado). null = de antes de guardarse la cuenta. Con otra cuenta
+     * conectada, el vínculo no se envía ni se mezcla: solo se pasa a la nueva si el usuario lo pide.
+     */
+    val account: Int? = null,
 )
 
 @Dao
@@ -176,6 +182,20 @@ interface MalLinkDao {
     /** Al desconectar la cuenta: se conservan los vínculos, sin cambios pendientes ni estado sincronizado. */
     @Query("UPDATE mal_links SET dirty = 0, syncedStatus = NULL")
     suspend fun forgetSyncState()
+
+    /** Los vínculos de antes de guardarse la cuenta pasan a la sesión que ya estaba conectada entonces. */
+    @Query("UPDATE mal_links SET account = :account WHERE account IS NULL")
+    suspend fun adoptUnowned(account: Int): Int
+
+    /**
+     * El usuario pidió pasar a esta cuenta el seguimiento de otra (o sin cuenta): se envía lo de
+     * Shiori en la próxima sincronización (gana lo local; los capítulos leídos, el mayor).
+     */
+    @Query(
+        "UPDATE mal_links SET account = :account, dirty = 1, syncedStatus = NULL " +
+            "WHERE malId > 0 AND (account IS NULL OR account != :account)",
+    )
+    suspend fun transferTo(account: Int): Int
 
     @Upsert
     suspend fun upsertAll(links: List<MalLinkEntity>)
@@ -220,6 +240,13 @@ class MalClient(
 
     init {
         sealPlainTokens()
+    }
+
+    init {
+        // Sesión conectada con una versión que no guardaba el número de la cuenta.
+        if (prefs.getString(KEY_REFRESH_SEALED, null) != null && !prefs.contains(KEY_USER_ID)) {
+            prefs.edit().putBoolean(KEY_LEGACY, true).commit()
+        }
     }
 
     private val _account = MutableStateFlow(
@@ -270,8 +297,49 @@ class MalClient(
             .build()
         saveToken(tokenRequest(form))
         val user = get<MalUser>("$API/users/@me?fields=picture")
-        prefs.edit().putString(KEY_USER, user.name).putString(KEY_PICTURE, user.picture).apply()
+        if (user.id <= 0) {
+            logout()
+            throw IOException("MyAnimeList no devolvió el número de la cuenta. Vuelve a conectar.")
+        }
+        // Conexión nueva: los vínculos sin cuenta no se dan por suyos (podrían ser de otra cuenta).
+        prefs.edit().putString(KEY_USER, user.name).putString(KEY_PICTURE, user.picture)
+            .putInt(KEY_USER_ID, user.id).remove(KEY_LEGACY).commit()
         _account.value = MalAccount(user.name, user.picture)
+    }
+
+    /** Número de la cuenta conectada si ya se conoce (sin pedirlo a MyAnimeList). */
+    val knownAccountId: Int? get() = if (prefs.contains(KEY_USER_ID)) prefs.getInt(KEY_USER_ID, 0) else null
+
+    /** La sesión es de una versión anterior y sus vínculos sin cuenta aún no se le han asignado. */
+    val isLegacySession: Boolean get() = prefs.getBoolean(KEY_LEGACY, false)
+
+    fun markLegacyAdopted() {
+        prefs.edit().remove(KEY_LEGACY).commit()
+    }
+
+    /** Número de la cuenta conectada; si no se guardó (sesiones antiguas), se pide una vez a MyAnimeList. */
+    suspend fun accountId(): Int {
+        knownAccountId?.let { return it }
+        val user = get<MalUser>("$API/users/@me?fields=picture")
+        if (user.id <= 0) throw IOException("MyAnimeList no devolvió el número de la cuenta.")
+        prefs.edit().putInt(KEY_USER_ID, user.id).putString(KEY_USER, user.name).commit()
+        return user.id
+    }
+
+    /**
+     * Cómo está guardada la sesión en este móvil (para comprobarlo desde Ajustes): cifrada con
+     * Android Keystore, sin cifrar (versión antigua) o sin sesión. No muestra las llaves.
+     */
+    fun storageReport(): String {
+        val plain = prefs.contains(KEY_ACCESS) || prefs.contains(KEY_REFRESH)
+        val sealed = listOf(KEY_ACCESS_SEALED, KEY_REFRESH_SEALED).mapNotNull { prefs.getString(it, null) }
+        return when {
+            plain -> "Hay llaves sin cifrar (no debería ocurrir)."
+            sealed.isEmpty() -> "No hay ninguna sesión guardada."
+            sealed.size == 2 && sealed.all { it.startsWith("v1:") } ->
+                "Cifrada con una clave de Android Keystore (AES-256-GCM); no hay llaves sin cifrar."
+            else -> "La sesión guardada está incompleta o en un formato desconocido."
+        }
     }
 
     fun logout() {
@@ -470,6 +538,9 @@ class MalClient(
         private const val KEY_REFRESH_SEALED = "refresh_sealed"
         private const val KEY_EXPIRES = "expires"
         private const val KEY_USER = "user"
+        private const val KEY_USER_ID = "user_id"
+        /** La sesión venía de una versión que no guardaba el número de la cuenta. */
+        private const val KEY_LEGACY = "legacy_session"
         private const val KEY_PICTURE = "picture"
         private const val KEY_VERIFIER = "verifier"
         private const val KEY_STATE = "state"

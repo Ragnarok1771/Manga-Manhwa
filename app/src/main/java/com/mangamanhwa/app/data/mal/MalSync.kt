@@ -103,9 +103,13 @@ class MalSync(
         }
     }
 
+    /** Envía ya una obra (para las pruebas; la app usa [schedulePush]). */
+    internal suspend fun pushNow(mangaId: String) = lock.withLock { push(mangaId) }
+
     /** Vincula a mano una obra con su entrada de MyAnimeList y le envía su estado. */
     suspend fun link(mangaId: String, entry: MalEntry) {
-        dao.upsert(MalLinkEntity(mangaId, entry.id, entry.title, entry.chaptersRead, System.currentTimeMillis(), dirty = true))
+        val account = account()
+        dao.upsert(MalLinkEntity(mangaId, entry.id, entry.title, entry.chaptersRead, System.currentTimeMillis(), dirty = true, account = account))
         runCatching { lock.withLock { push(mangaId) } }
     }
 
@@ -136,14 +140,23 @@ class MalSync(
         _state.update { it.copy(running = true, progress = "Leyendo tu lista de MyAnimeList…", message = null) }
         var message = "No se pudo sincronizar."
         try {
+            val account = account()
             val remote = client.myList().associateBy { it.id }
             val library = db.libraryDao().getAll()
             val links = dao.all().associateBy { it.mangaId }
             var synced = 0
+            var foreign = 0
             library.forEachIndexed { index, entry ->
                 _state.update { it.copy(progress = "Sincronizando ${index + 1} de ${library.size}…") }
-                val link = links[entry.mangaId]?.takeUnless { it.malId == 0 && stale(it) }
-                    ?: resolve(entry)
+                val existing = links[entry.mangaId]
+                // Seguimiento de otra cuenta (o de antes de guardarse la cuenta): no se envía ni se mezcla.
+                if (existing != null && existing.account != account && existing.malId > 0) {
+                    foreign++
+                    return@forEachIndexed
+                }
+                // Un «no encontrado» de otra cuenta no guarda nada de ella: se vuelve a buscar para esta.
+                val link = existing?.takeUnless { it.malId == 0 && (it.account != account || stale(it)) }
+                    ?: resolve(entry, account)
                     ?: return@forEachIndexed
                 if (link.malId == 0) return@forEachIndexed
                 // El tipo que dice MyAnimeList corrige el que se adivinó por la fuente (sentido de lectura).
@@ -161,7 +174,7 @@ class MalSync(
                 0 -> "Todo estaba al día."
                 1 -> "1 obra sincronizada."
                 else -> "$synced obras sincronizadas."
-            }
+            } + foreignNote(foreign)
             synced
         } catch (e: Exception) {
             if (e !is CancellationException) message = "No se pudo sincronizar: ${e.message}"
@@ -192,15 +205,24 @@ class MalSync(
         var result = ImportResult()
         var message = "No se pudo importar."
         try {
+            val account = account()
             val list = client.myList().filter { it.status != null }
             // Primero se vinculan las obras de la biblioteca que aún no lo están (para no duplicarlas).
-            linkUnlinked()
+            linkUnlinked(account)
             val library = db.libraryDao().getAll()
             val inLibrary = library.mapTo(HashSet()) { it.mangaId }
-            val links = dao.all().filter { it.malId > 0 && it.mangaId in inLibrary }
+            val allLinks = dao.all().associateBy { it.mangaId }
+            // Las obras con seguimiento de otra cuenta no se tocan (se pasan a esta solo si el usuario lo pide).
+            val foreignIds = allLinks.values.filter { it.malId > 0 && it.account != account }.mapTo(HashSet()) { it.mangaId }
+            val linkedIds = allLinks.values.filter { it.malId > 0 }.mapTo(HashSet()) { it.mangaId }
+            // Obras de MyAnimeList que ya están en la biblioteca con seguimiento de otra cuenta.
+            val foreignMalIds = allLinks.values.filter { it.malId > 0 && it.mangaId in inLibrary && it.account != account }
+                .mapTo(HashSet()) { it.malId }
+            val links = allLinks.values.filter { it.malId > 0 && it.mangaId in inLibrary && it.account == account }
             val linked = links.associateBy { it.malId }
-            val byTitle = library.filter { e -> !MalIds.isMal(e.mangaId) && links.none { it.mangaId == e.mangaId } }
+            val byTitle = library.filter { e -> !MalIds.isMal(e.mangaId) && e.mangaId !in linkedIds }
                 .associateByTo(HashMap()) { normalizeTitle(it.title) }
+            var foreign = 0
             val novels = mutableListOf<String>()
             var added = 0
             val now = System.currentTimeMillis()
@@ -214,13 +236,17 @@ class MalSync(
                     if (existing.malScore != entry.score) dao.upsert(existing.copy(malScore = entry.score))
                     continue
                 }
+                if (entry.id in foreignMalIds) {
+                    foreign++
+                    continue
+                }
                 // Ya en la biblioteca con el mismo título pero sin vincular: se vincula y se deja como está.
                 val same = WorkMatcher.names(listOf(entry.title) + entry.altTitles)
                     .firstNotNullOfOrNull { byTitle[it] }
                 if (same != null) {
                     byTitle.values.remove(same)
                     dao.upsert(
-                        MalLinkEntity(same.mangaId, entry.id, entry.title, entry.chaptersRead, now, malScore = entry.score),
+                        MalLinkEntity(same.mangaId, entry.id, entry.title, entry.chaptersRead, now, malScore = entry.score, account = account),
                     )
                     continue
                 }
@@ -235,6 +261,10 @@ class MalSync(
                     genres = entry.genres,
                     authors = entry.authors,
                 )
+                if (placeholder.id in foreignIds) {
+                    foreign++
+                    continue
+                }
                 if (placeholder.id !in inLibrary) {
                     repository.setStatus(placeholder, entry.status!!, notify = false)
                     added++
@@ -242,14 +272,14 @@ class MalSync(
                 dao.upsert(
                     MalLinkEntity(
                         placeholder.id, entry.id, entry.title, entry.chaptersRead, now,
-                        syncedStatus = entry.status?.name, malScore = entry.score,
+                        syncedStatus = entry.status?.name, malScore = entry.score, account = account,
                     ),
                 )
             }
-            val found = findSourcesFor(list)
+            val found = findSourcesFor(list, account)
             val withoutSource = db.libraryDao().getAll().filter { MalIds.isMal(it.mangaId) }.map { it.title }
             result = ImportResult(added = added, sourced = found, withoutSource = withoutSource, novels = novels)
-            message = result.message()
+            message = result.message() + foreignNote(foreign)
             result
         } catch (e: Exception) {
             if (e !is CancellationException) message = "No se pudo importar: ${e.message}"
@@ -277,7 +307,7 @@ class MalSync(
                     var message = "No se pudo buscar."
                     var missing = emptyList<String>()
                     try {
-                        val found = findSourcesFor(client.myList())
+                        val found = findSourcesFor(client.myList(), account())
                         missing = db.libraryDao().getAll().filter { MalIds.isMal(it.mangaId) }.map { it.title }
                         message = when {
                             found == 0 && missing.isEmpty() -> "Todas tus obras tienen dónde leerse."
@@ -296,15 +326,15 @@ class MalSync(
     }
 
     /** Vincula con MyAnimeList las obras de la biblioteca que aún no se habían buscado. */
-    private suspend fun linkUnlinked() {
+    private suspend fun linkUnlinked(account: Int) {
         val links = dao.all().associateBy { it.mangaId }
         val unlinked = db.libraryDao().getAll().filter { e ->
-            links[e.mangaId]?.let { it.malId == 0 && stale(it) } != false
+            links[e.mangaId]?.let { it.malId == 0 && (it.account != account || stale(it)) } != false
         }
         unlinked.forEachIndexed { index, entry ->
             _state.update { it.copy(progress = "Vinculando tu biblioteca ${index + 1} de ${unlinked.size}…") }
             try {
-                resolve(entry)
+                resolve(entry, account)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -316,10 +346,10 @@ class MalSync(
      * Busca proveedor para las obras sin fuente y para las de MangaDex que allí no tienen capítulos
      * en español. De una en una (las fuentes, unas pocas a la vez). Devuelve cuántas se resolvieron.
      */
-    private suspend fun findSourcesFor(list: List<MalEntry>): Int {
+    private suspend fun findSourcesFor(list: List<MalEntry>, account: Int): Int {
         val byMalId = list.associateBy { it.id }
         val inLibrary = db.libraryDao().getAll().mapTo(HashSet()) { it.mangaId }
-        val links = dao.all().filter { it.malId > 0 && it.mangaId in inLibrary }
+        val links = dao.all().filter { it.malId > 0 && it.mangaId in inLibrary && it.account == account }
         val placeholders = links.filter { MalIds.isMal(it.mangaId) }
         val mangaDex = links.filter { isMangaDexId(it.mangaId) }
         val readable = if (mangaDex.isEmpty()) emptyMap() else providers.mangaDexReadable(mangaDex.map { it.mangaId })
@@ -478,7 +508,7 @@ class MalSync(
      */
     suspend fun applyProgress(mangaId: String, chapters: List<Chapter>) {
         val link = dao.get(mangaId) ?: return
-        if (link.malId == 0 || link.malChaptersRead <= link.appliedRead) return
+        if (!isOwned(link) || link.malId == 0 || link.malChaptersRead <= link.appliedRead) return
         val available = chapters.mapNotNull { it.numberValue }.filter { it > 0 }.maxOrNull() ?: return
         val target = link.malChaptersRead
         val done = db.progressDao().completedFor(mangaId).mapTo(HashSet()) { it.chapterId }
@@ -508,6 +538,74 @@ class MalSync(
         client.handleCallback(uri)
         _state.update { it.copy(message = "Conectado como ${client.account.value?.name}.") }
         syncNow()
+    }
+
+    // ---- Cuentas ----
+
+    /**
+     * La cuenta conectada. Si la sesión venía de una versión que no guardaba la cuenta, sus vínculos
+     * sin cuenta pasan a ella (se crearon con esa misma sesión). En una conexión nueva no.
+     */
+    private suspend fun account(): Int {
+        val id = client.accountId()
+        if (client.isLegacySession) {
+            dao.adoptUnowned(id)
+            client.markLegacyAdopted()
+        }
+        return id
+    }
+
+    /** El vínculo es de la cuenta conectada (sin pedir nada a MyAnimeList). */
+    private fun isOwned(link: MalLinkEntity): Boolean {
+        val id = client.knownAccountId
+        return if (id != null) link.account == id else client.isLegacySession && link.account == null
+    }
+
+    private fun foreignNote(count: Int): String = when (count) {
+        0 -> ""
+        1 -> " 1 obra tiene seguimiento de otra cuenta y no se tocó (ver «Revisar vínculos»)."
+        else -> " $count obras tienen seguimiento de otra cuenta y no se tocaron (ver «Revisar vínculos»)."
+    }
+
+    /**
+     * Pasa a la cuenta conectada el seguimiento de otra cuenta (o sin cuenta). Solo a petición del
+     * usuario, con confirmación. Después se sincroniza: gana lo de Shiori y los capítulos leídos nunca bajan.
+     */
+    fun transferToThisAccount() {
+        if (_state.value.running) return
+        scope.launch {
+            runCatching {
+                val moved = lock.withLock { dao.transferTo(account()) }
+                _state.update { it.copy(message = "$moved ${if (moved == 1) "vínculo pasado" else "vínculos pasados"} a esta cuenta. Sincronizando…") }
+                syncAll()
+            }.onFailure { e ->
+                if (e !is CancellationException) _state.update { it.copy(message = "No se pudo pasar: ${e.message}") }
+            }
+        }
+    }
+
+    /** Informe de los vínculos guardados (solo lectura: no cambia ni borra nada). */
+    suspend fun review(): LinkReview {
+        val links = dao.all()
+        val library = db.libraryDao().getAll().associateBy { it.mangaId }
+        val found = links.filter { it.malId > 0 }
+        val inLibrary = found.filter { it.mangaId in library }
+        val current = client.knownAccountId
+        return LinkReview(
+            total = links.size,
+            notFound = links.size - found.size,
+            inLibrary = inLibrary.size,
+            withoutSource = inLibrary.count { MalIds.isMal(it.mangaId) },
+            libraryWithoutLink = library.keys.count { id -> links.none { it.mangaId == id } },
+            orphans = found.filter { it.mangaId !in library }.map { it.malTitle.ifBlank { it.mangaId } }.sorted(),
+            duplicates = inLibrary.groupBy { it.malId }.values.filter { it.size > 1 }
+                .map { group -> group.first().malTitle to group.map { library.getValue(it.mangaId).title } },
+            thisAccount = found.count { current != null && it.account == current },
+            otherAccount = found.count { it.account != null && it.account != current },
+            noAccount = found.count { it.account == null },
+            foreignInLibrary = inLibrary.count { it.account != current },
+            storage = client.storageReport(),
+        )
     }
 
     // ---- Internos ----
@@ -551,7 +649,11 @@ class MalSync(
     private suspend fun push(mangaId: String) {
         if (!client.connected) return
         val entry = db.libraryDao().get(mangaId) ?: return
-        val link = dao.get(mangaId)?.takeUnless { it.malId == 0 && stale(it) } ?: resolve(entry) ?: return
+        val account = account()
+        val existing = dao.get(mangaId)
+        // Seguimiento de otra cuenta: no se envía a esta.
+        if (existing != null && existing.account != account && existing.malId > 0) return
+        val link = existing?.takeUnless { it.malId == 0 && (it.account != account || stale(it)) } ?: resolve(entry, account) ?: return
         if (link.malId == 0) return
         val localRead = localChaptersRead(mangaId)
         val read = maxOf(localRead, link.malChaptersRead)
@@ -595,10 +697,10 @@ class MalSync(
     }
 
     /** Busca la obra en MyAnimeList y guarda el vínculo (malId = 0 si no se encontró). */
-    private suspend fun resolve(entry: LibraryEntity): MalLinkEntity? {
+    private suspend fun resolve(entry: LibraryEntity, account: Int): MalLinkEntity? {
         // Obra «Sin fuente» (p. ej. restaurada de una copia): su número de MyAnimeList va en el identificador.
         MalIds.parse(entry.mangaId)?.let { id ->
-            return MalLinkEntity(entry.mangaId, id, entry.title, 0, System.currentTimeMillis()).also { dao.upsert(it) }
+            return MalLinkEntity(entry.mangaId, id, entry.title, 0, System.currentTimeMillis(), account = account).also { dao.upsert(it) }
         }
         val manga: Manga? = if (ExtIds.isExt(entry.mangaId)) {
             repository.cachedManga(entry.mangaId)
@@ -607,13 +709,13 @@ class MalSync(
         }
         val now = System.currentTimeMillis()
         manga?.malId?.let { id ->
-            return MalLinkEntity(entry.mangaId, id, manga.title, 0, now).also { dao.upsert(it) }
+            return MalLinkEntity(entry.mangaId, id, manga.title, 0, now, account = account).also { dao.upsert(it) }
         }
         var titles = listOf(entry.title) + manga?.altTitles.orEmpty()
         if (ExtIds.isExt(entry.mangaId)) {
             // Las webs en español dan el título en español: MangaDex lo conoce y sabe su número de MyAnimeList.
             repository.extMeta.saved(entry.mangaId)?.malId?.let { id ->
-                return MalLinkEntity(entry.mangaId, id, entry.title, 0, now).also { dao.upsert(it) }
+                return MalLinkEntity(entry.mangaId, id, entry.title, 0, now, account = account).also { dao.upsert(it) }
             }
             val md = try {
                 repository.findOnMangaDexByTitle(titles, maxQueries = 1)
@@ -623,7 +725,7 @@ class MalSync(
                 null
             }
             md?.manga?.malId?.let { id ->
-                return MalLinkEntity(entry.mangaId, id, md.manga.title, 0, now).also { dao.upsert(it) }
+                return MalLinkEntity(entry.mangaId, id, md.manga.title, 0, now, account = account).also { dao.upsert(it) }
             }
             if (md != null) titles = listOf(entry.title, md.manga.title) + titles.drop(1) + md.manga.altTitles
         }
@@ -639,7 +741,7 @@ class MalSync(
             match = results.firstOrNull { r -> (listOf(r.title) + r.altTitles).any { normalizeTitle(it) in names } }
             if (match != null) break
         }
-        val link = MalLinkEntity(entry.mangaId, match?.id ?: 0, match?.title.orEmpty(), 0, now)
+        val link = MalLinkEntity(entry.mangaId, match?.id ?: 0, match?.title.orEmpty(), 0, now, account = account)
         dao.upsert(link)
         return link
     }
@@ -649,6 +751,31 @@ class MalSync(
         db.progressDao().completedFor(mangaId).mapNotNull { it.chapterNumber?.toDoubleOrNull() }
             .maxOrNull()?.let { floor(it).toInt() } ?: 0
 }
+
+/** Qué hay guardado en los vínculos con MyAnimeList (ver [MalSync.review]). */
+data class LinkReview(
+    /** Vínculos guardados, encontrados o no. */
+    val total: Int,
+    /** Obras que se buscaron en MyAnimeList y no se encontraron (no cuentan en las copias). */
+    val notFound: Int,
+    /** Vínculos encontrados cuya obra está en la biblioteca. */
+    val inLibrary: Int,
+    /** De ellos, obras «Sin fuente». */
+    val withoutSource: Int,
+    /** Obras de la biblioteca que aún no se han buscado en MyAnimeList. */
+    val libraryWithoutLink: Int,
+    /** Vínculos encontrados de obras que ya no están en la biblioteca (se quitaron): títulos en MyAnimeList. */
+    val orphans: List<String>,
+    /** La misma obra de MyAnimeList vinculada a varias obras de la biblioteca: título y obras. */
+    val duplicates: List<Pair<String, List<String>>>,
+    val thisAccount: Int,
+    val otherAccount: Int,
+    val noAccount: Int,
+    /** Obras de la biblioteca con seguimiento de otra cuenta o sin cuenta (no se sincronizan). */
+    val foreignInLibrary: Int,
+    /** Cómo está guardada la sesión en el móvil. */
+    val storage: String,
+)
 
 /** Resultado de importar la lista de MyAnimeList. */
 data class ImportResult(

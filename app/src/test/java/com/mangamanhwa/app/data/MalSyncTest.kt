@@ -49,6 +49,9 @@ class MalSyncTest {
     private var myList = """{"data":[]}"""
     private var searchResult = """{"data":[]}"""
 
+    /** La cuenta conectada según MyAnimeList (users/@me). */
+    private var me = """{"id":1,"name":"lector"}"""
+
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         val url = request.url
@@ -59,6 +62,7 @@ class MalSyncTest {
                 "{}"
             }
             url.encodedPath.endsWith("/users/@me/mangalist") -> myList
+            url.encodedPath.endsWith("/users/@me") -> me
             url.encodedPath.endsWith("/v2/manga") -> searchResult
             else -> return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(503).message("No").body("".toResponseBody()).build()
@@ -421,5 +425,99 @@ class MalSyncTest {
         val again = MangaRepository(MangaDexApi(client, json), db, repository.extensions)
         assertTrue(again.extMeta.saved(adultWork.id)!!.adult)
         assertEquals("ja", again.extMeta.saved(safeWork.id)!!.originalLanguage)
+    }
+
+    /** Cliente conectado a otra cuenta (número [id]), conectada ya con esta versión. */
+    private fun connectAs(id: Int): MalSync {
+        context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("user_id", id).remove("legacy_session").commit()
+        me = """{"id":$id,"name":"otra"}"""
+        return MalSync(context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0)
+    }
+
+    /** Una sesión de una versión anterior (sin cuenta guardada) se queda con los vínculos sin cuenta. */
+    @Test fun oldSessionAdoptsItsLinks() = runBlocking {
+        addToLibrary("m1", "Obra", ReadingStatus.READING, System.currentTimeMillis())
+        completed("m1", "1", "2")
+        db.malLinkDao().upsert(MalLinkEntity("m1", 100, "Obra", 0, System.currentTimeMillis()))
+        assertEquals(1, sync.syncAll())
+        assertEquals(listOf("100 status=reading&num_chapters_read=2"), patches.toList())
+        assertEquals(1, db.malLinkDao().get("m1")!!.account)
+        assertEquals(1, sync.client.knownAccountId)
+        assertEquals(false, sync.client.isLegacySession)
+    }
+
+    /**
+     * Otra cuenta conectada: el seguimiento de la anterior (y el que no tiene cuenta) no se le envía ni
+     * se mezcla, hasta que el usuario lo pasa a mano. Entonces se envía y los capítulos no bajan.
+     */
+    @Test fun anotherAccountDoesNotGetTheOldTracking() = runBlocking {
+        addToLibrary("m1", "Obra", ReadingStatus.READING, System.currentTimeMillis())
+        addToLibrary("m2", "Sin cuenta", ReadingStatus.PAUSED, System.currentTimeMillis())
+        completed("m1", "1", "2", "3")
+        db.malLinkDao().upsert(MalLinkEntity("m1", 100, "Obra", 5, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity("m2", 200, "Sin cuenta", 0, 1))
+        val other = connectAs(2)
+        assertEquals(0, other.syncAll())
+        assertTrue("No se envía nada a la otra cuenta", patches.isEmpty())
+        assertTrue(other.state.value.message!!.contains("otra cuenta"))
+        assertEquals(1, db.malLinkDao().get("m1")!!.account)
+        assertEquals(null, db.malLinkDao().get("m2")!!.account)
+        // Lo que se lee tampoco se envía.
+        other.pushNow("m1")
+        assertTrue(patches.isEmpty())
+        // El informe lo muestra.
+        val review = other.review()
+        assertEquals(2, review.foreignInLibrary)
+        assertEquals(1, review.otherAccount)
+        assertEquals(1, review.noAccount)
+        assertEquals(0, review.thisAccount)
+
+        // El usuario lo pasa a esta cuenta: se envía lo de Shiori (3 capítulos leídos aquí).
+        other.transferToThisAccount()
+        withTimeout(5_000) { while (other.state.value.running || patches.size < 2) kotlinx.coroutines.delay(20) }
+        assertEquals(2, db.malLinkDao().get("m1")!!.account)
+        assertEquals(2, db.malLinkDao().get("m2")!!.account)
+        assertTrue(patches.toString(), patches.any { it.startsWith("100 ") && "num_chapters_read=3" in it })
+        assertTrue(patches.any { it.startsWith("200 ") && "status=on_hold" in it })
+    }
+
+    /** Al importar la lista de otra cuenta no se duplica una obra que ya sigue otra cuenta. */
+    @Test fun importDoesNotDuplicateOtherAccountWorks() = runBlocking {
+        addToLibrary("ext:7:/obra", "Obra", ReadingStatus.READING, 1)
+        db.malLinkDao().upsert(MalLinkEntity("ext:7:/obra", 100, "Obra", 5, 1, account = 1))
+        myList = malList(malItem(100, "Obra", "reading", 9), malItem(300, "Nueva", "plan_to_read", 0))
+        val other = connectAs(2)
+        other.importList()
+        assertEquals(null, db.libraryDao().get(MalIds.of(100)))
+        assertTrue(db.libraryDao().get(MalIds.of(300)) != null)
+        assertEquals(1, db.malLinkDao().get("ext:7:/obra")!!.account)
+        assertEquals(5, db.malLinkDao().get("ext:7:/obra")!!.malChaptersRead)
+        assertEquals(2, db.malLinkDao().get(MalIds.of(300))!!.account)
+    }
+
+    /** «Revisar vínculos»: cuenta encontrados, no encontrados, obras quitadas y duplicados; no borra nada. */
+    @Test fun reviewExplainsTheLinks() = runBlocking {
+        addToLibrary("a", "Obra A", ReadingStatus.READING, 1)
+        addToLibrary("b", "Obra B", ReadingStatus.READING, 1)
+        addToLibrary("c", "Obra C", ReadingStatus.READING, 1)
+        addToLibrary(MalIds.of(5), "Sin fuente", ReadingStatus.PLANNED, 1)
+        addToLibrary("d", "Sin buscar", ReadingStatus.PLANNED, 1)
+        db.malLinkDao().upsert(MalLinkEntity("a", 1, "Uno", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity("b", 1, "Uno", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity("c", 0, "", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(5), 5, "Sin fuente", 0, 1, account = 1))
+        db.malLinkDao().upsert(MalLinkEntity("quitada", 9, "Quitada", 0, 1, account = 1))
+        val r = connectAs(1).review()
+        assertEquals(5, r.total)
+        assertEquals(1, r.notFound)
+        assertEquals(3, r.inLibrary)
+        assertEquals(1, r.withoutSource)
+        assertEquals(1, r.libraryWithoutLink)
+        assertEquals(listOf("Quitada"), r.orphans)
+        assertEquals(listOf("Uno" to listOf("Obra A", "Obra B")), r.duplicates)
+        assertEquals(4, r.thisAccount)
+        assertEquals(0, r.foreignInLibrary)
+        assertEquals(5, db.malLinkDao().all().size)
     }
 }

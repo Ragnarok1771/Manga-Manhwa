@@ -610,6 +610,7 @@ private fun MalPage(sync: MalSync) {
             }
         }
         state.message?.let { StatusText(it) }
+        LinkReviewSection(sync, connected = false)
         return
     }
 
@@ -661,8 +662,13 @@ private fun MalPage(sync: MalSync) {
         modifier = Modifier.padding(16.dp),
     )
 
+    LinkReviewSection(sync, connected = true)
+
     Section("Desconectar")
-    ActionRow("Desconectar", "Shiori deja de enviar cambios a MyAnimeList. Tu lista allí no cambia.") { confirmLogout = true }
+    ActionRow(
+        "Desconectar",
+        "Shiori deja de enviar cambios a MyAnimeList. Tu lista allí no cambia, y tu biblioteca y tu progreso en Shiori tampoco.",
+    ) { confirmLogout = true }
 
     if (confirmLogout) {
         AlertDialog(
@@ -701,6 +707,93 @@ private fun MalPage(sync: MalSync) {
 }
 
 private const val NOVEL_SUFFIX = com.mangamanhwa.app.data.mal.MalSync.NOVEL_SUFFIX
+
+/** «Revisar vínculos» (solo lectura) y, si hay seguimiento de otra cuenta, pasarlo a esta con confirmación. */
+@Composable
+private fun LinkReviewSection(sync: MalSync, connected: Boolean) {
+    val scope = rememberCoroutineScope()
+    var review by remember { mutableStateOf<com.mangamanhwa.app.data.mal.LinkReview?>(null) }
+    var confirmTransfer by remember { mutableStateOf(false) }
+    Section("Vínculos")
+    ActionRow(
+        "Revisar vínculos",
+        "Muestra qué obras están vinculadas con MyAnimeList, de qué cuenta es cada seguimiento y cómo se guarda la sesión. No cambia nada.",
+    ) { scope.launch { runCatching { sync.review() }.onSuccess { review = it } } }
+
+    review?.let { r ->
+        AlertDialog(
+            onDismissRequest = { review = null },
+            title = { Text("Vínculos con MyAnimeList") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val lines = buildList {
+                        add("Vínculos guardados: ${r.total}")
+                        add("• Encontrados en MyAnimeList: ${r.total - r.notFound}")
+                        add("• Buscados y no encontrados: ${r.notFound} (no cuentan en las copias)")
+                        add("Obras de tu biblioteca vinculadas: ${r.inLibrary}" + if (r.withoutSource > 0) " (${r.withoutSource} «Sin fuente»)" else "")
+                        add("Obras de tu biblioteca aún sin buscar: ${r.libraryWithoutLink}")
+                        add("Vínculos de obras que ya no están en tu biblioteca: ${r.orphans.size}")
+                        add("Cuenta del seguimiento: ${r.thisAccount} de esta cuenta, ${r.otherAccount} de otra cuenta, ${r.noAccount} sin cuenta registrada")
+                    }
+                    lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    if (r.duplicates.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text("La misma obra de MyAnimeList vinculada a varias obras de tu biblioteca:", style = MaterialTheme.typography.bodySmall)
+                        r.duplicates.forEach { (mal, works) ->
+                            Text("• $mal → ${works.joinToString(" / ")}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (r.orphans.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            "Obras que quitaste de la biblioteca (su vínculo se conserva por si vuelves a añadirlas; no se borra nada):",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        r.orphans.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    Text("Sesión en este móvil: ${r.storage}", style = MaterialTheme.typography.bodySmall)
+                    if (connected && r.foreignInLibrary > 0) {
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            "${r.foreignInLibrary} obras de tu biblioteca tienen seguimiento de otra cuenta o sin cuenta registrada: " +
+                                "no se envían a la cuenta conectada hasta que lo pidas.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { review = null }) { Text("Cerrar") } },
+            dismissButton = if (connected && r.foreignInLibrary > 0) {
+                { TextButton(onClick = { confirmTransfer = true }) { Text("Pasar a esta cuenta…") } }
+            } else {
+                null
+            },
+        )
+    }
+    if (confirmTransfer) {
+        val count = review?.foreignInLibrary ?: 0
+        AlertDialog(
+            onDismissRequest = { confirmTransfer = false },
+            title = { Text("¿Pasar el seguimiento a esta cuenta?") },
+            text = {
+                Text(
+                    "El seguimiento de $count obras (de otra cuenta o sin cuenta registrada) pasará a la cuenta conectada " +
+                        "y se enviará a su lista de MyAnimeList: estado, valoración y capítulos leídos de Shiori. " +
+                        "Los capítulos leídos nunca bajan. La otra cuenta no cambia.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmTransfer = false
+                    review = null
+                    sync.transferToThisAccount()
+                }) { Text("Pasar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmTransfer = false }) { Text("Cancelar") } },
+        )
+    }
+}
 
 @Composable
 private fun StatusText(text: String) {

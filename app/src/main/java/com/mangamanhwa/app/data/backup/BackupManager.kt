@@ -359,6 +359,11 @@ class BackupManager(
  */
 internal fun mergeMalLink(current: MalLinkEntity?, backup: MalLinkEntity): MalLinkEntity? {
     if (current == null) return backup
+    // Seguimiento de cuentas distintas (o de una cuenta y sin cuenta): no se mezclan. Se queda el del
+    // móvil, salvo que este no se encontrara en MyAnimeList y el de la copia sí.
+    if (current.account != backup.account) {
+        return backup.takeIf { current.malId == 0 && it.malId > 0 }
+    }
     val newer = if (backup.checkedAt > current.checkedAt) backup else current
     val found = when {
         current.malId > 0 -> current

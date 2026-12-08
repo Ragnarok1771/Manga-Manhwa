@@ -11,19 +11,23 @@ archivo recoge el diagnóstico sobre la v1.0.39 y el estado de cada hallazgo has
 - **Verificado en dispositivo:** comprobado en un móvil Android real y, si aplica, con proveedores
   reales (MyAnimeList, MangaDex, extensiones). Lo confirma el usuario.
 
-Ninguna corrección se da por cerrada solo con pruebas simuladas.
+Ninguna corrección se da por cerrada solo con pruebas simuladas. Que algo «siga funcionando» en el
+móvil demuestra continuidad funcional, no el detalle interno (por ejemplo, cómo se guarda un dato):
+eso se anota aparte y solo cuenta como verificado si se comprobó ese detalle.
 
 ## Estado de los hallazgos
 
 | # | Hallazgo | Estado | Versión | Archivos | Pruebas |
 |---|---|---|---|---|---|
-| 5.1 | La copia completa no incluye `mal_links` | **Verificado en dispositivo** (restauración: 73 vínculos) | v1.0.41 | `data/backup/BackupManager.kt`, `data/mal/MyAnimeList.kt` | `BackupTest.restoresLocalProgressAndMalTracking`, `restoresOldFormatWithoutMalLinks`, `malLinkMergeNeverLosesProgress` |
+| 5.1 | La copia completa no incluye `mal_links` | **Verificado en dispositivo** (restauración sobre la instalación existente: 73 vínculos). **No probado en instalación limpia** | v1.0.41 | `data/backup/BackupManager.kt`, `data/mal/MyAnimeList.kt` | `BackupTest.restoresLocalProgressAndMalTracking`, `restoresOldFormatWithoutMalLinks`, `malLinkMergeNeverLosesProgress` |
 | 5.2 | Compatibilidad con copias anteriores | Probado (simulado) | v1.0.41 | `data/backup/BackupManager.kt` | `BackupTest.restoresOldFormatWithoutMalLinks`, `rejectsOtherFiles` |
-| 5.3 | Tokens de MyAnimeList sin cifrar | **Verificado en dispositivo** (sigue conectado y sincroniza tras actualizar) | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
+| 5.3 | Tokens de MyAnimeList sin cifrar | Implementado y probado (simulado). En el móvil: **continuidad funcional verificada** (sigue conectado y sincroniza tras actualizar). **Almacenamiento interno sin verificar**: pendiente de «Revisar vínculos» → «Sesión en este móvil» (v1.0.45) | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
 | 5.4 | Tokens fuera de las copias | Probado (simulado); en el móvil no se abrió el archivo | v1.0.41 | `res/xml/*_rules.xml` (ya estaba), `BackupManager.kt` | `BackupTest.restoresLocalProgressAndMalTracking` (la copia no contiene las llaves) |
 | 5.5 | Desconectar MyAnimeList borraba todos los vínculos (hallado en este diagnóstico) | Probado (simulado) | v1.0.41 | `data/mal/MalSync.kt`, `data/mal/MyAnimeList.kt` | `MalSyncTest.disconnectKeepsTracking` |
 | 5.6 | Copias automáticas en la carpeta elegida (SAF) | **Verificado en dispositivo** (copias del 7-12 y de la 1:24 en «Copia Shiori») | — | — | — |
-| E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | Probado (simulado) | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
+| E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | Implementado y probado (simulado). Pendiente en dispositivo: abrir Mago Infinito | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
+| 5.7 | Mezcla de cuentas de MyAnimeList: los vínculos no sabían de qué cuenta eran; al conectar otra cuenta se le enviaba el seguimiento de la anterior (hallado en la revisión del bloque 1) | Implementado y probado (simulado). Pendiente en dispositivo | v1.0.45 | `data/mal/MyAnimeList.kt`, `data/mal/MalSync.kt`, `data/backup/BackupManager.kt`, `data/local/Database.kt` (v8), `MangaApp.kt`, `ui/settings/SettingsScreen.kt` | `MalSyncTest.oldSessionAdoptsItsLinks`, `anotherAccountDoesNotGetTheOldTracking`, `importDoesNotDuplicateOtherAccountWorks`, `BackupTest.malLinkMergeKeepsAccountsApart`, `LibraryTest.migratesFromVersion3` (3 → 8) |
+| 5.8 | 45 obras restauradas frente a 73 vínculos con MyAnimeList | Investigado en el código; herramienta de revisión implementada y probada (simulado). Pendiente: ver los números reales en el móvil | v1.0.45 | `data/mal/MalSync.kt` (`review`), `ui/settings/SettingsScreen.kt` | `MalSyncTest.reviewExplainsTheLinks` |
 | 2 | Identidad propia de las obras | Pendiente (bloque 2) | — | — | — |
 | 1, 3 | Independencia de MangaDex y MyAnimeList | Pendiente (bloque 3) | — | — | — |
 | 4 | +18 en tres estados y botón recordado | Pendiente (bloque 3) | — | — | — |
@@ -115,7 +119,7 @@ para proteger primero los datos.
    de restauración.
 2. **Tokens cifrados con Android Keystore.** Pasar los tokens actuales y borrar los que están sin
    cifrar. Nunca entran en copias.
-3. **Identidad propia de cada obra** (base de datos v8):
+3. **Identidad propia de cada obra** (base de datos v9; la v8 se usó para la cuenta de los vínculos, ver 5.7):
    - Tabla `works` con un id permanente de Shiori, y tabla `work_refs` con las fuentes de lectura y
      los servicios de seguimiento de cada obra (prioridad por obra).
    - Migración con copia previa que conserve biblioteca, estados, progreso, historial,
@@ -196,17 +200,19 @@ simuladas de reales), pruebas pendientes en el móvil, y riesgos.
 **Riesgos y limitaciones**
 - El cifrado con Android Keystore no se puede probar en Robolectric: solo se ha probado la lógica
   con un cifrado simulado. La prueba real es el punto 1 de arriba.
-- Si se conecta después otra cuenta de MyAnimeList distinta, los capítulos leídos conservados de
-  la anterior se enviarían a la nueva (siempre el mayor). Shiori está pensada para una sola cuenta.
+- Si se conectaba después otra cuenta de MyAnimeList distinta, el seguimiento de la anterior se
+  enviaba a la nueva. **Corregido en la v1.0.45** (ver 5.7 y el informe siguiente).
 - Las copias hechas con esta versión no se pueden restaurar en versiones anteriores (avisan de que
   la copia es de una versión más nueva).
 
 **Resultado de las pruebas en el móvil (v1.0.41, 8-12-2026)**
 - Actualización desde la v1.0.39 dentro de la app: funciona.
-- MyAnimeList sigue conectado y sincroniza (Real Life, capítulo 66, llegó a MyAnimeList): el
-  cifrado con Android Keystore funciona en un móvil real.
+- MyAnimeList sigue conectado y sincroniza (Real Life, capítulo 66, llegó a MyAnimeList). Esto
+  demuestra **continuidad funcional** tras el cambio de almacenamiento, no que las llaves estén
+  guardadas cifradas: eso queda pendiente (5.3).
 - Restaurar copia: «45 obras, 2587 capítulos con progreso, 6 entradas del historial y 73 vínculos con
-  MyAnimeList».
+  MyAnimeList». La restauración se hizo **sobre la instalación existente**, no sobre una instalación
+  limpia: demuestra que la copia se lee y se une con lo que había, no que reconstruya todo desde cero.
 - Copias automáticas presentes en la carpeta elegida.
 - No se abrió el archivo de la copia para ver que no lleva llaves (queda probado solo en simulación).
 
@@ -219,9 +225,96 @@ simuladas de reales), pruebas pendientes en el móvil, y riesgos.
 - MyAnimeList decía 194 con el 195 abierto: un capítulo cuenta como leído al llegar a su última
   página. Es lo esperado.
 - Quitar una obra de la biblioteca no la quita de MyAnimeList: es así a propósito, para no borrar
-  nada de tu lista por error. Se puede añadir como opción más adelante.
-- Un capítulo tardaba mucho en cargar: depende de la fuente y no se pudo reproducir aquí. Queda
-  anotado; si se repite, conviene saber qué fuente era.
+  nada de tu lista por error. Anotado para una fase posterior (ver «Pendientes para fases
+  posteriores»).
+- Un capítulo tardaba mucho en cargar: depende de la fuente y no se pudo reproducir aquí. Anotado
+  (ver «Pendientes para fases posteriores»).
+
+---
+
+# Informe previo al bloque 2: cuentas de MyAnimeList y revisión de vínculos (v1.0.45)
+
+## 5.7 Mezcla de cuentas
+
+**Problema.** Los vínculos con MyAnimeList (`mal_links`) no guardaban de qué cuenta eran. Desde la
+v1.0.41, desconectar conserva los vínculos (correcto), pero si después se conectaba **otra** cuenta,
+la sincronización le enviaba el estado y los capítulos de las obras seguidas con la anterior, y la
+importación podía mezclar las dos listas.
+
+**Solución (base de datos v8, migración 7 → 8: solo añade la columna `account` a `mal_links`; no
+cambia ni borra ninguna fila).**
+- Cada vínculo guarda el número de la cuenta de MyAnimeList (`users/@me`) con la que se creó. Al
+  conectar, Shiori guarda el número de la cuenta.
+- Sincronizar, enviar cambios, importar la lista, buscar fuentes y marcar capítulos leídos según
+  MyAnimeList **solo usan los vínculos de la cuenta conectada**. Los de otra cuenta, o sin cuenta,
+  no se envían, no se sobrescriben y no se mezclan; el mensaje de la sincronización dice cuántas
+  obras se saltaron.
+- Al importar la lista de otra cuenta no se crea una obra «Sin fuente» duplicada para una obra que
+  ya sigue la cuenta anterior.
+- Un vínculo «no encontrado» (sin obra de MyAnimeList) no guarda datos de ninguna cuenta: la cuenta
+  conectada lo vuelve a buscar.
+- **Compatibilidad con la sesión ya conectada (v1.0.41–v1.0.43):** esa sesión no guardaba el número
+  de la cuenta. La primera vez que sincroniza, Shiori lo pide a MyAnimeList y le asigna los vínculos
+  sin cuenta, porque se crearon con esa misma sesión. Así, actualizar no cambia nada para quien
+  usa una sola cuenta. Límite conocido: si con la v1.0.41–v1.0.43 ya se había conectado otra cuenta
+  tras desconectar, esa mezcla ya ocurrió y no se puede deshacer automáticamente.
+- **Conexión nueva:** los vínculos sin cuenta **no** se asignan solos (podrían ser de otra cuenta).
+- **Traspaso explícito:** Ajustes → MyAnimeList → «Revisar vínculos» → «Pasar a esta cuenta…»,
+  con confirmación. Pasa a la cuenta conectada el seguimiento de otra cuenta o sin cuenta y
+  sincroniza: se envía lo de Shiori (estado y capítulos leídos aquí) y en MyAnimeList los capítulos
+  nunca bajan. La otra cuenta no cambia.
+- **Desconectar** conserva la biblioteca, el progreso local y los vínculos (con su cuenta).
+- **Copias:** el vínculo lleva su cuenta. Las copias anteriores (sin cuenta) se restauran como «sin
+  cuenta». Al restaurar, un vínculo de una cuenta distinta (o sin cuenta frente a uno con cuenta)
+  **no se une** con el del móvil: se queda el del móvil, salvo que el del móvil fuera «no
+  encontrado» y el de la copia sí.
+
+**Pruebas (simuladas):** sesión antigua que adopta sus vínculos; otra cuenta que no recibe nada
+(ni al sincronizar ni al leer) hasta el traspaso, y después sí; importación sin duplicados; unión
+de copias por cuenta y lectura de copias sin cuenta; migración 3 → 8 conservando los datos.
+
+**Pendiente en el móvil (v1.0.45):**
+1. Tras actualizar, «Sincronizar ahora» funciona igual que antes y no dice que haya obras de otra
+   cuenta.
+2. «Revisar vínculos» muestra los vínculos como «de esta cuenta» (salvo los que nunca se
+   sincronizaron).
+3. Opcional, solo si tienes otra cuenta de prueba: desconectar, conectar la otra y comprobar que no
+   recibe nada hasta usar «Pasar a esta cuenta…».
+
+## 5.8 Por qué 45 obras y 73 vínculos
+
+**Hecho comprobado en el código.** La tabla `mal_links` tiene como clave el id de la obra: cada obra
+de la biblioteca tiene como mucho un vínculo. Por tanto, de los 73 vínculos encontrados, como mucho
+45 son de obras de la biblioteca y **al menos 28 son de obras que ya no están en ella**.
+
+**Origen.** Quitar una obra de la biblioteca (`removeFromLibrary`) borra solo la obra, no su vínculo
+con MyAnimeList; así ha sido siempre. Coincide con lo que contaste: borraste obras antes de
+restaurar. El mensaje de la restauración cuenta todos los vínculos **de la copia**, no solo los de
+obras de la biblioteca.
+
+**¿Se pierde algo o hay riesgo?** No. Esos vínculos no se envían a MyAnimeList (la sincronización
+recorre solo la biblioteca) y sirven si vuelves a añadir la obra (recupera su vínculo y su
+progreso de MyAnimeList). **No se borra ningún registro.**
+
+**Otras causas posibles, que se ven en «Revisar vínculos» (solo lectura):**
+- vínculos «no encontrados» (no cuentan en los 73);
+- obras «Sin fuente»;
+- obras de la biblioteca aún sin buscar en MyAnimeList;
+- la misma obra de MyAnimeList vinculada a dos obras de la biblioteca (por ejemplo, la misma obra
+  añadida desde dos fuentes): se lista como duplicado, **sin unir nada**;
+- de qué cuenta es cada vínculo.
+
+**Pendiente:** abrir Ajustes → MyAnimeList → «Revisar vínculos» en el móvil y anotar los números
+reales aquí.
+
+## Pendientes para fases posteriores (anotados, no implementados)
+
+| Asunto | Estado | Fase |
+|---|---|---|
+| Mago Infinito se leía como manga (de derecha a izquierda) | Corregido en código en la v1.0.43 (E1); pendiente de verificar en el móvil | Verificación con la v1.0.45 |
+| Carga lenta de algunos capítulos | Sin reproducir; falta saber la fuente y el capítulo | Por investigar cuando se repita |
+| Quitar una obra de Shiori no la quita de MyAnimeList | Comportamiento actual a propósito. Más adelante, opciones explícitas: quitar solo de Shiori, solo de MyAnimeList o de las dos. **Nunca borrado remoto automático** | Fase posterior a los bloques de la auditoría |
+| Corregir a mano el formato de una obra (manga, manhwa, manhua) cuando los metadatos están mal | Anotado | Fase posterior a los bloques de la auditoría |
 
 ---
 
@@ -231,7 +324,7 @@ simuladas de reales), pruebas pendientes en el móvil, y riesgos.
 `ext:<fuente>:<url>` o `mal:<número>`) y aparece en 6 tablas, en el modo de lectura de cada obra y
 en las descargas. Cambiar de fuente obliga a crear otra obra y borrar la vieja.
 
-**Modelo nuevo (base de datos v8)**
+**Modelo nuevo (base de datos v9)**
 - `library.mangaId` pasa a ser el **id permanente de Shiori**: `w:<uuid>` para todas las obras.
   Nunca cambia.
 - Nueva tabla `work_refs (workId, kind, provider, ref, priority, confirmed, addedAt)`. Guarda las
@@ -247,7 +340,7 @@ en las descargas. Cambiar de fuente obliga a crear otra obra y borrar la vieja.
   de la fuente anterior, sin marcar capítulos sueltos. Los capítulos por debajo se ven como «leído
   (aprox.)». Los que abres en el lector quedan como leídos seguros.
 
-**Migración 7 → 8 (sin pérdidas)**
+**Migración 8 → 9 (sin pérdidas)**
 1. **Antes de migrar**, se copia el archivo de la base de datos entero a la carpeta privada. Si
    elegiste carpeta de copias, también a esa carpeta. Ajustes ofrecerá «Volver a la base de datos
    anterior» hasta que confirmes que todo está bien.

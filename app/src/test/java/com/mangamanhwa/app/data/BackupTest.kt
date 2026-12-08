@@ -238,6 +238,21 @@ class BackupTest {
         assertEquals(null, mergeMalLink(current, current))
     }
 
+    /** El seguimiento de cuentas distintas no se mezcla al restaurar; la cuenta viaja en la copia. */
+    @Test fun malLinkMergeKeepsAccountsApart() {
+        val mine = MalLinkEntity("m1", 7, "Obra", malChaptersRead = 5, checkedAt = 100, account = 1)
+        val other = mine.copy(malChaptersRead = 50, checkedAt = 200, account = 2)
+        assertEquals(null, mergeMalLink(mine, other))
+        assertEquals(null, mergeMalLink(mine, other.copy(account = null)))
+        // Si en el móvil no se encontró, se toma el de la copia (con su cuenta).
+        assertEquals(2, mergeMalLink(mine.copy(malId = 0, account = null), other)!!.account)
+        val text = kotlinx.serialization.json.Json.encodeToString(MalLinkEntity.serializer(), other)
+        assertEquals(2, kotlinx.serialization.json.Json.decodeFromString(MalLinkEntity.serializer(), text).account)
+        // Copias anteriores (sin cuenta): se leen como "sin cuenta".
+        val old = """{"mangaId":"m1","malId":7,"malTitle":"Obra","malChaptersRead":3,"checkedAt":1}"""
+        assertEquals(null, kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(MalLinkEntity.serializer(), old).account)
+    }
+
     private fun entry(id: String, updatedAt: Long, status: String) = LibraryEntity(
         mangaId = id, title = id, coverUrl = null, originalLanguage = "ko", status = status,
         addedAt = 1, updatedAt = updatedAt, genres = "Acción",
