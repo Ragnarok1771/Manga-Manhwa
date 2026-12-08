@@ -13,7 +13,11 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextClearance
@@ -307,6 +311,11 @@ class ScreenshotTour {
         settle(1200)
         rule.onRoot().performTouchInput { swipeRight(startX = width * 0.1f, endX = width * 0.9f) }
         settle(1500)
+        // La lista recuerda dónde se quedó: volvemos arriba (buscador y filtros).
+        rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().takeIf { it.isNotEmpty() }?.let {
+            rule.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToIndex(0)
+            settle(800)
+        }
     }
 
     /** Obras con capítulos en español publicados en los últimos días. */
@@ -332,7 +341,9 @@ class ScreenshotTour {
         tab("Biblioteca")
         settle(1500)
         libraryFirstPage()
-        // La obra está en "Leyendo" (la primera sección).
+        // La obra está en "Leyendo" (la primera sección); con muchas obras puede quedar fuera de pantalla.
+        rule.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText(manga.title))
+        settle(800)
         rule.onAllNodesWithText(manga.title).onFirst().performClick()
         settle(1500)
     }
