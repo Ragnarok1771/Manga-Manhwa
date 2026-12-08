@@ -21,6 +21,7 @@ import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.local.ReadingTimeEntity
 import com.mangamanhwa.app.data.works.WorkStore
+import com.mangamanhwa.app.data.backup.BackupFrequency
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -233,6 +234,73 @@ class BackupTest {
         assertEquals("m1", db.progressDao().get("c9")!!.sourceId)
         assertEquals(7, db.malLinkDao().get(mine)!!.malId)
         assertEquals(mine, WorkStore(db).workIdOf("mal:7"))
+    }
+
+    /**
+     * Retención: al escribir una copia automática se conservan las N más recientes (según Ajustes) y
+     * solo se borran automáticas. Manuales, archivos guardados a mano, sin clasificar y copias previas a
+     * una migración no se tocan. Nunca dos automáticas del mismo día.
+     */
+    @Test fun keepsOnlyTheNewestAutomaticBackups() = runBlocking {
+        val dir = java.io.File(context.filesDir, "backups").apply { deleteRecursively(); mkdirs() }
+        val dbCopies = java.io.File(context.filesDir, com.mangamanhwa.app.data.local.PreMigrationCopy.FOLDER).apply { deleteRecursively(); mkdirs() }
+        val day = 86_400_000L
+        val old = System.currentTimeMillis() - 30 * day
+        (1..5).forEach { i -> java.io.File(dir, "shiori-auto-viejo-$i.json").apply { writeText("{}"); setLastModified(old + i * day) } }
+        val others = listOf("shiori-manual-a.json", "shiori-copia-b.json", "shiori-otra-cosa.json").map {
+            java.io.File(dir, it).apply { writeText("{}"); setLastModified(old) }
+        }
+        val preMigration = java.io.File(dbCopies, "manga-v8-1.db").apply { writeText("db"); setLastModified(old) }
+        val settings = SettingsRepository(context)
+        settings.setBackupKeep(3)
+        settings.setBackupFrequency(com.mangamanhwa.app.data.backup.BackupFrequency.DAILY)
+        db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "READING"))
+        val backups = BackupManager(context, db, settings, manager())
+
+        val written = backups.runScheduled()!!
+        assertEquals(com.mangamanhwa.app.data.backup.BackupKind.AUTO, written.kind)
+        val autos = backups.listBackups().filter { it.kind == com.mangamanhwa.app.data.backup.BackupKind.AUTO }.map { it.name }
+        assertEquals(listOf(written.name, "shiori-auto-viejo-5.json", "shiori-auto-viejo-4.json"), autos)
+        others.forEach { assertTrue(it.name, it.exists()) }
+        assertTrue(preMigration.exists())
+        // Ya hay una de hoy: no se hace otra.
+        assertEquals(null, backups.runScheduled())
+        // Las manuales se hacen siempre y no cuentan para la retención.
+        val manual = backups.write(com.mangamanhwa.app.data.backup.BackupKind.MANUAL)!!
+        val listed = backups.listBackups()
+        assertEquals(3, listed.count { it.kind == com.mangamanhwa.app.data.backup.BackupKind.AUTO })
+        listed.first { it.name == manual.name }.let {
+            assertEquals(com.mangamanhwa.app.data.backup.BackupKind.MANUAL, it.kind)
+            assertEquals(ShioriBackup.FORMAT, it.format)
+        }
+        listed.first { it.name == preMigration.name }.let {
+            assertEquals(com.mangamanhwa.app.data.backup.BackupKind.PRE_MIGRATION, it.kind)
+            assertFalse(it.restorable)
+        }
+        assertEquals(com.mangamanhwa.app.data.backup.BackupKind.UNKNOWN, listed.first { it.name == "shiori-otra-cosa.json" }.kind)
+        dbCopies.deleteRecursively()
+        Unit
+    }
+
+    /** Una por día, semana o mes; el ajuste antiguo «cada tantas horas» pasa a la frecuencia más parecida. */
+    @Test fun backupFrequencyPeriods() {
+        val r = com.mangamanhwa.app.data.backup.BackupRetention
+        val zone = java.time.ZoneOffset.UTC
+        fun at(date: String) = java.time.LocalDate.parse(date).atTime(12, 0).toInstant(zone).toEpochMilli()
+        assertTrue(r.isDue(BackupFrequency.DAILY, null, at("2026-12-08"), zone))
+        assertFalse(r.isDue(BackupFrequency.DAILY, at("2026-12-08"), at("2026-12-08") + 3_600_000, zone))
+        assertTrue(r.isDue(BackupFrequency.DAILY, at("2026-12-07"), at("2026-12-08"), zone))
+        assertFalse(r.isDue(BackupFrequency.WEEKLY, at("2026-12-07"), at("2026-12-13"), zone)) // lunes y domingo de la misma semana
+        assertTrue(r.isDue(BackupFrequency.WEEKLY, at("2026-12-13"), at("2026-12-14"), zone))
+        assertFalse(r.isDue(BackupFrequency.MONTHLY, at("2026-12-01"), at("2026-12-31"), zone))
+        assertTrue(r.isDue(BackupFrequency.MONTHLY, at("2026-11-30"), at("2026-12-01"), zone))
+        assertFalse(r.isDue(BackupFrequency.OFF, null, at("2026-12-08"), zone))
+        assertEquals(BackupFrequency.DAILY, BackupFrequency.from(null, null))
+        assertEquals(BackupFrequency.OFF, BackupFrequency.from(null, 0))
+        assertEquals(BackupFrequency.DAILY, BackupFrequency.from(null, 12))
+        assertEquals(BackupFrequency.WEEKLY, BackupFrequency.from(null, 168))
+        assertEquals(BackupFrequency.MONTHLY, BackupFrequency.from("MONTHLY", 12))
+        assertEquals("1.0.47" to 3, r.header("""{"app":"Shiori","format":3,"createdAt":1,"appVersion":"1.0.47","settings":{}"""))
     }
 
     @Test fun rejectsOtherFiles() {

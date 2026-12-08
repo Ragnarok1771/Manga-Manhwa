@@ -28,8 +28,10 @@ data class Settings(
     val statusOrder: List<ReadingStatus> = ReadingStatus.DEFAULT_ORDER,
     /** El usuario confirmó que tiene 18 años o más y quiere ver contenido para adultos. */
     val adultContent: Boolean = false,
-    /** Cada cuántas horas se hace una copia automática (0 = nunca). */
-    val autoBackupHours: Int = 24,
+    /** Cada cuánto se hace la copia automática (por defecto, una al día). */
+    val backupFrequency: com.mangamanhwa.app.data.backup.BackupFrequency = com.mangamanhwa.app.data.backup.BackupFrequency.DAILY,
+    /** Cuántas copias automáticas se conservan (las manuales no se borran solas). */
+    val backupKeep: Int = com.mangamanhwa.app.data.backup.BackupRetention.DEFAULT_KEEP,
     /** Carpeta elegida para las copias (URI de documentos); null = carpeta privada de la app. */
     val backupFolder: String? = null,
     /** Orden de las secciones de Inicio y las que el usuario ocultó. */
@@ -49,7 +51,10 @@ class SettingsRepository(private val context: Context) {
         val showIncomplete = booleanPreferencesKey("show_incomplete")
         val statusOrder = stringPreferencesKey("status_order")
         val adultContent = booleanPreferencesKey("adult_content")
+        /** Ajuste antiguo («cada tantas horas»): solo se lee para elegir la frecuencia la primera vez. */
         val autoBackupHours = stringPreferencesKey("auto_backup_hours")
+        val backupFrequency = stringPreferencesKey("backup_frequency")
+        val backupKeep = stringPreferencesKey("backup_keep")
         val backupFolder = stringPreferencesKey("backup_folder")
         val homeOrder = stringPreferencesKey("home_order")
         val homeHidden = stringPreferencesKey("home_hidden")
@@ -70,7 +75,12 @@ class SettingsRepository(private val context: Context) {
         showIncomplete = this[Keys.showIncomplete] ?: false,
         statusOrder = ReadingStatus.parseOrder(this[Keys.statusOrder]),
         adultContent = this[Keys.adultContent] ?: false,
-        autoBackupHours = this[Keys.autoBackupHours]?.toIntOrNull() ?: 24,
+        backupFrequency = com.mangamanhwa.app.data.backup.BackupFrequency.from(
+            this[Keys.backupFrequency],
+            this[Keys.autoBackupHours]?.toIntOrNull(),
+        ),
+        backupKeep = this[Keys.backupKeep]?.toIntOrNull()?.takeIf { it in com.mangamanhwa.app.data.backup.BackupRetention.KEEP_OPTIONS }
+            ?: com.mangamanhwa.app.data.backup.BackupRetention.DEFAULT_KEEP,
         backupFolder = this[Keys.backupFolder],
         homeOrder = HomeSection.parseOrder(this[Keys.homeOrder]),
         homeHidden = HomeSection.parseSet(this[Keys.homeHidden]),
@@ -87,7 +97,9 @@ class SettingsRepository(private val context: Context) {
         if (!enabled) ContentPrefs.showAdult.value = false
         edit { it[Keys.adultContent] = enabled }
     }
-    suspend fun setAutoBackupHours(hours: Int) = edit { it[Keys.autoBackupHours] = hours.toString() }
+    suspend fun setBackupFrequency(frequency: com.mangamanhwa.app.data.backup.BackupFrequency) =
+        edit { it[Keys.backupFrequency] = frequency.name }
+    suspend fun setBackupKeep(count: Int) = edit { it[Keys.backupKeep] = count.toString() }
     suspend fun setBackupFolder(uri: String?) = edit {
         if (uri == null) it.remove(Keys.backupFolder) else it[Keys.backupFolder] = uri
     }

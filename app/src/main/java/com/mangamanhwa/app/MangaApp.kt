@@ -105,8 +105,8 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             container.settings.settings.collect { ContentPrefs.adult.value = it.adultContent }
         }
         ProcessScope.launch {
-            container.settings.settings.map { it.autoBackupHours }.distinctUntilChanged().collect { hours ->
-                runCatching { AutoBackupWorker.schedule(this@MangaApp, hours) }
+            container.settings.settings.map { it.backupFrequency }.distinctUntilChanged().collect { frequency ->
+                runCatching { AutoBackupWorker.schedule(this@MangaApp, frequency) }
             }
         }
         container.extensionManager.start()

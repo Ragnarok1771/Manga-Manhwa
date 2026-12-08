@@ -261,7 +261,6 @@ private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExte
     }
 }
 
-private val BACKUP_INTERVALS = listOf(0 to "Desactivadas", 12 to "Cada 12 horas", 24 to "Cada día", 168 to "Cada semana")
 
 @Composable
 private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: BackupManager) {
@@ -272,6 +271,7 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
     var folderName by remember { mutableStateOf<String?>(null) }
     var backups by remember { mutableStateOf<List<BackupFile>?>(null) }
     var restoreTarget by remember { mutableStateOf<BackupFile?>(null) }
+    var deleteTarget by remember { mutableStateOf<BackupFile?>(null) }
     // Se vuelve a leer al cambiar de carpeta o al terminar una copia.
     LaunchedEffect(settings.backupFolder, refresh, status?.running) {
         folderName = manager.folderName()
@@ -285,25 +285,46 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
     }
 
     Section("Copias automáticas")
-    BACKUP_INTERVALS.forEach { (hours, label) ->
+    com.mangamanhwa.app.data.backup.BackupFrequency.entries.forEach { frequency ->
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { scope.launch { repo.setAutoBackupHours(hours) } }
+                .clickable { scope.launch { repo.setBackupFrequency(frequency) } }
                 .padding(horizontal = 8.dp),
         ) {
-            RadioButton(selected = settings.autoBackupHours == hours, onClick = null, modifier = Modifier.padding(8.dp))
-            Text(label)
+            RadioButton(selected = settings.backupFrequency == frequency, onClick = null, modifier = Modifier.padding(8.dp))
+            Text(frequency.label)
         }
     }
+    Text(
+        "Copias automáticas que se conservan",
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+    )
+    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.mangamanhwa.app.data.backup.BackupRetention.KEEP_OPTIONS.forEach { count ->
+            androidx.compose.material3.FilterChip(
+                selected = settings.backupKeep == count,
+                onClick = { scope.launch { repo.setBackupKeep(count) } },
+                label = { Text("$count") },
+            )
+        }
+    }
+    Text(
+        "Solo se borran las automáticas más viejas, y solo después de comprobar que la nueva está bien. " +
+            "Las manuales, las previas a una migración y los archivos que no se reconocen nunca se borran solos.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
     ActionRow(
         "Carpeta de las copias",
         folderName?.let { "$it · se conserva aunque desinstales Shiori. Toca para cambiarla." }
             ?: "Carpeta privada de Shiori: se borra si desinstalas la app. Toca para elegir una carpeta " +
                 "(por ejemplo Documentos/Shiori) y no perder nunca tus copias.",
     ) { pickFolder.launch(null) }
-    ActionRow("Hacer una copia ahora", "Se guardan las 5 copias automáticas más recientes.") {
+    ActionRow("Hacer una copia ahora", "Copia manual: se guarda aparte y no se borra sola.") {
         manager.backupNow { refresh++ }
     }
 
@@ -317,10 +338,15 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         else -> backups.orEmpty().forEach { file ->
+            val details = listOfNotNull(
+                formatBytes(file.size),
+                file.appVersion?.let { if (file.kind == com.mangamanhwa.app.data.backup.BackupKind.PRE_MIGRATION) it else "Shiori $it" },
+                file.format?.let { "formato $it" },
+                if (file.inPrivateFolder) "carpeta privada" else null,
+            )
             ActionRow(
-                file.name.removeSuffix(".json"),
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.modified)) +
-                    " · " + formatBytes(file.size) + if (file.inPrivateFolder) " · carpeta privada" else "",
+                file.kind.label + " · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.modified)),
+                details.joinToString(" · "),
             ) { restoreTarget = file }
         }
     }
@@ -342,26 +368,51 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
     restoreTarget?.let { file ->
         AlertDialog(
             onDismissRequest = { restoreTarget = null },
-            title = { Text("¿Restaurar esta copia?") },
-            text = { Text("${file.name}\n\nSe une con lo que ya tienes: de cada obra y capítulo se queda lo más reciente.") },
+            title = { Text(if (file.restorable) "¿Restaurar esta copia?" else file.kind.label) },
+            text = {
+                Text(
+                    if (file.restorable) {
+                        "${file.name}\n\nSe une con lo que ya tienes: de cada obra y capítulo se queda lo más reciente."
+                    } else {
+                        "${file.name}\n\nCopia exacta de la base de datos hecha antes de actualizarla. Se guarda por si " +
+                            "una actualización saliera mal; no se restaura desde aquí y nunca se borra sola."
+                    },
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    restoreTarget = null
-                    manager.import(file.uri, onlySources = false)
-                }) { Text("Restaurar") }
+                if (file.restorable) {
+                    TextButton(onClick = {
+                        restoreTarget = null
+                        manager.import(file.uri, onlySources = false)
+                    }) { Text("Restaurar") }
+                }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
                         restoreTarget = null
-                        scope.launch {
-                            manager.delete(file)
-                            refresh++
-                        }
+                        deleteTarget = file
                     }) { Text("Borrar") }
-                    TextButton(onClick = { restoreTarget = null }) { Text("Cancelar") }
+                    TextButton(onClick = { restoreTarget = null }) { Text(if (file.restorable) "Cancelar" else "Cerrar") }
                 }
             },
+        )
+    }
+    deleteTarget?.let { file ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("¿Borrar esta copia?") },
+            text = { Text("${file.kind.label}: ${file.name}\n\nNo se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    scope.launch {
+                        manager.delete(file)
+                        refresh++
+                    }
+                }) { Text("Borrar") }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") } },
         )
     }
 }

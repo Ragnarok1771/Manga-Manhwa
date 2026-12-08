@@ -85,7 +85,14 @@ data class BackupFile(
     val modified: Long,
     /** true = en la carpeta privada de la app (se pierde al desinstalarla). */
     val inPrivateFolder: Boolean,
-)
+    val kind: BackupKind = BackupKind.of(name),
+    /** Versión de Shiori que la hizo y formato de la copia (si se pudieron leer). */
+    val appVersion: String? = null,
+    val format: Int? = null,
+) {
+    /** Las copias previas a una migración son la base de datos entera: no se restauran desde aquí. */
+    val restorable: Boolean get() = kind != BackupKind.PRE_MIGRATION
+}
 
 /** Lo que muestra la app mientras se crea o se restaura una copia. */
 data class BackupStatus(val running: Boolean = false, val title: String = "", val message: String? = null)
@@ -195,15 +202,20 @@ class BackupManager(
         }.getOrNull() ?: "Carpeta elegida"
     }
 
-    /** Copia completa automática (o "Hacer copia ahora"). Guarda las últimas [KEEP] y borra las más viejas. */
-    suspend fun writeAuto(skipIfEmpty: Boolean = false): BackupFile? = withContext(Dispatchers.IO) {
+    /**
+     * Escribe una copia completa del tipo [kind] (automática o manual). Antes de borrar ninguna copia
+     * vieja se comprueba que la nueva se puede leer entera; si no, no se borra nada. Solo se borran
+     * copias automáticas de la misma carpeta, más allá de las que se conservan según Ajustes.
+     */
+    suspend fun write(kind: BackupKind, skipIfEmpty: Boolean = false): BackupFile? = withContext(Dispatchers.IO) {
+        require(kind == BackupKind.AUTO || kind == BackupKind.MANUAL)
         val backup = build(full = true)
         // Una app recién instalada (o reinstalada) no tiene nada que guardar: si se copiara,
         // las copias vacías acabarían desplazando a las buenas.
         if (skipIfEmpty && backup.isEmpty) return@withContext null
         val text = encode(backup)
         val bytes = text.toByteArray()
-        val name = "$AUTO_PREFIX${java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))}.json"
+        val name = "${kind.prefix}${java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))}.json"
         val folder = folderUri()
         val written = if (folder != null) {
             val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
@@ -213,16 +225,38 @@ class BackupManager(
                 ?: throw IOException("No se pudo escribir la copia.")
             BackupFile(name, created, bytes.size.toLong(), System.currentTimeMillis(), inPrivateFolder = false)
         } else {
-            val file = java.io.File(privateDir, name)
+            // Nunca se sobrescribe otra copia (dos en el mismo segundo): se numera.
+            var file = java.io.File(privateDir, name)
+            var n = 2
+            while (file.exists()) file = java.io.File(privateDir, name.removeSuffix(".json") + "-${n++}.json")
             file.writeBytes(bytes)
-            BackupFile(name, Uri.fromFile(file), file.length(), file.lastModified(), inPrivateFolder = true)
+            BackupFile(file.name, Uri.fromFile(file), file.length(), file.lastModified(), inPrivateFolder = true)
         }
-        // Solo se borran copias automáticas, nunca las que el usuario guardó a mano.
-        listBackups().filter { it.name.startsWith(AUTO_PREFIX) && it.inPrivateFolder == written.inPrivateFolder }
-            .sortedByDescending { it.modified }
-            .drop(KEEP)
-            .forEach { delete(it) }
+        verify(written, bytes.size)
+        if (kind == BackupKind.AUTO) {
+            BackupRetention.toDelete(listBackups(), settings.current().backupKeep, written).forEach { delete(it) }
+        }
         written
+    }
+
+    /** Comprueba que la copia recién escrita está entera y es una copia de Shiori válida. */
+    private fun verify(file: BackupFile, size: Int) {
+        val read = context.contentResolver.openInputStream(file.uri)?.use { it.readNBytesCompat(MAX_BYTES + 1) }
+            ?: throw IOException("No se pudo comprobar la copia.")
+        if (read.size != size) throw IOException("La copia quedó incompleta.")
+        decode(read.decodeToString())
+    }
+
+    /**
+     * Copia automática si toca según la frecuencia elegida (una por día, semana o mes en la carpeta de
+     * las copias; nunca dos del mismo periodo). Devuelve la copia hecha o null si no tocaba.
+     */
+    suspend fun runScheduled(now: Long = System.currentTimeMillis()): BackupFile? {
+        val frequency = settings.current().backupFrequency
+        val toPrivate = folderUri() == null
+        val last = listBackups().filter { it.kind == BackupKind.AUTO && it.inPrivateFolder == toPrivate }.maxOfOrNull { it.modified }
+        if (!BackupRetention.isDue(frequency, last, now)) return null
+        return write(BackupKind.AUTO, skipIfEmpty = true)
     }
 
     /** Copias en la carpeta elegida y en la privada, de la más nueva a la más vieja. */
@@ -230,6 +264,14 @@ class BackupManager(
         val found = mutableListOf<BackupFile>()
         privateDir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }.forEach { f ->
             found += BackupFile(f.name, Uri.fromFile(f), f.length(), f.lastModified(), inPrivateFolder = true)
+        }
+        // Copias exactas de la base de datos hechas antes de una migración: protegidas, nunca se borran solas.
+        com.mangamanhwa.app.data.local.PreMigrationCopy.list(context).forEach { f ->
+            val version = Regex("-v(\\d+)-").find(f.name)?.groupValues?.get(1)
+            found += BackupFile(
+                f.name, Uri.fromFile(f), f.length(), f.lastModified(), inPrivateFolder = true,
+                kind = BackupKind.PRE_MIGRATION, appVersion = version?.let { "base de datos v$it" },
+            )
         }
         folderUri()?.let { tree ->
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
@@ -255,7 +297,17 @@ class BackupManager(
                 }
             }
         }
-        found.sortedByDescending { it.modified }
+        found.map { withHeader(it) }.sortedByDescending { it.modified }
+    }
+
+    /** Lee la versión y el formato del principio de la copia (sin leerla entera). */
+    private fun withHeader(file: BackupFile): BackupFile {
+        if (file.kind == BackupKind.PRE_MIGRATION) return file
+        val start = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.use { it.readNBytesCompat(HEADER_BYTES).decodeToString() }
+        }.getOrNull() ?: return file
+        val (version, format) = BackupRetention.header(start)
+        return file.copy(appVersion = version, format = format)
     }
 
     suspend fun delete(file: BackupFile) = withContext(Dispatchers.IO) {
@@ -267,7 +319,7 @@ class BackupManager(
 
     /** "Hacer copia ahora" desde Ajustes. */
     fun backupNow(onDone: () -> Unit = {}) = launch("Copia de seguridad") {
-        val file = requireNotNull(writeAuto())
+        val file = requireNotNull(write(BackupKind.MANUAL))
         onDone()
         if (file.inPrivateFolder) {
             "Copia guardada en la carpeta privada de Shiori. Elige una carpeta en Ajustes para que se conserve aunque desinstales la app."
@@ -374,8 +426,7 @@ class BackupManager(
 
     private companion object {
         const val MAX_BYTES = 64 * 1024 * 1024
-        const val AUTO_PREFIX = "shiori-auto-"
-        const val KEEP = 5
+        const val HEADER_BYTES = 512
     }
 }
 
