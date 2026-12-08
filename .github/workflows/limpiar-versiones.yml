@@ -1,0 +1,19 @@
+name: Limpiar versiones
+
+# Se lanza a mano (Actions → Limpiar versiones → Run workflow). Tras cada publicación,
+# "Compilar APK" hace lo mismo él solo.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Borrar versiones antiguas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/limpiar-versiones.sh

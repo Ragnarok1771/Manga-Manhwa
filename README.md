@@ -50,7 +50,7 @@ Requiere JDK 21 y el SDK de Android (plataforma 37.1).
 
 GitHub Actions compila en cada push. En `main`, si están configurados los secretos de firma
 (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`),
-publica una Release `v1.0.<n>` con el APK y borra las antiguas: solo se guardan las 3 últimas.
+publica una Release `v1.0.<n>` con el APK y borra las antiguas: solo se guardan las 3 últimas, y nunca una anterior a la v1.0.39 (su botón de actualizar cerraba la app).
 Con el secreto `MAL_CLIENT_ID` (Client ID de una app registrada en MyAnimeList, tipo "Android",
 con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList; sin él, Ajustes lo indica.
 
