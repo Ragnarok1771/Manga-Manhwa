@@ -445,6 +445,17 @@ class MangaRepository(
         }
     }
 
+    /**
+     * Arreglo de una sola vez: las versiones anteriores marcaban como manga todas las obras de las
+     * fuentes con "Manga" en el nombre (también los manhwas de MangasIn, por ejemplo). Se olvida ese
+     * tipo en las obras de extensiones para volver a comprobarlo (géneros de la fuente, MangaDex y
+     * MyAnimeList al sincronizar). Las de MangaDex no se tocan: su país es fiable.
+     */
+    suspend fun repairGuessedOrigins() {
+        db.libraryDao().forgetJapaneseExtOrigins()
+        db.extMetaDao().forgetJapanese()
+    }
+
     /** Completa los géneros (y el tipo, en las de extensiones) de obras guardadas sin ellos. */
     suspend fun backfillGenres() {
         db.libraryDao().getAll()

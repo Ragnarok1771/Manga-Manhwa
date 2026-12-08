@@ -369,6 +369,28 @@ class MalSyncTest {
      * Las obras de extensiones se comprueban para saber su tipo (manga/manhwa/manhua) y sus géneros;
      * lo comprobado se guarda (sobrevive a reiniciar). No se usa para ocultar obras (+18 por obra).
      */
+    /**
+     * Mago Infinito (manhwa) estaba guardado como manga porque la fuente tiene "Manga" en el nombre.
+     * El arreglo de una sola vez lo olvida (solo en obras de extensiones) y MyAnimeList lo corrige al sincronizar.
+     */
+    @Test fun fixesKindGuessedFromTheSourceName() = runBlocking {
+        addToLibrary("ext:7:/mago", "Mago Infinito", ReadingStatus.READING, 1)
+        db.libraryDao().setOrigin("ext:7:/mago", "ja")
+        addToLibrary("md-japonesa", "Obra japonesa", ReadingStatus.READING, 1)
+        db.libraryDao().setOrigin("md-japonesa", "ja")
+        repository.repairGuessedOrigins()
+        assertEquals(null, db.libraryDao().get("ext:7:/mago")!!.originalLanguage)
+        assertEquals("ja", db.libraryDao().get("md-japonesa")!!.originalLanguage)
+
+        db.libraryDao().setOrigin("ext:7:/mago", "ja")
+        db.malLinkDao().upsert(MalLinkEntity("ext:7:/mago", 500, "Mugeun-ui Mabeopsa", 0, 1))
+        db.malLinkDao().upsert(MalLinkEntity("md-japonesa", 501, "Obra japonesa", 0, 1))
+        myList = malList(malItem(500, "Mugeun-ui Mabeopsa", "reading", 0), malItem(501, "Obra japonesa", "reading", 0, type = "manga"))
+        sync.syncAll()
+        assertEquals("ko", db.libraryDao().get("ext:7:/mago")!!.originalLanguage)
+        assertEquals("ja", db.libraryDao().get("md-japonesa")!!.originalLanguage)
+    }
+
     /** Desconectar la cuenta no borra el seguimiento: vínculos, capítulos leídos y valoración se quedan. */
     @Test fun disconnectKeepsTracking() = runBlocking {
         addToLibrary(MalIds.of(9), "Sin fuente", ReadingStatus.PAUSED, 1)

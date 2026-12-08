@@ -146,6 +146,10 @@ class MalSync(
                     ?: resolve(entry)
                     ?: return@forEachIndexed
                 if (link.malId == 0) return@forEachIndexed
+                // El tipo que dice MyAnimeList corrige el que se adivinó por la fuente (sentido de lectura).
+                remote[link.malId]?.originalLanguage?.let { origin ->
+                    if (origin != entry.originalLanguage) db.libraryDao().setOrigin(entry.mangaId, origin)
+                }
                 // Una obra que falla (p. ej. MyAnimeList la quitó) no detiene las demás.
                 runCatching { if (syncOne(entry, link, remote[link.malId])) synced++ }
                     .onFailure { if (it is CancellationException) throw it else dao.setDirty(entry.mangaId, true) }
@@ -398,9 +402,9 @@ class MalSync(
         providers.mangaDexLookup(listOfNotNull(entry.altTitles.firstOrNull(), entry.title).distinct())
             ?.takeIf { it.manga.malId == null || it.manga.malId == entry.id }
 
+    /** El tipo que dice MyAnimeList (Manga/Manhwa/Manhua) es fiable: gana al que adivine la fuente. */
     private fun withOrigin(manga: Manga, entry: MalEntry, md: MdLookup?): Manga =
-        if (manga.originalLanguage != null) manga
-        else manga.copy(originalLanguage = md?.manga?.originalLanguage ?: entry.originalLanguage)
+        manga.copy(originalLanguage = entry.originalLanguage ?: manga.originalLanguage ?: md?.manga?.originalLanguage)
 
     /**
      * Busca la obra en las extensiones instaladas, con sus títulos en español (de MangaDex), en

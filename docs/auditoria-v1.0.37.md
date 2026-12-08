@@ -17,12 +17,13 @@ Ninguna corrección se da por cerrada solo con pruebas simuladas.
 
 | # | Hallazgo | Estado | Versión | Archivos | Pruebas |
 |---|---|---|---|---|---|
-| 5.1 | La copia completa no incluye `mal_links` | Probado (simulado) | v1.0.41 | `data/backup/BackupManager.kt`, `data/mal/MyAnimeList.kt` | `BackupTest.restoresLocalProgressAndMalTracking`, `restoresOldFormatWithoutMalLinks`, `malLinkMergeNeverLosesProgress` |
+| 5.1 | La copia completa no incluye `mal_links` | **Verificado en dispositivo** (restauración: 73 vínculos) | v1.0.41 | `data/backup/BackupManager.kt`, `data/mal/MyAnimeList.kt` | `BackupTest.restoresLocalProgressAndMalTracking`, `restoresOldFormatWithoutMalLinks`, `malLinkMergeNeverLosesProgress` |
 | 5.2 | Compatibilidad con copias anteriores | Probado (simulado) | v1.0.41 | `data/backup/BackupManager.kt` | `BackupTest.restoresOldFormatWithoutMalLinks`, `rejectsOtherFiles` |
-| 5.3 | Tokens de MyAnimeList sin cifrar | Probado (simulado, cifrado falso) | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
-| 5.4 | Tokens fuera de las copias | Probado (simulado) | v1.0.41 | `res/xml/*_rules.xml` (ya estaba), `BackupManager.kt` | `BackupTest.restoresLocalProgressAndMalTracking` (la copia no contiene las llaves) |
+| 5.3 | Tokens de MyAnimeList sin cifrar | **Verificado en dispositivo** (sigue conectado y sincroniza tras actualizar) | v1.0.41 | `data/mal/TokenCipher.kt`, `data/mal/MyAnimeList.kt` | `MalTokensTest` (3) |
+| 5.4 | Tokens fuera de las copias | Probado (simulado); en el móvil no se abrió el archivo | v1.0.41 | `res/xml/*_rules.xml` (ya estaba), `BackupManager.kt` | `BackupTest.restoresLocalProgressAndMalTracking` (la copia no contiene las llaves) |
 | 5.5 | Desconectar MyAnimeList borraba todos los vínculos (hallado en este diagnóstico) | Probado (simulado) | v1.0.41 | `data/mal/MalSync.kt`, `data/mal/MyAnimeList.kt` | `MalSyncTest.disconnectKeepsTracking` |
-| 5.6 | Copias automáticas en la carpeta elegida (SAF) | Sin cambios (ya correcto) | — | — | Pendiente en dispositivo |
+| 5.6 | Copias automáticas en la carpeta elegida (SAF) | **Verificado en dispositivo** (copias del 7-12 y de la 1:24 en «Copia Shiori») | — | — | — |
+| E1 | Obras de fuentes con «Manga» en el nombre (MangasIn…) marcadas como manga: Mago Infinito se leía de derecha a izquierda (hallado al probar la v1.0.41) | Probado (simulado) | v1.0.43 | `data/extensions/ExtensionCatalog.kt`, `data/extensions/ExtMeta.kt`, `data/local/Database.kt`, `data/MangaRepository.kt`, `data/mal/MalSync.kt`, `MangaApp.kt` | `MalSyncTest.fixesKindGuessedFromTheSourceName`, `ThemeAndDownloadsTest.sourceNamesGiveTheKind` |
 | 2 | Identidad propia de las obras | Pendiente (bloque 2) | — | — | — |
 | 1, 3 | Independencia de MangaDex y MyAnimeList | Pendiente (bloque 3) | — | — | — |
 | 4 | +18 en tres estados y botón recordado | Pendiente (bloque 3) | — | — | — |
@@ -199,3 +200,25 @@ simuladas de reales), pruebas pendientes en el móvil, y riesgos.
   la anterior se enviarían a la nueva (siempre el mayor). Shiori está pensada para una sola cuenta.
 - Las copias hechas con esta versión no se pueden restaurar en versiones anteriores (avisan de que
   la copia es de una versión más nueva).
+
+**Resultado de las pruebas en el móvil (v1.0.41, 8-12-2026)**
+- Actualización desde la v1.0.39 dentro de la app: funciona.
+- MyAnimeList sigue conectado y sincroniza (Real Life, capítulo 66, llegó a MyAnimeList): el
+  cifrado con Android Keystore funciona en un móvil real.
+- Restaurar copia: «45 obras, 2587 capítulos con progreso, 6 entradas del historial y 73 vínculos con
+  MyAnimeList».
+- Copias automáticas presentes en la carpeta elegida.
+- No se abrió el archivo de la copia para ver que no lleva llaves (queda probado solo en simulación).
+
+**Observaciones del usuario y respuesta**
+- Mago Infinito se abría como manga (derecha a izquierda): **fallo real**, corregido en la v1.0.43
+  (E1). La causa: una fuente con «Manga» en el nombre marcaba como manga todas sus obras. Ahora
+  solo «Manhwa» o «Manhua» en el nombre de la fuente indican el tipo. Al abrir la app se olvida una
+  vez el tipo «manga» de las obras de extensiones, para volver a comprobarlo. Al sincronizar, el
+  tipo que dice MyAnimeList corrige el de la biblioteca. Si no se sabe el tipo, se lee en vertical.
+- MyAnimeList decía 194 con el 195 abierto: un capítulo cuenta como leído al llegar a su última
+  página. Es lo esperado.
+- Quitar una obra de la biblioteca no la quita de MyAnimeList: es así a propósito, para no borrar
+  nada de tu lista por error. Se puede añadir como opción más adelante.
+- Un capítulo tardaba mucho en cargar: depende de la fuente y no se pudo reproducir aquí. Queda
+  anotado; si se repite, conviene saber qué fuente era.

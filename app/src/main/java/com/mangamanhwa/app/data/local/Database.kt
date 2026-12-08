@@ -204,6 +204,10 @@ interface LibraryDao {
     @Query("UPDATE library SET originalLanguage = :language WHERE mangaId = :mangaId")
     suspend fun setOrigin(mangaId: String, language: String)
 
+    /** Obras de extensiones marcadas como manga: se vuelven a comprobar (ver repairGuessedOrigins). */
+    @Query("UPDATE library SET originalLanguage = NULL WHERE mangaId LIKE 'ext:%' AND originalLanguage = 'ja'")
+    suspend fun forgetJapaneseExtOrigins(): Int
+
     /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
     @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
     suspend fun markSeen(mangaId: String)

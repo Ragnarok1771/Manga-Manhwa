@@ -55,7 +55,9 @@ class ThemeAndDownloadsTest {
     fun sourceNamesGiveTheKind() {
         assertEquals("ko", originOfSource("Lector Manhwa"))
         assertEquals("zh", originOfSource("Manhua Online"))
-        assertEquals("ja", originOfSource("TuManga"))
+        // "Manga" en el nombre no basta: MangasIn o TuManga también tienen manhwas.
+        assertNull(originOfSource("TuManga"))
+        assertNull(originOfSource("MangasIn"))
         assertNull(originOfSource("Olympus Scanlation"))
         // Si el nombre mezcla tipos no se adivina.
         assertNull(originOfSource("Manga y Manhwa ES"))

@@ -51,6 +51,10 @@ interface ExtMetaDao {
 
     @Upsert
     suspend fun upsert(entity: ExtMetaEntity)
+
+    /** Olvida el país "japonés" guardado (ver [com.mangamanhwa.app.data.MangaRepository.repairGuessedOrigins]). */
+    @Query("DELETE FROM ext_meta WHERE originalLanguage = 'ja'")
+    suspend fun forgetJapanese()
 }
 
 /** Géneros que indican contenido sexual (como los ponen las fuentes en español e inglés). */

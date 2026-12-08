@@ -292,13 +292,16 @@ private val JAPANESE = setOf("japonés", "japones", "japón", "japon", "japanese
 
 private val sourceOrigins = ConcurrentHashMap<String, String>()
 
-/** Si el nombre de la fuente solo indica un tipo ("... Manhwa", "... Manhua"), las obras son de ese tipo. */
+/**
+ * Si el nombre de la fuente solo indica manhwa o manhua ("Lector Manhwa"), las obras son de ese tipo.
+ * "Manga" en el nombre no dice nada: MangasIn, TuManga… también tienen manhwas y manhuas (marcar
+ * todas como manga hacía que se leyeran de derecha a izquierda).
+ */
 internal fun originOfSource(name: String): String? = sourceOrigins.getOrPut(name) {
     val kinds = ExtensionKind.fromNames(listOf(name))
     when (kinds.singleOrNull()) {
         ExtensionKind.MANHWA -> "ko"
         ExtensionKind.MANHUA -> "zh"
-        ExtensionKind.MANGA -> "ja"
         else -> ""
     }
 }.ifEmpty { null }

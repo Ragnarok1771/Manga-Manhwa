@@ -101,6 +101,14 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             }
         }
         container.extensionManager.start()
+        // Arreglos de datos de una sola vez (se apuntan para no repetirlos).
+        ProcessScope.launch {
+            val repairs = getSharedPreferences("repairs", MODE_PRIVATE)
+            if (!repairs.getBoolean(REPAIR_ORIGINS, false)) {
+                runCatching { container.repository.repairGuessedOrigins() }
+                    .onSuccess { repairs.edit().putBoolean(REPAIR_ORIGINS, true).apply() }
+            }
+        }
         // Si la app se cerró con descargas pendientes, siguen solas.
         ProcessScope.launch { runCatching { container.downloads.resume() } }
         // MyAnimeList: si hace más de unas horas de la última sincronización, se hace al rato de abrir.
@@ -133,6 +141,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
 
     companion object {
         const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
+        private const val REPAIR_ORIGINS = "origins_from_source_names"
     }
 }
 
