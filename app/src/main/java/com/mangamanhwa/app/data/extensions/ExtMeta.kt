@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Si una obra es para adultos, solo con clasificaciones fiables: SÍ (MangaDex la clasifica como
- * erótica o pornográfica, o la fuente la etiqueta como hentai o porno), NO (MangaDex la clasifica
+ * erótica o pornográfica, o la fuente la etiqueta como hentai, porno, smut, erótico, adulto o +18), NO (MangaDex la clasifica
  * para todo público o sugerente) o DESCONOCIDO (no se sabe: se muestra con normalidad). Romance,
  * ecchi, violencia o gore no la hacen +18 por sí solos.
  */
@@ -32,8 +32,16 @@ object AdultRating {
     const val NO = 0
     const val YES = 1
 
-    /** Etiquetas de las fuentes que sí son de contenido sexual explícito (comparadas enteras). */
-    private val EXPLICIT = setOf("hentai", "porn", "porno", "pornographic", "pornografico", "pornografia", "smut", "erotica explicita")
+    /**
+     * Etiquetas de las fuentes que indican contenido sexual explícito o para adultos (comparadas
+     * enteras, sin tildes): hentai, pornografía, smut, erótico, «Adulto» y «+18». No cuentan ecchi,
+     * romance, maduro (mature), violencia ni gore.
+     */
+    private val EXPLICIT = setOf(
+        "hentai", "porn", "porno", "pornographic", "pornografico", "pornografia", "smut",
+        "erotica", "erotico", "erotic", "erotica explicita", "contenido sexual", "sexual",
+        "adulto", "adultos", "adult", "+18", "18+", "r18", "r-18", "r 18",
+    )
 
     fun of(mangaDexRating: String?, genres: List<String>): Int = when {
         mangaDexRating == "erotica" || mangaDexRating == "pornographic" -> YES

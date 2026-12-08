@@ -35,7 +35,15 @@ class Block3Test {
         assertEquals(AdultRating.YES, AdultRating.of("safe", listOf("Pornográfico")))
         assertEquals(AdultRating.NO, AdultRating.of("suggestive", listOf("Ecchi")))
         assertEquals(AdultRating.NO, AdultRating.of("safe", emptyList()))
-        assertEquals(AdultRating.UNKNOWN, AdultRating.of(null, listOf("Ecchi", "Romance", "Gore", "Violencia", "Adulto", "+18")))
+        // Etiquetas de contenido sexual adulto de la propia fuente (autorizadas tras la v1.0.49).
+        for (tag in listOf("Adulto", "+18", "Erótico", "Smut", "Contenido sexual")) {
+            assertEquals(tag, AdultRating.YES, AdultRating.of(null, listOf("Drama", tag)))
+        }
+        // Ni ecchi, ni romance, ni maduro, ni violencia, ni gore, ni "Young Adult".
+        assertEquals(
+            AdultRating.UNKNOWN,
+            AdultRating.of(null, listOf("Ecchi", "Romance", "Gore", "Violencia", "Maduro", "Mature", "Seinen", "Young Adult", "Escolar")),
+        )
         assertEquals(AdultRating.UNKNOWN, AdultRating.of(null, emptyList()))
     }
 
