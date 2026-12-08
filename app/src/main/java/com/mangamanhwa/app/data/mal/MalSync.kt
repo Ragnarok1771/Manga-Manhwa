@@ -611,13 +611,22 @@ class MalSync(
         val found = links.filter { it.malId > 0 }
         val inLibrary = found.filter { it.mangaId in library }
         val current = client.knownAccountId
+        // Obras quitadas: se clasifican sin tocar nada (no se borra ni se une ningún registro).
+        val retired = found.filter { it.mangaId !in library }
+        val libraryMal = inLibrary.mapTo(HashSet()) { it.malId }
+        val libraryTitles = library.values.mapTo(HashSet()) { normalizeTitle(it.title) } +
+            inLibrary.map { normalizeTitle(it.malTitle) }
+        fun sameTitle(link: MalLinkEntity) = normalizeTitle(link.malTitle) in libraryTitles
+        fun titleOf(link: MalLinkEntity) = link.malTitle.ifBlank { link.mangaId }
         return LinkReview(
             total = links.size,
             notFound = links.size - found.size,
             inLibrary = inLibrary.size,
             withoutSource = inLibrary.count { library[it.mangaId]?.sourceId == null },
             libraryWithoutLink = library.keys.count { id -> links.none { it.mangaId == id } },
-            orphans = found.filter { it.mangaId !in library }.map { it.malTitle.ifBlank { it.mangaId } }.sorted(),
+            orphans = retired.filter { it.malId !in libraryMal && !sameTitle(it) }.map(::titleOf).sorted(),
+            orphansSameMal = retired.filter { it.malId in libraryMal }.map(::titleOf).sorted(),
+            orphansSameTitle = retired.filter { it.malId !in libraryMal && sameTitle(it) }.map(::titleOf).sorted(),
             duplicates = inLibrary.groupBy { it.malId }.values.filter { it.size > 1 }
                 .map { group -> group.first().malTitle to group.map { library.getValue(it.mangaId).title } },
             thisAccount = found.count { current != null && it.account == current },
@@ -789,8 +798,21 @@ data class LinkReview(
     val withoutSource: Int,
     /** Obras de la biblioteca que aún no se han buscado en MyAnimeList. */
     val libraryWithoutLink: Int,
-    /** Vínculos encontrados de obras que ya no están en la biblioteca (se quitaron): títulos en MyAnimeList. */
+    /**
+     * Vínculos encontrados de obras que ya no están en la biblioteca (se quitaron): títulos en
+     * MyAnimeList. Son históricos válidos: sirven para recuperar la obra si se vuelve a añadir.
+     */
     val orphans: List<String>,
+    /**
+     * Vínculos de obras quitadas con el mismo número de MyAnimeList que una obra de la biblioteca:
+     * otra identidad (antigua) de una obra que sí está, p. ej. de antes de cambiarla de fuente.
+     */
+    val orphansSameMal: List<String> = emptyList(),
+    /**
+     * Vínculos de obras quitadas con el mismo título que una obra de la biblioteca pero otro número
+     * de MyAnimeList: posible inconsistencia (otra edición, adaptación o un vínculo equivocado).
+     */
+    val orphansSameTitle: List<String> = emptyList(),
     /** La misma obra de MyAnimeList vinculada a varias obras de la biblioteca: título y obras. */
     val duplicates: List<Pair<String, List<String>>>,
     val thisAccount: Int,

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -60,6 +61,8 @@ data class DetailState(
     val otherProgress: String? = null,
     /** La obra ya se pasó a otra fuente: se abre esa ficha. */
     val movedTo: String? = null,
+    /** Identidad de la obra en Shiori y sus referencias (para comprobar que no cambia). */
+    val identity: WorkIdentity? = null,
 ) {
     val downloadedCount: Int get() = downloads.values.count { it.downloadState == DownloadState.DONE }
 
@@ -92,6 +95,12 @@ private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): S
         pattern.label
     }
 }
+
+/**
+ * Identidad de Shiori de la obra ([code]: los 8 primeros caracteres, igual en todas sus fuentes) y
+ * sus referencias, con la fuente activa marcada.
+ */
+data class WorkIdentity(val code: String, val refs: List<String>)
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DetailViewModel(
@@ -126,6 +135,27 @@ class DetailViewModel(
 
     init {
         load(refresh = false)
+        viewModelScope.launch {
+            repository.works.observeWorkId(mangaId)
+                .combine(repository.observeLibraryEntry(mangaId)) { workId, entry -> workId to entry?.sourceId }
+                .collect { (workId, active) ->
+                    val identity = workId?.let { identityOf(it, active) }
+                    remote.update { it.copy(identity = identity) }
+                }
+        }
+    }
+
+    private suspend fun identityOf(workId: String, active: String?): WorkIdentity {
+        val names = runCatching { repository.extensions.sources.first() }.getOrDefault(emptyList()).associate { it.id to it.name }
+        val refs = repository.works.refs(workId).map { r ->
+            val name = when {
+                r.provider == com.mangamanhwa.app.data.works.Providers.MAL -> "MyAnimeList " + r.ref.removePrefix("mal:")
+                r.provider == com.mangamanhwa.app.data.works.Providers.MANGADEX -> "MangaDex"
+                else -> ExtIds.sourceId(r.ref)?.let { names[it] } ?: "Extensión"
+            }
+            if (r.ref == active) "$name (activa)" else name
+        }
+        return WorkIdentity(workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8), refs.distinct())
     }
 
     fun load(refresh: Boolean = true) {

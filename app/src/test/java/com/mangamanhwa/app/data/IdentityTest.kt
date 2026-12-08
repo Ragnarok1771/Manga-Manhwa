@@ -176,7 +176,10 @@ class IdentityTest {
         createV8("v8.db")
         // Archivo de la descarga donde lo dejó la versión anterior: downloads/<hash obra>/<hash capítulo>.cbz
         val cbz = File(context.filesDir, "downloads/${sha(mdA)}/${sha("c-a1")}.cbz").apply {
-            parentFile?.mkdirs(); writeText("capítulo")
+            parentFile?.mkdirs()
+            java.util.zip.ZipOutputStream(outputStream()).use { zip ->
+                listOf("001.jpg", "002.jpg").forEach { zip.putNextEntry(java.util.zip.ZipEntry(it)); zip.write(byteArrayOf(1, 2)); zip.closeEntry() }
+            }
         }
         val db = openRoom("v8.db")
         try {
@@ -258,8 +261,14 @@ class IdentityTest {
             val row = db.downloadDao().get("c-a1")!!
             assertEquals(ids[mdA], row.mangaId)
             assertEquals(mdA, row.sourceId)
-            assertEquals(cbz, DownloadManager(context, db).fileFor(row))
+            val downloads = DownloadManager(context, db)
+            assertEquals(cbz, downloads.fileFor(row))
             assertTrue(cbz.exists())
+            // Se sigue pudiendo leer sin internet, por la obra o por su fuente.
+            assertEquals(2, downloads.localPages("c-a1")!!.size)
+            assertEquals(listOf("c-a1"), downloads.downloadedChapters(ids[mdA]!!).map { it.id })
+            assertEquals(listOf("c-a1"), downloads.downloadedChapters(mdA).map { it.id })
+            assertEquals(mdA, downloads.downloadedChapters(ids[mdA]!!).single().mangaId)
 
             // Lo guardado por proveedor no cambia.
             assertEquals(1, db.readabilityDao().get(listOf(mdA)).size)

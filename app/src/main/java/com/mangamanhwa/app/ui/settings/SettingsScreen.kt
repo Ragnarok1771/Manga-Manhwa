@@ -732,7 +732,12 @@ private fun LinkReviewSection(sync: MalSync, connected: Boolean) {
                         add("• Buscados y no encontrados: ${r.notFound} (no cuentan en las copias)")
                         add("Obras de tu biblioteca vinculadas: ${r.inLibrary}" + if (r.withoutSource > 0) " (${r.withoutSource} «Sin fuente»)" else "")
                         add("Obras de tu biblioteca aún sin buscar: ${r.libraryWithoutLink}")
-                        add("Vínculos de obras que ya no están en tu biblioteca: ${r.orphans.size}")
+                        add("Vínculos de obras que ya no están en tu biblioteca: ${r.orphans.size + r.orphansSameMal.size + r.orphansSameTitle.size}")
+                        if (r.orphansSameMal.isNotEmpty() || r.orphansSameTitle.isNotEmpty()) {
+                            add("• Obras quitadas: ${r.orphans.size}")
+                            add("• Otra identidad de una obra que sí está: ${r.orphansSameMal.size}")
+                            add("• Mismo título, otro número de MyAnimeList (revisar): ${r.orphansSameTitle.size}")
+                        }
                         add("Cuenta del seguimiento: ${r.thisAccount} de esta cuenta, ${r.otherAccount} de otra cuenta, ${r.noAccount} sin cuenta registrada")
                     }
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -750,6 +755,24 @@ private fun LinkReviewSection(sync: MalSync, connected: Boolean) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                         r.orphans.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    if (r.orphansSameMal.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            "Vínculos antiguos de obras que siguen en tu biblioteca con otra identidad (por ejemplo, de antes " +
+                                "de cambiarlas de fuente). Es un histórico válido; no se une ni se borra nada:",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        r.orphansSameMal.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    if (r.orphansSameTitle.isNotEmpty()) {
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            "Mismo título que una obra de tu biblioteca, pero con otro número de MyAnimeList (otra edición, " +
+                                "una adaptación o un vínculo equivocado). Revísalos; no se cambia nada solo:",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        r.orphansSameTitle.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
                     }
                     Spacer(Modifier.size(12.dp))
                     Text("Sesión en este móvil: ${r.storage}", style = MaterialTheme.typography.bodySmall)

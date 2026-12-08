@@ -256,6 +256,17 @@ fun DetailScreen(
                         modifier = Modifier.padding(16.dp),
                     )
                 }
+                state.identity?.let { identity ->
+                    item {
+                        // Mismo código en todas las fuentes de la obra: al cambiar de fuente no cambia.
+                        Text(
+                            "Identidad en Shiori: ${identity.code} · ${identity.refs.joinToString(" · ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        )
+                    }
+                }
             }
         }
     }
