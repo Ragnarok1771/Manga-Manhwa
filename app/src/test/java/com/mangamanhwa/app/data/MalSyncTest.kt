@@ -113,9 +113,9 @@ class MalSyncTest {
         runBlocking { withTimeout(20_000) { manager.ready.first { it } } }
         val extensions = ExtensionCatalog(manager)
         repository = MangaRepository(MangaDexApi(client, json), db, extensions)
-        sync = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0)
+        sync = MalSync(context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0)
         providers = FakeProviders()
-        importer = MalSync(context, MalClient(context, client), db, repository, CoroutineScope(Dispatchers.Unconfined), providers, spacingMs = 0)
+        importer = MalSync(context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined), providers, spacingMs = 0)
     }
 
     @After fun tearDown() {
@@ -369,6 +369,24 @@ class MalSyncTest {
      * Las obras de extensiones se comprueban para saber su tipo (manga/manhwa/manhua) y sus géneros;
      * lo comprobado se guarda (sobrevive a reiniciar). No se usa para ocultar obras (+18 por obra).
      */
+    /** Desconectar la cuenta no borra el seguimiento: vínculos, capítulos leídos y valoración se quedan. */
+    @Test fun disconnectKeepsTracking() = runBlocking {
+        addToLibrary(MalIds.of(9), "Sin fuente", ReadingStatus.PAUSED, 1)
+        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(9), 9, "Sin fuente", malChaptersRead = 40, checkedAt = 1, dirty = true, syncedStatus = "PAUSED", malScore = 7))
+        sync.disconnect()
+        // Se guarda en segundo plano: se espera a que termine.
+        kotlinx.coroutines.withTimeout(5_000) {
+            while (db.malLinkDao().get(MalIds.of(9))!!.syncedStatus != null) kotlinx.coroutines.delay(20)
+        }
+        val link = db.malLinkDao().get(MalIds.of(9))!!
+        assertEquals(9, link.malId)
+        assertEquals(40, link.malChaptersRead)
+        assertEquals(7, link.malScore)
+        assertEquals(null, link.syncedStatus)
+        assertEquals(false, link.dirty)
+        assertEquals(false, sync.client.connected)
+    }
+
     @Test fun remembersExtensionChecks() = runBlocking {
         val adultWork = work("ext:7:/adulta", "Adulta").copy(genres = listOf("Romance", "Ecchi"), originalLanguage = "ko")
         val safeWork = work("ext:7:/normal", "Normal").copy(genres = listOf("Acción"), originalLanguage = "ja")

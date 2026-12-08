@@ -13,7 +13,11 @@ import com.mangamanhwa.app.data.extensions.SourcesConfig
 import com.mangamanhwa.app.data.extensions.SpanishVariant
 import com.mangamanhwa.app.data.extensions.mergeAvailable
 import com.mangamanhwa.app.data.local.AppDatabase
+import com.mangamanhwa.app.data.backup.mergeMalLink
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
+import com.mangamanhwa.app.data.local.HistoryEntity
+import com.mangamanhwa.app.data.mal.MalClient
+import com.mangamanhwa.app.data.mal.MalLinkEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.local.ReadingTimeEntity
 import kotlinx.coroutines.runBlocking
@@ -164,6 +168,74 @@ class BackupTest {
         }
         assertFalse(backups.decode("""{"app":"Shiori","sources":{"repos":[]}}""").isFull)
         assertEquals(ShioriBackup.FORMAT, backups.decode("""{"app":"Shiori"}""").format)
+    }
+
+    /**
+     * Copia completa y restauración en un móvil vacío (simulado): vuelven la biblioteca, el progreso
+     * local, el historial y el seguimiento importado de MyAnimeList. Las llaves de la cuenta nunca van.
+     */
+    @Test fun restoresLocalProgressAndMalTracking() = runBlocking {
+        context.getSharedPreferences(MalClient.PREFS, 0).edit()
+            .putString("access_sealed", "secreto-acceso").putString("refresh_sealed", "secreto-renovar").commit()
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "READING"))
+        db.libraryDao().upsert(entry(MalIds.of(42), updatedAt = 10, status = "PAUSED"))
+        db.progressDao().upsert(progress("c1", page = 9, completed = true, at = 100))
+        db.historyDao().upsert(HistoryEntity("c1", "m1", "m1", null, "ko", "1", 9, 10, 100))
+        db.malLinkDao().upsert(MalLinkEntity("m1", 7, "Obra", malChaptersRead = 12, checkedAt = 5, appliedRead = 10, syncedStatus = "READING", malScore = 8))
+        db.malLinkDao().upsert(MalLinkEntity(MalIds.of(42), 42, "Sin fuente", malChaptersRead = 30, checkedAt = 5, syncedStatus = "PAUSED", malScore = 9))
+
+        val text = backups.encode(backups.build(full = true))
+        assertFalse("La copia no debe llevar llaves", "secreto" in text)
+        val copy = backups.decode(text)
+        assertEquals(ShioriBackup.FORMAT, copy.format)
+
+        db.clearAllTables()
+        backups.restoreData(copy)
+
+        assertEquals("READING", db.libraryDao().get("m1")!!.status)
+        assertEquals("PAUSED", db.libraryDao().get(MalIds.of(42))!!.status)
+        assertTrue(db.progressDao().get("c1")!!.completed)
+        assertEquals(1, db.historyDao().getAll().size)
+        val link = db.malLinkDao().get("m1")!!
+        assertEquals(7, link.malId)
+        assertEquals(12, link.malChaptersRead)
+        assertEquals(10, link.appliedRead)
+        assertEquals("READING", link.syncedStatus)
+        assertEquals(8, link.malScore)
+        assertEquals(30, db.malLinkDao().get(MalIds.of(42))!!.malChaptersRead)
+        context.getSharedPreferences(MalClient.PREFS, 0).edit().clear().commit()
+        Unit
+    }
+
+    /** Una copia hecha con una versión anterior (formato 1, sin MyAnimeList) se sigue restaurando. */
+    @Test fun restoresOldFormatWithoutMalLinks() = runBlocking {
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        db.malLinkDao().upsert(MalLinkEntity("m1", 7, "Obra", malChaptersRead = 12, checkedAt = 5))
+        val old = """{"app":"Shiori","format":1,"settings":{},"library":[{"mangaId":"m1","title":"m1","coverUrl":null,
+            "originalLanguage":"ko","status":"READING","addedAt":1,"updatedAt":10}]}"""
+        val copy = backups.decode(old)
+        assertTrue(copy.malLinks.isEmpty())
+        backups.restoreData(copy)
+        assertEquals("READING", db.libraryDao().get("m1")!!.status)
+        // Lo que ya había en el móvil no se toca.
+        assertEquals(12, db.malLinkDao().get("m1")!!.malChaptersRead)
+    }
+
+    /** Al unir con lo que ya hay, nada de MyAnimeList baja ni se pierde. */
+    @Test fun malLinkMergeNeverLosesProgress() {
+        val current = MalLinkEntity("m1", 7, "Obra", malChaptersRead = 20, checkedAt = 100, appliedRead = 20, syncedStatus = "READING", malScore = 0)
+        val older = MalLinkEntity("m1", 7, "Obra", malChaptersRead = 15, checkedAt = 50, appliedRead = 15, syncedStatus = "PAUSED", malScore = 9)
+        val merged = mergeMalLink(current, older)!!
+        assertEquals(20, merged.malChaptersRead)
+        assertEquals(20, merged.appliedRead)
+        assertEquals("READING", merged.syncedStatus)
+        assertEquals(9, merged.malScore)
+        // Un vínculo encontrado gana a "no encontrado" (malId = 0).
+        val notFound = current.copy(malId = 0, malTitle = "", checkedAt = 200)
+        assertEquals(7, mergeMalLink(notFound, current)!!.malId)
+        // Igual que lo que hay: nada que cambiar.
+        assertEquals(null, mergeMalLink(current, current))
     }
 
     private fun entry(id: String, updatedAt: Long, status: String) = LibraryEntity(

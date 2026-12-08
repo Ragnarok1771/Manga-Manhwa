@@ -14,6 +14,7 @@ import com.mangamanhwa.app.data.local.ChapterReadEntity
 import com.mangamanhwa.app.data.local.HistoryEntity
 import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.local.ReadingTimeEntity
+import com.mangamanhwa.app.data.mal.MalLinkEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +31,8 @@ import java.time.LocalDate
 
 /**
  * Archivo de copia de seguridad de Shiori (JSON).
- * - Copia completa: ajustes, fuentes, biblioteca, progreso, historial y estadísticas.
+ * - Copia completa: ajustes, fuentes, biblioteca, progreso, historial, estadísticas y el seguimiento
+ *   de MyAnimeList (qué obra es, capítulos leídos, valoración…). Nunca las llaves de la cuenta.
  * - Solo fuentes: repositorios, extensiones instaladas y variantes de español.
  * Nunca incluye los archivos de las extensiones: al restaurar se vuelven a bajar de sus repositorios
  * con las mismas comprobaciones de firma que al instalarlas a mano.
@@ -48,6 +50,8 @@ data class ShioriBackup(
     val history: List<HistoryEntity> = emptyList(),
     val chapterReads: List<ChapterReadEntity> = emptyList(),
     val readingTime: List<ReadingTimeEntity> = emptyList(),
+    /** Vínculos con MyAnimeList (desde el formato 2; las copias anteriores no los tienen). */
+    val malLinks: List<MalLinkEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -57,7 +61,8 @@ data class ShioriBackup(
 
     companion object {
         const val APP_ID = "Shiori"
-        const val FORMAT = 1
+        /** 2: añade [malLinks]. Las copias del formato 1 se siguen pudiendo restaurar. */
+        const val FORMAT = 2
     }
 }
 
@@ -114,6 +119,7 @@ class BackupManager(
             history = db.historyDao().getAll(),
             chapterReads = db.statsDao().getAllReads(),
             readingTime = db.statsDao().getAllReadingTime(),
+            malLinks = db.malLinkDao().all(),
         )
     }
 
@@ -318,9 +324,12 @@ class BackupManager(
             backup.readingTime.forEach { t ->
                 if (t.millis > (days[t.day] ?: 0)) stats.upsertDay(t)
             }
+            val links = db.malLinkDao()
+            val currentLinks = links.all().associateBy { it.mangaId }
+            links.upsertAll(backup.malLinks.mapNotNull { mergeMalLink(currentLinks[it.mangaId], it) })
         }
-        return "Restauradas ${backup.library.size} obras de la biblioteca, ${backup.progress.size} capítulos con progreso " +
-            "y ${backup.history.size} entradas del historial"
+        return "Restauradas ${backup.library.size} obras de la biblioteca, ${backup.progress.size} capítulos con progreso, " +
+            "${backup.history.size} entradas del historial y ${backup.malLinks.count { it.malId > 0 }} vínculos con MyAnimeList"
     }
 
     private fun launch(title: String, work: suspend () -> String) {
@@ -341,6 +350,32 @@ class BackupManager(
         const val AUTO_PREFIX = "shiori-auto-"
         const val KEEP = 5
     }
+}
+
+/**
+ * Une el vínculo con MyAnimeList de la copia con el actual sin perder nada: los capítulos leídos y lo
+ * ya aplicado nunca bajan, un vínculo encontrado gana a "no encontrado", y la valoración y el estado
+ * sincronizado se toman del más reciente. Devuelve null si no hay nada que cambiar.
+ */
+internal fun mergeMalLink(current: MalLinkEntity?, backup: MalLinkEntity): MalLinkEntity? {
+    if (current == null) return backup
+    val newer = if (backup.checkedAt > current.checkedAt) backup else current
+    val found = when {
+        current.malId > 0 -> current
+        backup.malId > 0 -> backup
+        else -> newer
+    }
+    val merged = current.copy(
+        malId = found.malId,
+        malTitle = found.malTitle,
+        malChaptersRead = maxOf(current.malChaptersRead, backup.malChaptersRead),
+        checkedAt = maxOf(current.checkedAt, backup.checkedAt),
+        dirty = current.dirty || backup.dirty,
+        appliedRead = maxOf(current.appliedRead, backup.appliedRead),
+        syncedStatus = newer.syncedStatus ?: current.syncedStatus ?: backup.syncedStatus,
+        malScore = if (newer.malScore > 0) newer.malScore else maxOf(current.malScore, backup.malScore),
+    )
+    return merged.takeIf { it != current }
 }
 
 /** Lee como mucho [limit] bytes (readNBytes no existe en Android 8). */

@@ -128,6 +128,7 @@ data class MalEntry(
 data class MalAccount(val name: String, val picture: String?)
 
 /** Qué obra de MyAnimeList corresponde a cada obra de Shiori. malId = 0: se buscó y no se encontró. */
+@Serializable
 @Entity(tableName = "mal_links")
 data class MalLinkEntity(
     @PrimaryKey val mangaId: String,
@@ -172,6 +173,13 @@ interface MalLinkDao {
     @Query("DELETE FROM mal_links")
     suspend fun clear()
 
+    /** Al desconectar la cuenta: se conservan los vínculos, sin cambios pendientes ni estado sincronizado. */
+    @Query("UPDATE mal_links SET dirty = 0, syncedStatus = NULL")
+    suspend fun forgetSyncState()
+
+    @Upsert
+    suspend fun upsertAll(links: List<MalLinkEntity>)
+
     @Query("DELETE FROM mal_links WHERE mangaId = :mangaId")
     suspend fun delete(mangaId: String)
 }
@@ -198,15 +206,24 @@ object MalStatus {
 
 /**
  * Conexión con la cuenta de MyAnimeList del usuario (OAuth con PKCE: Shiori nunca ve la contraseña).
- * Las llaves de acceso se guardan en un archivo privado que no entra en ninguna copia de seguridad.
+ * Las llaves de acceso se guardan cifradas con una clave de Android Keystore ([TokenCipher]) en un
+ * archivo privado que no entra en ninguna copia de seguridad (ni de Android ni de Shiori).
  */
-class MalClient(context: Context, private val client: OkHttpClient) {
+class MalClient(
+    context: Context,
+    private val client: OkHttpClient,
+    private val cipher: TokenCipher = KeystoreTokenCipher(),
+) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
     private val refreshLock = Mutex()
 
+    init {
+        sealPlainTokens()
+    }
+
     private val _account = MutableStateFlow(
-        prefs.getString(KEY_USER, null)?.takeIf { prefs.getString(KEY_REFRESH, null) != null }
+        prefs.getString(KEY_USER, null)?.takeIf { prefs.getString(KEY_REFRESH_SEALED, null) != null }
             ?.let { MalAccount(it, prefs.getString(KEY_PICTURE, null)) },
     )
     val account: StateFlow<MalAccount?> = _account.asStateFlow()
@@ -353,19 +370,48 @@ class MalClient(context: Context, private val client: OkHttpClient) {
         }
     }
 
+    /**
+     * Las versiones anteriores de Shiori guardaban las llaves sin cifrar: se cifran y se borran las
+     * originales. Si este móvil no puede cifrarlas, se borran igualmente (habrá que volver a conectar).
+     */
+    private fun sealPlainTokens() {
+        val access = prefs.getString(KEY_ACCESS, null)
+        val refresh = prefs.getString(KEY_REFRESH, null)
+        if (access == null && refresh == null) return
+        val editor = prefs.edit().remove(KEY_ACCESS).remove(KEY_REFRESH)
+        try {
+            if (access != null) editor.putString(KEY_ACCESS_SEALED, cipher.encrypt(access))
+            if (refresh != null) editor.putString(KEY_REFRESH_SEALED, cipher.encrypt(refresh))
+        } catch (_: Exception) {
+            editor.remove(KEY_ACCESS_SEALED).remove(KEY_REFRESH_SEALED).remove(KEY_EXPIRES)
+        }
+        editor.commit()
+    }
+
+    /** Lee una llave cifrada; si ya no se puede descifrar (p. ej. se borró la clave), la sesión se cierra. */
+    private fun readSealed(key: String): String? {
+        val sealed = prefs.getString(key, null) ?: return null
+        return try {
+            cipher.decrypt(sealed)
+        } catch (_: Exception) {
+            logout()
+            throw IOException("La sesión de MyAnimeList caducó. Vuelve a conectar la cuenta en Ajustes.")
+        }
+    }
+
     private suspend fun validToken(): String {
-        val token = prefs.getString(KEY_ACCESS, null) ?: throw IOException("No hay ninguna cuenta de MyAnimeList conectada.")
+        val token = readSealed(KEY_ACCESS_SEALED) ?: throw IOException("No hay ninguna cuenta de MyAnimeList conectada.")
         // Se renueva un poco antes de que caduque.
         if (System.currentTimeMillis() < prefs.getLong(KEY_EXPIRES, 0) - 60_000) return token
         return refresh(force = false)
     }
 
     private suspend fun refresh(force: Boolean): String = refreshLock.withLock {
-        val current = prefs.getString(KEY_ACCESS, null)
+        val current = readSealed(KEY_ACCESS_SEALED)
         if (!force && current != null && System.currentTimeMillis() < prefs.getLong(KEY_EXPIRES, 0) - 60_000) {
             return current
         }
-        val refreshToken = prefs.getString(KEY_REFRESH, null)
+        val refreshToken = readSealed(KEY_REFRESH_SEALED)
             ?: throw IOException("No hay ninguna cuenta de MyAnimeList conectada.")
         val form = FormBody.Builder()
             .add("client_id", BuildConfig.MAL_CLIENT_ID)
@@ -395,11 +441,19 @@ class MalClient(context: Context, private val client: OkHttpClient) {
     }
 
     private fun saveToken(token: MalToken) {
+        val access: String
+        val refresh: String
+        try {
+            access = cipher.encrypt(token.accessToken)
+            refresh = cipher.encrypt(token.refreshToken)
+        } catch (e: Exception) {
+            throw IOException("Este móvil no permitió guardar la sesión de forma segura.", e)
+        }
         prefs.edit()
-            .putString(KEY_ACCESS, token.accessToken)
-            .putString(KEY_REFRESH, token.refreshToken)
+            .putString(KEY_ACCESS_SEALED, access)
+            .putString(KEY_REFRESH_SEALED, refresh)
             .putLong(KEY_EXPIRES, System.currentTimeMillis() + token.expiresIn * 1000)
-            .apply()
+            .commit()
     }
 
     companion object {
@@ -409,8 +463,11 @@ class MalClient(context: Context, private val client: OkHttpClient) {
         private const val AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
         private const val TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
         private const val API = "https://api.myanimelist.net/v2"
+        /** Llaves sin cifrar de versiones anteriores (solo se leen para cifrarlas y borrarlas). */
         private const val KEY_ACCESS = "access"
         private const val KEY_REFRESH = "refresh"
+        private const val KEY_ACCESS_SEALED = "access_sealed"
+        private const val KEY_REFRESH_SEALED = "refresh_sealed"
         private const val KEY_EXPIRES = "expires"
         private const val KEY_USER = "user"
         private const val KEY_PICTURE = "picture"

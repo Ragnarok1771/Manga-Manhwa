@@ -493,7 +493,9 @@ class MalSync(
             pending.clear()
         }
         client.logout()
-        scope.launch { runCatching { dao.clear() } }
+        // Los vínculos se conservan (qué obra es, capítulos leídos y valoración importados): son
+        // parte de la biblioteca. Solo se olvida en qué estado coincidían, para comparar de nuevo al reconectar.
+        scope.launch { runCatching { dao.forgetSyncState() } }
         _state.value = MalSyncState()
     }
 
