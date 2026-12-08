@@ -222,3 +222,71 @@ simuladas de reales), pruebas pendientes en el móvil, y riesgos.
   nada de tu lista por error. Se puede añadir como opción más adelante.
 - Un capítulo tardaba mucho en cargar: depende de la fuente y no se pudo reproducir aquí. Queda
   anotado; si se repite, conviene saber qué fuente era.
+
+---
+
+# Diseño propuesto del bloque 2: identidad propia de cada obra (pendiente de aprobación)
+
+**Situación actual.** El identificador de una obra es el de su fuente (UUID de MangaDex,
+`ext:<fuente>:<url>` o `mal:<número>`) y aparece en 6 tablas, en el modo de lectura de cada obra y
+en las descargas. Cambiar de fuente obliga a crear otra obra y borrar la vieja.
+
+**Modelo nuevo (base de datos v8)**
+- `library.mangaId` pasa a ser el **id permanente de Shiori**: `w:<uuid>` para todas las obras.
+  Nunca cambia.
+- Nueva tabla `work_refs (workId, kind, provider, ref, priority, confirmed, addedAt)`. Guarda las
+  referencias de cada obra:
+  - `kind = READ`: fuentes de lectura (MangaDex, extensiones). Puede haber varias; la de mayor
+    prioridad es la activa.
+  - `kind = TRACK`: servicios de seguimiento (MyAnimeList hoy; preparado para otros).
+  - `confirmed = false`: coincidencia dudosa, nunca se usa sin que la confirmes.
+- `mal_links` sigue, pero colgada del id permanente.
+- Los datos propios de una fuente se quedan con el id de la fuente, porque describen a la fuente y
+  no a la obra: `readability` y `ext_meta`.
+- Progreso aproximado: columna `readUpTo` en `library` («leído hasta el N»). Viene de MyAnimeList o
+  de la fuente anterior, sin marcar capítulos sueltos. Los capítulos por debajo se ven como «leído
+  (aprox.)». Los que abres en el lector quedan como leídos seguros.
+
+**Migración 7 → 8 (sin pérdidas)**
+1. **Antes de migrar**, se copia el archivo de la base de datos entero a la carpeta privada. Si
+   elegiste carpeta de copias, también a esa carpeta. Ajustes ofrecerá «Volver a la base de datos
+   anterior» hasta que confirmes que todo está bien.
+2. Cada obra de la biblioteca recibe su `w:<uuid>` y una referencia `READ` a su fuente actual. Las
+   «Sin fuente» no tienen ninguna; su `mal:<n>` pasa a una referencia `TRACK`.
+3. Se cambia el id en `chapter_progress`, `history`, `chapter_reads`, `downloads` y `mal_links`.
+   Las filas del historial y las estadísticas de obras que ya no están en la biblioteca reciben
+   también un id permanente, para no perderlas.
+4. Las descargas guardan su carpeta actual en una columna nueva: **no se mueve ningún archivo**.
+5. Los modos de lectura por obra (`reader_mode_<id>`) se pasan al id nuevo.
+6. Comprobación final: mismo número de filas en cada tabla. Si algo no cuadra, la migración se
+   aborta y la app sigue con la base de datos copiada.
+
+**Cambio de fuente (`moveToSource`)**
+- Solo añade o activa una referencia `READ`: el id, el historial, las estadísticas, las descargas y
+  MyAnimeList no se tocan.
+- Capítulos:
+  - Mismo número en las dos fuentes = equivalencia **confirmada**: se marca como leído.
+  - Lo demás no se marca: queda como progreso **aproximado** (`readUpTo`). Si leíste el 1 y el 50,
+    en la fuente nueva se marcan el 1 y el 50, y «leído hasta el 50» se muestra como aproximado,
+    sin rellenar del 2 al 49.
+- Ninguna fusión automática: si dos obras de la biblioteca apuntan a la misma fuente o a la misma
+  obra de MyAnimeList, se avisa y eliges tú.
+
+**Pantallas.** Ficha, lector, biblioteca, inicio, historial, calendario y descargas reciben el id
+permanente. Desde Explorar se abre una obra por el id de su fuente: si ya está en tu biblioteca, se
+muestra esa obra.
+
+**Copias de seguridad.** El formato 3 incluye `work_refs` y `readUpTo`. Las copias de formato 1 y 2
+se convierten al restaurarlas (cada id antiguo pasa a su obra).
+
+**Pruebas previstas (simuladas).** Migración con una base de datos v7 real de prueba, con todas las
+tablas llenas y comprobando cada dato:
+- obra «Sin fuente»;
+- obra con descargas;
+- obra con modo de lectura propio;
+- historial de una obra ya borrada;
+- cambio de fuente con saltos de capítulos;
+- restauración de copias de formato 1, 2 y 3.
+
+**Riesgo principal.** Es el cambio más grande hecho hasta ahora: toca casi todas las pantallas. Por
+eso la copia previa y la opción de volver atrás.
