@@ -30,16 +30,16 @@ enum class BackupFrequency(val label: String) {
 }
 
 /** Tipo de una copia, según su nombre. Solo las automáticas se borran solas. */
-enum class BackupKind(val prefix: String, val label: String) {
-    AUTO("shiori-auto-", "Automática"),
-    MANUAL("shiori-manual-", "Manual"),
+enum class BackupKind(val prefix: String, val label: String, val note: String) {
+    AUTO("shiori-auto-", "Automática", "Se borra sola cuando hay más de las que eliges conservar"),
+    MANUAL("shiori-manual-", "Manual", "No se borra sola"),
     /** Copia exacta de la base de datos antes de una migración (carpeta privada «db-copias»). */
-    PRE_MIGRATION("", "Previa a una migración"),
+    PRE_MIGRATION("", "Protegida · previa a una migración", "Base de datos completa; no se borra sola"),
     /** Guardada a mano en un archivo («Guardar copia en un archivo»). */
-    FILE("shiori-copia-", "Guardada en un archivo"),
-    SOURCES("shiori-fuentes-", "Solo fuentes"),
-    /** Otro archivo de Shiori que no se reconoce: nunca se borra solo. */
-    UNKNOWN("", "Sin clasificar"),
+    FILE("shiori-copia-", "Guardada en un archivo", "No se borra sola"),
+    SOURCES("shiori-fuentes-", "Solo fuentes", "No se borra sola"),
+    /** Otro archivo de Shiori que no se reconoce (de versiones antiguas): nunca se borra solo. */
+    UNKNOWN("", "Antigua o sin clasificar", "No se reconoce su tipo; nunca se borra sola"),
     ;
 
     companion object {

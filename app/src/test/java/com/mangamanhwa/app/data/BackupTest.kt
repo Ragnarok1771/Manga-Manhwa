@@ -190,8 +190,15 @@ class BackupTest {
         // En este móvil "m1" ya es una obra, con otra identidad.
         val mine = w("m1")
         db.libraryDao().upsert(entry("m1", updatedAt = 10, status = "PLANNED"))
-        backups.restoreData(decoded)
-        backups.restoreData(decoded)
+        val first = backups.restoreData(decoded)
+        val second = backups.restoreData(decoded)
+        // Lo examinado no se presenta como restaurado: la segunda vez todo estaba ya al día.
+        assertEquals(decoded.library.size, first.library.found)
+        assertEquals(decoded.library.size, first.library.added + first.library.updated)
+        assertEquals(0, second.library.added + second.library.updated)
+        assertEquals(decoded.library.size, second.library.upToDate)
+        assertEquals(0, second.progress.added + second.progress.updated)
+        assertTrue(second.lines().first().endsWith("ya estaban al día"))
 
         val works = WorkStore(db)
         assertEquals(2, db.workDao().allWorks().size)
@@ -280,6 +287,8 @@ class BackupTest {
             java.io.File(dir, it).apply { writeText("{}"); setLastModified(old) }
         }
         val preMigration = java.io.File(dbCopies, "manga-v8-1.db").apply { writeText("db"); setLastModified(old) }
+        // Un archivo que no es de Shiori en la misma carpeta: nunca se toca.
+        val foreign = java.io.File(dir, "foto.jpg").apply { writeText("x"); setLastModified(old) }
         val settings = SettingsRepository(context)
         settings.setBackupKeep(3)
         settings.setBackupFrequency(com.mangamanhwa.app.data.backup.BackupFrequency.DAILY)
@@ -292,6 +301,7 @@ class BackupTest {
         assertEquals(listOf(written.name, "shiori-auto-viejo-5.json", "shiori-auto-viejo-4.json"), autos)
         others.forEach { assertTrue(it.name, it.exists()) }
         assertTrue(preMigration.exists())
+        assertTrue(foreign.exists())
         // Ya hay una de hoy: no se hace otra.
         assertEquals(null, backups.runScheduled())
         // Las manuales se hacen siempre y no cuentan para la retención.
@@ -440,4 +450,14 @@ class BackupTest {
 
     private suspend fun progress(id: String, page: Int, completed: Boolean, at: Long) =
         ChapterProgressEntity(id, w("m1"), "1", page, 10, completed, at, sourceId = "m1")
+
+    /** El mensaje de restaurar: un punto al final de cada línea, nunca dos. */
+    @Test fun restoreMessageHasSinglePeriods() {
+        val text = com.mangamanhwa.app.data.backup.restoreMessage(
+            listOf("Obras de la biblioteca: 45 en la copia · 0 nuevas", "Repositorios y extensiones: ya estaban todos; no había nada nuevo que añadir."),
+        )
+        assertFalse(text.contains(".."))
+        assertEquals(2, text.lines().size)
+        assertTrue(text.lines().all { it.endsWith(".") })
+    }
 }

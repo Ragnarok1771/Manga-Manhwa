@@ -38,6 +38,10 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
@@ -325,6 +329,18 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
             ?: "Carpeta privada de Shiori: se borra si desinstalas la app. Toca para elegir una carpeta " +
                 "(por ejemplo Documentos/Shiori) y no perder nunca tus copias.",
     ) { pickFolder.launch(null) }
+    if (folderName != null) {
+        val context = LocalContext.current
+        ActionRow("Abrir la carpeta", "Con tu gestor de archivos (si lo permite).") {
+            if (!openBackupFolder(context, settings.backupFolder)) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Tu gestor de archivos no permite abrir la carpeta directamente. Búscala como «$folderName».",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
     ActionRow("Hacer una copia ahora", "Copia manual: se guarda aparte y no se borra sola.") {
         manager.backupNow { refresh++ }
     }
@@ -345,8 +361,9 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
                 file.format?.let { "formato $it" },
                 if (file.inPrivateFolder) "carpeta privada" else null,
             )
-            ActionRow(
-                file.kind.label + " · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.modified)),
+            BackupRow(
+                file.kind,
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.modified)),
                 details.joinToString(" · "),
             ) { restoreTarget = file }
         }
@@ -933,6 +950,56 @@ private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
     ) {
         Text(title)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Una copia guardada: su tipo con un icono y un color propios, la fecha y los detalles. */
+@Composable
+private fun BackupRow(kind: com.mangamanhwa.app.data.backup.BackupKind, date: String, details: String, onClick: () -> Unit) {
+    val (icon, color) = when (kind) {
+        com.mangamanhwa.app.data.backup.BackupKind.AUTO -> Icons.Outlined.Schedule to MaterialTheme.colorScheme.primary
+        com.mangamanhwa.app.data.backup.BackupKind.MANUAL -> Icons.Outlined.Backup to MaterialTheme.colorScheme.tertiary
+        com.mangamanhwa.app.data.backup.BackupKind.PRE_MIGRATION -> Icons.Outlined.Lock to MaterialTheme.colorScheme.secondary
+        com.mangamanhwa.app.data.backup.BackupKind.UNKNOWN -> Icons.AutoMirrored.Outlined.HelpOutline to MaterialTheme.colorScheme.outline
+        else -> Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(kind.label, color = color, style = MaterialTheme.typography.labelLarge)
+            Text(date)
+            Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(kind.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * Abre la carpeta de las copias (la elegida por el usuario) con el gestor de archivos. Solo esa
+ * carpeta: los archivos internos de Shiori no se exponen. false si ningún gestor la abre.
+ */
+private fun openBackupFolder(context: android.content.Context, folder: String?): Boolean {
+    val tree = folder?.let(Uri::parse) ?: return false
+    return try {
+        val doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+            tree,
+            android.provider.DocumentsContract.getTreeDocumentId(tree),
+        )
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (_: android.content.ActivityNotFoundException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }
 
