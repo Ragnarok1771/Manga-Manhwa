@@ -4,12 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +29,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
@@ -37,14 +40,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -158,32 +159,13 @@ private fun LibraryTab(
                     SearchField(state.filters.query, viewModel::setQuery)
                 }
                 item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    ) {
-                        DropdownChip(
-                            label = state.filters.status?.label ?: "Todos los estados",
-                            selected = state.filters.status != null,
-                            options = listOf<ReadingStatus?>(null) + state.order,
-                            optionLabel = { it?.label ?: "Todos los estados" },
-                            onSelect = viewModel::setStatusFilter,
-                        )
-                        DropdownChip(
-                            label = state.filters.kind.label,
-                            selected = state.filters.kind != KindFilter.ALL,
-                            options = KindFilter.entries,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setKind,
-                        )
-                        DropdownChip(
-                            label = state.filters.sort.label,
-                            selected = false,
-                            options = LibrarySort.entries,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setSort,
-                        )
-                    }
+                    LibraryFilterBar(
+                        filters = state.filters,
+                        statusOrder = state.order,
+                        onStatus = viewModel::setStatusFilter,
+                        onKind = viewModel::setKind,
+                        onSort = viewModel::setSort,
+                    )
                 }
                 item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -303,22 +285,100 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
     )
 }
 
+/**
+ * Filtros de la biblioteca en dos filas, sin desplazamiento lateral: estado (izquierda) y formato
+ * (derecha) a partes iguales; debajo, el orden a todo el ancho, con su icono a la izquierda, el texto
+ * centrado y la flecha a la derecha. Con letra grande el texto pasa a dos líneas en vez de cortarse.
+ */
 @Composable
-internal fun <T> DropdownChip(
+internal fun LibraryFilterBar(
+    filters: LibraryFilters,
+    statusOrder: List<ReadingStatus>,
+    onStatus: (ReadingStatus?) -> Unit,
+    onKind: (KindFilter) -> Unit,
+    onSort: (LibrarySort) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            FilterSelector(
+                label = filters.status?.label ?: "Todos los estados",
+                selected = filters.status != null,
+                options = listOf<ReadingStatus?>(null) + statusOrder,
+                optionLabel = { it?.label ?: "Todos los estados" },
+                onSelect = onStatus,
+                fillHeight = true,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("filter_status"),
+            )
+            FilterSelector(
+                label = filters.kind.label,
+                selected = filters.kind != KindFilter.ALL,
+                options = KindFilter.entries,
+                optionLabel = { it.label },
+                onSelect = onKind,
+                fillHeight = true,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("filter_kind"),
+            )
+        }
+        FilterSelector(
+            label = filters.sort.label,
+            selected = false,
+            options = LibrarySort.entries,
+            optionLabel = { it.label },
+            onSelect = onSort,
+            leadingIcon = Icons.AutoMirrored.Filled.Sort,
+            centered = true,
+            modifier = Modifier.fillMaxWidth().testTag("filter_sort"),
+        )
+    }
+}
+
+/** Un desplegable de filtro con el ancho que le den (texto entero, en dos líneas si hace falta). */
+@Composable
+private fun <T> FilterSelector(
     label: String,
     selected: Boolean,
     options: List<T>,
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    centered: Boolean = false,
+    /** Ocupa todo el alto que le den (los dos de la misma fila, igual de altos). */
+    fillHeight: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilterChip(
-            selected = selected,
-            onClick = { expanded = true },
-            label = { Text(label, maxLines = 1) },
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-        )
+    val colors = MaterialTheme.colorScheme
+    Box(modifier) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (selected) colors.secondaryContainer else colors.surface,
+            border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = true },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = if (leadingIcon != null) 8.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            }
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
