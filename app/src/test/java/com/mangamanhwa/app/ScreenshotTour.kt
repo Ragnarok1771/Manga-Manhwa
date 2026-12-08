@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.captureToImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -276,10 +278,15 @@ class ScreenshotTour {
         libraryFirstPage()
         settle(3000)
         shot("13_biblioteca_con_progreso")
+        rule.onNodeWithText("Buscar en tu biblioteca").performTextInput("sin fuente")
+        settle(1500)
+        shot("1g_biblioteca_sin_fuente")
         rule.onNodeWithText("Obra sin fuente").performClick()
         settle(2500)
         shot("18_ficha_sin_fuente")
         back(); settle(1500)
+        rule.onNodeWithText("sin fuente").performTextClearance()
+        settle(1000)
         rule.onNodeWithText("Descargas").performClick()
         settle(2500)
         shot("15_descargas")
