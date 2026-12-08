@@ -1,7 +1,7 @@
 package com.mangamanhwa.app.ui.update
 
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import android.content.Context
 import androidx.compose.foundation.layout.Column
@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -177,6 +176,8 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(20.dp))
+                    ActionButton("Ocultar", primary = false, enabled = true, tag = "update_hide", onClick = viewModel::later)
                 }
                 return@AlertDialog
             }
@@ -208,26 +209,47 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                Spacer(Modifier.height(20.dp))
+                UpdateActions(
+                    downloading = downloading,
+                    enabled = !busy,
+                    onUpdate = { viewModel.updateNow(context) },
+                    onLater = viewModel::later,
+                    onSkip = viewModel::skip,
+                )
             }
         },
-        // Los tres botones en una sola columna, alineados a la derecha y con el mismo espacio entre
-        // ellos (antes «Actualizar ahora» iba aparte y quedaba desplazado en algunos móviles).
-        confirmButton = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (state.installing) {
-                    TextButton(onClick = viewModel::later) { Text("Ocultar") }
-                } else {
-                    TextButton(onClick = { viewModel.updateNow(context) }, enabled = !busy) {
-                        Text(if (downloading) "Descargando…" else "Actualizar ahora", textAlign = TextAlign.End)
-                    }
-                    TextButton(onClick = viewModel::later, enabled = !busy) { Text("Más tarde", textAlign = TextAlign.End) }
-                    TextButton(onClick = viewModel::skip, enabled = !busy) { Text("Omitir esta versión", textAlign = TextAlign.End) }
-                }
-            }
-        },
+        // Los botones van dentro del contenido (no en la fila de botones del diálogo, que los recolocaba
+        // al cambiar de estado): siempre en el mismo sitio, también mientras se descarga.
+        confirmButton = {},
     )
+}
+
+/**
+ * Los tres botones del aviso, uno debajo de otro: mismo ancho, misma altura, el mismo espacio entre
+ * ellos y el texto a la izquierda. «Actualizar ahora» es la acción principal (relleno); las otras dos,
+ * secundarias (con borde). Mientras se descarga no cambian de sitio: solo cambia el texto y se
+ * desactivan.
+ */
+@Composable
+fun UpdateActions(downloading: Boolean, enabled: Boolean, onUpdate: () -> Unit, onLater: () -> Unit, onSkip: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ActionButton(if (downloading) "Descargando…" else "Actualizar ahora", primary = true, enabled = enabled, tag = "update_now", onClick = onUpdate)
+        ActionButton("Más tarde", primary = false, enabled = enabled, tag = "update_later", onClick = onLater)
+        ActionButton("Omitir esta versión", primary = false, enabled = enabled, tag = "update_skip", onClick = onSkip)
+    }
+}
+
+@Composable
+private fun ActionButton(text: String, primary: Boolean, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+    val padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+    val label: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Text(text, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+    }
+    if (primary) {
+        androidx.compose.material3.Button(onClick = onClick, enabled = enabled, modifier = modifier, contentPadding = padding, content = label)
+    } else {
+        androidx.compose.material3.OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier, contentPadding = padding, content = label)
+    }
 }
