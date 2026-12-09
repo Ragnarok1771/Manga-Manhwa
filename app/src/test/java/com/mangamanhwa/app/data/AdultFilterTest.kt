@@ -19,6 +19,8 @@ class AdultFilterTest {
     private val settings = SettingsRepository(RuntimeEnvironment.getApplication())
 
     @After fun reset() {
+        // Las preferencias se comparten entre pruebas: se dejan como en una instalación nueva.
+        runBlocking { settings.setAdultContent(false) }
         ContentPrefs.adult.value = false
         ContentPrefs.showAdult.value = false
         ContentPrefs.onlyAdult.value = false
