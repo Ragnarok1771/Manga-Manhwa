@@ -67,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
+import com.mangamanhwa.app.ui.components.NavGuard
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -250,6 +251,10 @@ private fun App() {
         NavHost(
             navController = navController,
             startDestination = HomeRoute,
+            enterTransition = NavGuard.enter,
+            exitTransition = NavGuard.exit,
+            popEnterTransition = NavGuard.enter,
+            popExitTransition = NavGuard.exit,
             // Las pantallas de detalle y lector gestionan su propio espacio (barras del sistema).
             modifier = when {
                 currentTop == null -> Modifier
@@ -257,20 +262,22 @@ private fun App() {
                 else -> Modifier.padding(padding)
             },
         ) {
-            composable<HomeRoute> {
+            composable<HomeRoute> { entry ->
                 HomeScreen(
                     viewModel = viewModel { HomeViewModel(container.repository, container.settings) },
-                    onOpenManga = { navController.navigate(DetailRoute(it)) },
-                    onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
-                    onOpenExtensions = { navController.navigate(ExtensionsRoute) },
-                    onOpenLibrary = { navController.goToTab(LibraryRoute) },
+                    onOpenManga = { NavGuard.navigate(navController, entry, DetailRoute(it)) },
+                    onRead = { mangaId, chapterId -> NavGuard.navigate(navController, entry, ReaderRoute(mangaId, chapterId)) },
+                    onOpenExtensions = { NavGuard.navigate(navController, entry, ExtensionsRoute) },
+                    onOpenLibrary = { if (NavGuard.isActive(navController, entry)) navController.goToTab(LibraryRoute) },
                     onOpenGenre = { genre ->
-                        ExploreRequests.genre.value = genre.id
-                        navController.goToTab(ExploreRoute)
+                        if (NavGuard.isActive(navController, entry)) {
+                            ExploreRequests.genre.value = genre.id
+                            navController.goToTab(ExploreRoute)
+                        }
                     },
                 )
             }
-            composable<ExtensionsRoute> {
+            composable<ExtensionsRoute> { entry ->
                 ExtensionsScreen(
                     viewModel = viewModel {
                         ExtensionsViewModel(container.extensionManager, container.settings, container.extensionCatalog) {
@@ -278,10 +285,10 @@ private fun App() {
                         }
                     },
                     backupManager = container.backupManager,
-                    onBack = { navController.popBackStack() },
+                    onBack = { NavGuard.back(navController, entry) },
                 )
             }
-            composable<LibraryRoute> {
+            composable<LibraryRoute> { entry ->
                 LibraryScreen(
                     viewModel = viewModel {
                         val installedAt = runCatching {
@@ -290,41 +297,41 @@ private fun App() {
                         LibraryViewModel(container.repository, container.settings, installedAt)
                     },
                     downloadsViewModel = viewModel { DownloadsViewModel(container.downloads, container.settings, container.repository) },
-                    onOpenManga = { navController.navigate(DetailRoute(it)) },
-                    onOpenDownloaded = { navController.navigate(DetailRoute(it, downloaded = true)) },
+                    onOpenManga = { NavGuard.navigate(navController, entry, DetailRoute(it)) },
+                    onOpenDownloaded = { NavGuard.navigate(navController, entry, DetailRoute(it, downloaded = true)) },
                     onRead = { mangaId, chapterId, advance ->
-                        navController.navigate(ReaderRoute(mangaId, chapterId, advance))
+                        NavGuard.navigate(navController, entry, ReaderRoute(mangaId, chapterId, advance))
                     },
                 )
             }
-            composable<ExploreRoute> {
+            composable<ExploreRoute> { entry ->
                 ExploreScreen(
                     viewModel = viewModel { ExploreViewModel(container.repository, container.settings) },
-                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onOpenManga = { NavGuard.navigate(navController, entry, DetailRoute(it)) },
                 )
             }
-            composable<CalendarRoute> {
+            composable<CalendarRoute> { entry ->
                 CalendarScreen(
                     viewModel = viewModel { CalendarViewModel(container.repository) },
-                    onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onOpenManga = { NavGuard.navigate(navController, entry, DetailRoute(it)) },
                 )
             }
-            composable<SettingsRoute> {
+            composable<SettingsRoute> { entry ->
                 SettingsScreen(
                     settingsRepository = container.settings,
                     updateViewModel = updateViewModel,
-                    onOpenExtensions = { navController.navigate(ExtensionsRoute) },
+                    onOpenExtensions = { NavGuard.navigate(navController, entry, ExtensionsRoute) },
                     backupManager = container.backupManager,
-                    onOpenDownloads = { navController.navigate(DownloadsRoute) },
+                    onOpenDownloads = { NavGuard.navigate(navController, entry, DownloadsRoute) },
                     malSync = container.malSync,
                     searchSources = container.extensionCatalog.sources,
                 )
             }
-            composable<DownloadsRoute> {
+            composable<DownloadsRoute> { entry ->
                 DownloadsScreen(
                     viewModel = viewModel { DownloadsViewModel(container.downloads, container.settings, container.repository) },
-                    onBack = { navController.popBackStack() },
-                    onOpenWork = { navController.navigate(DetailRoute(it, downloaded = true)) },
+                    onBack = { NavGuard.back(navController, entry) },
+                    onOpenWork = { NavGuard.navigate(navController, entry, DetailRoute(it, downloaded = true)) },
                 )
             }
             composable<DetailRoute> { entry ->
@@ -333,10 +340,12 @@ private fun App() {
                     viewModel = viewModel {
                         DetailViewModel(route.mangaId, container.repository, container.malSync, container.settings, route.downloaded)
                     },
-                    onBack = { navController.popBackStack() },
-                    onRead = { chapterId -> navController.navigate(ReaderRoute(route.mangaId, chapterId)) },
+                    onBack = { NavGuard.back(navController, entry) },
+                    onRead = { chapterId -> NavGuard.navigate(navController, entry, ReaderRoute(route.mangaId, chapterId)) },
                     onReplace = { id ->
-                        navController.navigate(DetailRoute(id)) { popUpTo(entry.destination.id) { inclusive = true } }
+                        if (NavGuard.isActive(navController, entry)) {
+                            navController.navigate(DetailRoute(id)) { popUpTo(entry.destination.id) { inclusive = true } }
+                        }
                     },
                 )
             }
@@ -349,7 +358,7 @@ private fun App() {
                             createSavedStateHandle(),
                         )
                     },
-                    onBack = { navController.popBackStack() },
+                    onBack = { NavGuard.back(navController, entry) },
                 )
             }
         }
