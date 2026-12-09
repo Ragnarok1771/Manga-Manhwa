@@ -3,7 +3,16 @@ package com.mangamanhwa.app.data.works
 import com.mangamanhwa.app.data.Chapter
 
 /** El mismo capítulo en otra fuente vinculada a la obra (para leerlo si en la activa no carga). */
-data class AlternativeChapter(val ref: String, val sourceName: String, val chapter: Chapter)
+data class AlternativeChapter(
+    val ref: String,
+    val sourceName: String,
+    val chapter: Chapter,
+    /**
+     * La fuente es de la obra (vinculada a su identidad). false = encontrada en la búsqueda ampliada:
+     * mismo título y formato compatible, pero pendiente de confirmar (no se vincula sola).
+     */
+    val confirmed: Boolean = true,
+)
 
 /**
  * Elegir el capítulo equivalente en otra fuente. Solo se ofrece si se puede comprobar que es el mismo:
@@ -21,6 +30,8 @@ object AlternativeChapters {
         if (failedKind.excluded) return null
         val same = ChapterClassifier.classify(candidates)
             .filter { it.kind.narrative && it.chapter.numberValue == number }
+            // Solo en un idioma que se puede leer (el mismo, o español si el que falló lo era).
+            .filter { c -> c.chapter.language == failed.language || (failed.language.startsWith("es") && c.chapter.language.startsWith("es")) }
             .filter { c -> failed.volume == null || c.chapter.volume == null || c.chapter.volume == failed.volume }
         val whole = same.filter { it.kind != ChapterKind.SPLIT }
         val chosen = whole.ifEmpty {

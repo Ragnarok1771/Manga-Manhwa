@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -199,9 +200,24 @@ fun VerticalPage(
     }
 }
 
-/** Página que no cargó: el motivo, qué se está haciendo y el botón Reintentar (siempre hace algo). */
+/** Acciones de una página que no cargó, además de reintentarla (las da el lector). */
+class PageActions(val findAlternative: (Int) -> Unit = {}, val diagnose: (Int) -> Unit = {})
+
+val LocalPageActions = androidx.compose.runtime.staticCompositionLocalOf { PageActions() }
+
+internal const val PAGE_FIND_ALTERNATIVE_TAG = "page-find-alternative"
+internal const val PAGE_DIAGNOSE_TAG = "page-diagnose"
+
+/**
+ * Página que no cargó (modo vertical y por páginas): el motivo, qué se está haciendo y tres acciones
+ * (auditoría v1.0.62 §5): «Reintentar página» (siempre hace algo), «Buscar alternativa» (el mismo
+ * capítulo en otra fuente) y «Diagnóstico».
+ */
 @Composable
 internal fun PageFailedBox(index: Int, retry: PageRetry?, onRetry: () -> Unit) {
+    val actions = LocalPageActions.current
+    val buttonColors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+    val border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.7f))
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
         Text("No cargó la página ${index + 1}", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
         Text(
@@ -230,10 +246,20 @@ internal fun PageFailedBox(index: Int, retry: PageRetry?, onRetry: () -> Unit) {
             androidx.compose.material3.OutlinedButton(
                 onClick = onRetry,
                 // Blanco sobre el fondo negro del lector (el color del tema apenas se veía).
-                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                colors = buttonColors,
+                border = border,
                 modifier = Modifier.padding(top = 8.dp),
-            ) { Text("Reintentar") }
+            ) { Text("Reintentar página") }
+        }
+        Row(Modifier.padding(top = 4.dp)) {
+            androidx.compose.material3.TextButton(
+                onClick = { actions.findAlternative(index) },
+                modifier = Modifier.testTag(PAGE_FIND_ALTERNATIVE_TAG),
+            ) { Text("Buscar alternativa", color = Color.White) }
+            androidx.compose.material3.TextButton(
+                onClick = { actions.diagnose(index) },
+                modifier = Modifier.testTag(PAGE_DIAGNOSE_TAG),
+            ) { Text("Diagnóstico", color = Color.LightGray) }
         }
     }
 }

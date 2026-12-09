@@ -167,6 +167,66 @@ class MangaRepository(
         }.awaitAll().filterNotNull()
     }
 
+    /**
+     * Búsqueda ampliada del capítulo [chapter] cuando no está en ninguna fuente vinculada (auditoría
+     * v1.0.62 §5), con límites: como mucho [maxSources] extensiones, [maxQueries] títulos y
+     * [maxCandidates] obras comprobadas. Cada obra encontrada se comprueba antes de ofrecerla: mismo
+     * título exacto, no es la novela, formato comprobado compatible con el de la obra, y el capítulo
+     * equivalente (mismo número, capítulo de la historia, misma estructura e idioma). Lo encontrado
+     * queda «pendiente de confirmar»: no se vincula a la obra.
+     */
+    suspend fun extendedAlternatives(
+        chapter: Chapter,
+        titles: List<String>,
+        workFormat: WorkFormat?,
+        exclude: Set<String>,
+        maxSources: Int = 12,
+        maxQueries: Int = 2,
+        maxCandidates: Int = 4,
+        onStep: (String) -> Unit = {},
+    ): List<com.mangamanhwa.app.data.works.AlternativeChapter> {
+        val names = titles.map(com.mangamanhwa.app.data.works.WorkGrouper::titleKey).filter { it.isNotEmpty() }.toSet()
+        if (names.isEmpty()) return emptyList()
+        val queries = com.mangamanhwa.app.data.works.TitleQueries.plan(titles, max = maxQueries)
+        val excludedSources = exclude.mapNotNull(ExtIds::sourceId).toSet()
+        val sources = extensionSourcesByUse()
+            .filter { it.id !in excludedSources && (!it.adult || ContentPrefs.adultNow) }
+            .take(maxSources)
+        if (sources.isEmpty()) return emptyList()
+        val candidates = LinkedHashMap<String, Pair<String, Manga>>()
+        for (q in queries) {
+            onStep("Búsqueda ampliada: «$q» en ${sources.size} fuentes…")
+            searchSources(sources, q, perSourceMs = 12_000).forEach { (src, items) ->
+                items.orEmpty().filter { m ->
+                    m.id !in exclude && (listOf(m.title) + m.altTitles).any { com.mangamanhwa.app.data.works.WorkGrouper.titleKey(it) in names }
+                }.take(1).forEach { candidates.putIfAbsent(it.id, src.name to it) }
+            }
+            if (candidates.size >= maxCandidates) break
+        }
+        val out = ArrayList<com.mangamanhwa.app.data.works.AlternativeChapter>()
+        for ((name, manga) in candidates.values.take(maxCandidates)) {
+            if (com.mangamanhwa.app.data.works.Editions.isNovel(manga.title)) continue
+            onStep("Comprobando ${name}…")
+            val meta = runCatching { extMeta.check(manga) }.getOrNull()
+            val format = formats.resolve(manga.id, meta?.format ?: FormatClassifier.classify(null, manga.genres))
+            if (format == WorkFormat.INCOMPATIBLE) continue
+            if (format.known && workFormat?.known == true && workFormat.compatible && format != workFormat) continue
+            extensions.remember(manga)
+            val list = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                try {
+                    extensions.chapters(manga.id)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: continue
+            com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, list.filter { it.mangaId == manga.id })
+                ?.let { out += com.mangamanhwa.app.data.works.AlternativeChapter(manga.id, name, it, confirmed = false) }
+        }
+        return out
+    }
+
     /** Comprueba la fuente [manga] (una obra de un resultado de búsqueda o una fuente vinculada). */
     suspend fun checkCoverage(manga: Manga, force: Boolean = false): com.mangamanhwa.app.data.works.CoverageState {
         if (ExtIds.isExt(manga.id)) extensions.remember(manga)

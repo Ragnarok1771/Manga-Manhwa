@@ -61,7 +61,24 @@ data class ReaderState(
     /** "Buscar alternativa": null = no se ha buscado; vacío = no hay. */
     val alternatives: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
     val searchingAlternative: Boolean = false,
+    /** «Buscar alternativa» desde una página que no cargó (auditoría v1.0.62 §5). */
+    val pageAlternative: PageAlternative? = null,
 )
+
+/**
+ * Búsqueda de alternativa para la página [page] del capítulo [chapterId]: primero en las fuentes
+ * vinculadas ([linked]); si no está, búsqueda ampliada ([extended], pendientes de confirmar). [step]:
+ * qué se está haciendo (null = terminado). Se ofrece el capítulo entero, nunca una página suelta.
+ */
+data class PageAlternative(
+    val chapterId: String,
+    val page: Int,
+    val step: String? = null,
+    val linked: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
+    val extended: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
+) {
+    val searching: Boolean get() = step != null
+}
 
 /**
  * Oferta de marcar como leído el capítulo [chapterId] al llegar a su final. [ask]: se pregunta con un
@@ -186,6 +203,9 @@ class ReaderViewModel(
         // Lo que se precargaba para el capítulo anterior ya no sirve (otro capítulo, o hacia atrás).
         prefetchJob?.cancel()
         _prefetch.value = emptyList()
+        // Una búsqueda de alternativa del capítulo anterior no debe tocar el que se abre.
+        pageAltJob?.cancel()
+        _state.update { it.copy(pageAlternative = null) }
         val openedAt = System.currentTimeMillis()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList(), alternatives = null, searchingAlternative = false) }
@@ -352,6 +372,64 @@ class ReaderViewModel(
         val p = repository.progress(requestedChapterId) ?: return null
         val source = p.sourceId ?: return null
         return Chapter(requestedChapterId, source, p.chapterNumber, null, null, "es", emptyList(), p.totalPages, null)
+    }
+
+    private var pageAltJob: Job? = null
+
+    /**
+     * La página [page] no carga: se busca el mismo capítulo en otra fuente. Primero en las vinculadas a
+     * la obra; si no está, una búsqueda ampliada y limitada en las demás extensiones (comprobando
+     * título, novela, formato, número, estructura e idioma). Un resultado que llega tarde no toca un
+     * capítulo que se abrió entretanto (se descarta).
+     */
+    fun findPageAlternative(page: Int) {
+        val chapterId = _state.value.chapter?.id ?: return
+        if (_state.value.pageAlternative?.let { it.chapterId == chapterId && it.searching } == true) return
+        pageAltJob?.cancel()
+        pageAltJob = viewModelScope.launch {
+            fun put(block: (PageAlternative) -> PageAlternative) = _state.update { s ->
+                val current = s.pageAlternative
+                if (s.chapter?.id != chapterId || current == null || current.chapterId != chapterId) s
+                else s.copy(pageAlternative = block(current))
+            }
+            _state.update { it.copy(pageAlternative = PageAlternative(chapterId, page, step = "Buscando en tus otras fuentes de esta obra…")) }
+            val failed = failedChapter() ?: _state.value.chapter
+            if (failed == null) {
+                put { it.copy(step = null, linked = emptyList(), extended = emptyList()) }
+                return@launch
+            }
+            val linked = try {
+                repository.alternativesFor(failed)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (linked.isNotEmpty()) {
+                put { it.copy(step = null, linked = linked) }
+                return@launch
+            }
+            put { it.copy(linked = emptyList(), step = "Búsqueda ampliada en tus extensiones…") }
+            val workId = repository.works.workIdOf(mangaId)
+            val linkedRefs = workId?.let { id -> repository.works.refs(id).map { it.ref } }.orEmpty().toSet() + failed.mangaId
+            val titles = listOfNotNull(manga?.title?.takeIf { it.isNotBlank() }, _state.value.mangaTitle.takeIf { it.isNotBlank() }) +
+                manga?.altTitles.orEmpty()
+            val sourceId = manga?.id ?: mangaId
+            val workFormat = repository.formats.resolve(sourceId, repository.extMeta.known.value[sourceId]?.format)
+            val extended = try {
+                repository.extendedAlternatives(failed, titles.distinct(), workFormat, linkedRefs) { step -> put { it.copy(step = step) } }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            put { it.copy(step = null, extended = extended) }
+        }
+    }
+
+    fun dismissPageAlternative() {
+        pageAltJob?.cancel()
+        _state.update { it.copy(pageAlternative = null) }
     }
 
     /** Lee el capítulo en la fuente alternativa elegida (entero, con su origen a la vista). */

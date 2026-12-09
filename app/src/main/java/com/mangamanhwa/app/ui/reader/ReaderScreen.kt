@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.core.net.toUri
@@ -95,6 +96,8 @@ fun ReaderScreen(
     // Peticiones de salto a una página concreta (desde la barra inferior).
     var jumpRequest by remember { mutableStateOf<Int?>(null) }
     var diagnose by remember { mutableStateOf(false) }
+    // Página del diagnóstico pedido desde una página que no cargó (null = la que se ve).
+    var diagnosePage by remember { mutableStateOf<Int?>(null) }
     var picker by remember { mutableStateOf(false) }
     val marks by viewModel.chapterMarks.collectAsStateWithLifecycle()
     if (picker) {
@@ -109,7 +112,7 @@ fun ReaderScreen(
         )
     }
     if (diagnose) {
-        val page = state.currentPage
+        val page = diagnosePage?.takeIf { it in state.pages.indices } ?: state.currentPage
         val url = state.pages.getOrNull(page)
         val screenWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
         val host = url?.let { u ->
@@ -131,10 +134,10 @@ fun ReaderScreen(
             }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { diagnose = false },
-            title = { Text("Calidad de la página") },
+            onDismissRequest = { diagnose = false; diagnosePage = null },
+            title = { Text(if (diagnosePage != null) "Diagnóstico de la página ${page + 1}" else "Calidad de la página") },
             text = { Text(text) },
-            confirmButton = { TextButton(onClick = { diagnose = false }) { Text("Cerrar") } },
+            confirmButton = { TextButton(onClick = { diagnose = false; diagnosePage = null }) { Text("Cerrar") } },
             dismissButton = {
                 TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { Text("Copiar") }
             },
@@ -258,6 +261,13 @@ fun ReaderScreen(
             }
             state.loading || chapter == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             else -> key(chapter.id, state.mode) {
+                val pageActions = remember(chapter.id) {
+                    PageActions(
+                        findAlternative = viewModel::findPageAlternative,
+                        diagnose = { index -> diagnosePage = index; diagnose = true },
+                    )
+                }
+                androidx.compose.runtime.CompositionLocalProvider(LocalPageActions provides pageActions) {
                 when (state.mode) {
                     ReaderMode.VERTICAL -> VerticalReader(
                         state = state,
@@ -285,7 +295,12 @@ fun ReaderScreen(
                         onPastEnd = { overlay = true },
                     )
                 }
+                }
             }
+        }
+
+        state.pageAlternative?.takeIf { it.chapterId == state.chapter?.id }?.let { alt ->
+            PageAlternativeDialog(alt, onOpen = { viewModel.dismissPageAlternative(); viewModel.openAlternative(it) }, onDismiss = viewModel::dismissPageAlternative)
         }
 
         state.endOffer?.let { offer ->
@@ -689,6 +704,62 @@ const val ALTERNATIVE_TAG = "reader-alternative"
  * "Buscar alternativa" cuando un capítulo no carga: el mismo capítulo en las otras fuentes vinculadas.
  * Cada una dice de dónde es; se lee entera desde ahí (no se mezclan páginas de dos fuentes).
  */
+internal const val PAGE_ALTERNATIVE_DIALOG_TAG = "page-alternative-dialog"
+
+/**
+ * Resultado de «Buscar alternativa» desde una página (§5). Se ofrece el capítulo entero en la otra
+ * fuente, desde el principio: no se sustituye una página suelta (otra edición puede estar paginada o
+ * recortada distinto) y las descargas no se tocan. Lo de la búsqueda ampliada va marcado como pendiente
+ * de confirmar (no se vincula a la obra).
+ */
+@Composable
+internal fun PageAlternativeDialog(
+    alt: PageAlternative,
+    onOpen: (com.mangamanhwa.app.data.works.AlternativeChapter) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(PAGE_ALTERNATIVE_DIALOG_TAG),
+        title = { Text("Alternativa para la página ${alt.page + 1}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Se abre el capítulo entero en la otra fuente, desde el principio: no se cambia una página suelta " +
+                        "(puede estar paginada distinto) y tus descargas no se tocan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                alt.step?.let { step ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(step, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                val linked = alt.linked.orEmpty()
+                val extended = alt.extended.orEmpty()
+                if (linked.isNotEmpty()) Text("En tus fuentes de esta obra:", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                linked.forEach { a ->
+                    TextButton(onClick = { onOpen(a) }) { Text("Leer en ${a.sourceName} · ${a.chapter.displayName} (${a.chapter.languageLabel})") }
+                }
+                if (extended.isNotEmpty()) {
+                    Text("En otras fuentes (pendiente de confirmar que es la misma obra):", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    extended.forEach { a ->
+                        TextButton(onClick = { onOpen(a) }) { Text("Leer en ${a.sourceName} · ${a.chapter.displayName} (${a.chapter.languageLabel}) · sin confirmar") }
+                    }
+                }
+                if (!alt.searching && linked.isEmpty() && extended.isEmpty()) {
+                    Text(
+                        "No se encontró este capítulo con el mismo número, estructura e idioma ni en tus fuentes de esta obra ni " +
+                            "en la búsqueda ampliada (o no respondieron). Prueba «Reintentar página» más tarde.",
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
+
 @Composable
 internal fun AlternativeBox(
     state: ReaderState,

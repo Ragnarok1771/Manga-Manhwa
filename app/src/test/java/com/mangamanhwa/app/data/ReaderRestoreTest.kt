@@ -395,4 +395,26 @@ class ReaderRestoreTest {
         assertTrue(vm.prefetch.value.all { it.forChapter == "c4" })
         runBlocking { settings.setPrefetchChapters(1); settings.setPrefetchWifiOnly(true) }
     }
+
+    /**
+     * §5: «Buscar alternativa» desde una página. Sin otras fuentes termina diciendo que no hay; un
+     * resultado que llega tarde no toca un capítulo abierto entretanto (se descarta).
+     */
+    @Test fun pageAlternativeSearchEndsAndIsDiscardedWhenChapterChanges() {
+        val vm = reader("c1")
+        vm.awaitChapter("c1")
+        vm.findPageAlternative(2)
+        waitFor("búsqueda terminada") { vm.state.value.pageAlternative?.searching == false }
+        val done = vm.state.value.pageAlternative!!
+        assertEquals("c1", done.chapterId)
+        assertEquals(2, done.page)
+        assertTrue(done.linked.orEmpty().isEmpty() && done.extended.orEmpty().isEmpty())
+        // Se busca otra vez y se cambia de capítulo antes de que termine: no queda nada del anterior.
+        vm.findPageAlternative(3)
+        vm.openChapter("c2")
+        assertEquals(null, vm.state.value.pageAlternative)
+        vm.awaitChapter("c2")
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertEquals(null, vm.state.value.pageAlternative)
+    }
 }
