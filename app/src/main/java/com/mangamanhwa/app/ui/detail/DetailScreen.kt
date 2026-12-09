@@ -34,6 +34,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -100,8 +105,58 @@ fun DetailScreen(
     var downloadMenu by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var malDialog by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var highlighted by remember { mutableStateOf<String?>(null) }
+
+    /** Lleva la lista al capítulo por el que se va (sin abrirlo), centrado y resaltado un momento. */
+    fun locateCurrent() {
+        val visible = state.visibleChapters
+        // Mientras se recarga la lista no se ven los capítulos (solo la rueda): no hay dónde ir aún.
+        if (state.chaptersLoading && !state.downloadedOnly) return
+        val located = ChapterOrder.locate(visible, state.progress, state.malLink?.malChaptersRead ?: 0)
+        scope.launch {
+            located.message?.let { launch { snackbar.showSnackbar(it) } }
+            val target = located.chapter ?: return@launch
+            val position = visible.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: return@launch
+            // Lo que hay antes de los capítulos (ficha, botones...) y el pie después: así no depende de
+            // qué tarjetas se muestren arriba.
+            val before = listState.layoutInfo.totalItemsCount - visible.size - 1
+            if (before < 0) return@launch
+            val index = before + position
+            listState.scrollToItem(index)
+            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+            if (info != null) {
+                val viewport = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
+                listState.scrollBy((info.offset - (viewport - info.size) / 2).toFloat())
+            }
+            highlighted = target.id
+            kotlinx.coroutines.delay(HIGHLIGHT_MS)
+            if (highlighted == target.id) highlighted = null
+        }
+    }
+
+    /** Continuar: sin conexión, solo se puede abrir lo descargado (si no, se avisa y se muestran los locales). */
+    fun readOrExplain(chapterId: String) {
+        val downloaded = state.downloadedChapters.any { it.id == chapterId }
+        if (downloaded || com.mangamanhwa.app.data.Network.isOnline(context)) {
+            onRead(chapterId)
+            return
+        }
+        val name = state.chapters.firstOrNull { it.id == chapterId }?.displayName ?: "Ese capítulo"
+        viewModel.setDownloadedOnly(true)
+        scope.launch {
+            snackbar.showSnackbar(
+                if (state.downloadedChapters.isEmpty()) "$name no está descargado y no hay conexión."
+                else "$name no está descargado y no hay conexión. Estos son los capítulos que tienes sin internet.",
+            )
+        }
+    }
 
     Scaffold(
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(state.manga?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -161,6 +216,7 @@ fun DetailScreen(
                 onAction = { viewModel.load() },
             )
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -178,7 +234,7 @@ fun DetailScreen(
                         status = state.status,
                         continueTarget = state.continueTarget,
                         onStatusClick = { showStatusSheet = true },
-                        onRead = onRead,
+                        onRead = ::readOrExplain,
                     )
                 }
                 // La disponibilidad, arriba (antes estaba al final, debajo de todos los capítulos).
@@ -208,18 +264,23 @@ fun DetailScreen(
                     item { TechnicalInfo(identity, state.diagnosing, onDiagnose = viewModel::diagnose) }
                 }
                 item {
-                    Text(
-                        text = when {
-                            state.chaptersLoading -> "Capítulos"
-                            state.downloadedCount > 0 ->
-                                "${state.chapters.size} capítulos · ${state.downloadedCount} descargados"
-                            else -> "${state.chapters.size} capítulos en español"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                    ChaptersHeader(
+                        state = state,
+                        onToggleOrder = viewModel::toggleOrder,
+                        onLocate = ::locateCurrent,
+                        onDownloadedOnly = viewModel::setDownloadedOnly,
                     )
                 }
                 when {
+                    // Lo descargado se ve aunque no haya internet o la fuente falle.
+                    state.downloadedOnly && state.visibleChapters.isEmpty() -> item {
+                        Text(
+                            "No hay capítulos descargados de esta obra.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                    state.downloadedOnly -> chapterItems(state, viewModel, highlighted, ::readOrExplain)
                     state.chaptersLoading -> item {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
@@ -254,19 +315,7 @@ fun DetailScreen(
                             }
                         }
                     }
-                    else -> items(state.chapters, key = { it.id }) { chapter ->
-                        ChapterRow(
-                            chapter = chapter,
-                            progress = state.progress[chapter.id],
-                            download = state.downloads[chapter.id],
-                            onDownload = { viewModel.download(listOf(chapter)) },
-                            onDeleteDownload = { viewModel.deleteDownload(chapter) },
-                            onRetryDownload = { viewModel.retryDownload(chapter) },
-                            onClick = { onRead(chapter.id) },
-                            onToggleRead = { viewModel.toggleRead(chapter) },
-                            onMarkPrevious = { viewModel.markPreviousRead(chapter) },
-                        )
-                    }
+                    else -> chapterItems(state, viewModel, highlighted, ::readOrExplain)
                 }
                 item {
                     Text(
@@ -492,12 +541,89 @@ private fun Description(manga: Manga) {
     }
 }
 
+/** Los capítulos que se ven (todos o solo los descargados), en el orden elegido. */
+private fun androidx.compose.foundation.lazy.LazyListScope.chapterItems(
+    state: DetailState,
+    viewModel: DetailViewModel,
+    highlighted: String?,
+    onRead: (String) -> Unit,
+) {
+    items(state.visibleChapters, key = { it.id }) { chapter ->
+        ChapterRow(
+            chapter = chapter,
+            progress = state.progress[chapter.id],
+            download = state.downloads[chapter.id],
+            highlighted = chapter.id == highlighted,
+            onDownload = { viewModel.download(listOf(chapter)) },
+            onDeleteDownload = { viewModel.deleteDownload(chapter) },
+            onRetryDownload = { viewModel.retryDownload(chapter) },
+            onClick = { onRead(chapter.id) },
+            onToggleRead = { viewModel.toggleRead(chapter) },
+            onMarkPrevious = { viewModel.markPreviousRead(chapter) },
+        )
+    }
+}
+
+/**
+ * Cabecera de la lista: cuántos capítulos hay, el botón de orden (1→último / último→1), el de
+ * localizar el capítulo actual y, si hay descargas, el filtro "Solo descargados".
+ */
+@Composable
+internal fun ChaptersHeader(
+    state: DetailState,
+    onToggleOrder: () -> Unit,
+    onLocate: () -> Unit,
+    onDownloadedOnly: (Boolean) -> Unit,
+) {
+    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = when {
+                    state.downloadedOnly -> "${state.downloadedChapters.size} capítulos descargados"
+                    state.chaptersLoading -> "Capítulos"
+                    state.downloadedCount > 0 -> "${state.chapters.size} capítulos · ${state.downloadedCount} descargados"
+                    else -> "${state.chapters.size} capítulos en español"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            val enabled = state.visibleChapters.isNotEmpty()
+            IconButton(onClick = onToggleOrder, enabled = enabled, modifier = Modifier.testTag(SORT_TAG)) {
+                Icon(
+                    if (state.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                    contentDescription = if (state.ascending) "Orden: del 1 al último. Cambiar" else "Orden: del último al 1. Cambiar",
+                )
+            }
+            IconButton(onClick = onLocate, enabled = enabled, modifier = Modifier.testTag(LOCATE_TAG)) {
+                Icon(Icons.Default.MyLocation, contentDescription = "Ir al capítulo actual")
+            }
+        }
+        if (state.downloadedCount > 0 || state.downloadedOnly) {
+            androidx.compose.material3.FilterChip(
+                selected = state.downloadedOnly,
+                onClick = { onDownloadedOnly(!state.downloadedOnly) },
+                label = { Text("Solo descargados (${state.downloadedCount})") },
+                leadingIcon = if (state.downloadedOnly) {
+                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}
+
+internal const val SORT_TAG = "chapters-sort"
+internal const val LOCATE_TAG = "chapters-locate"
+private const val HIGHLIGHT_MS = 2_500L
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
     progress: ChapterProgressEntity?,
     download: DownloadEntity?,
+    highlighted: Boolean = false,
     onDownload: () -> Unit,
     onDeleteDownload: () -> Unit,
     onRetryDownload: () -> Unit,
@@ -507,11 +633,17 @@ private fun ChapterRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     val read = progress?.completed == true
+    // Resaltado un momento al localizarlo (se desvanece solo).
+    val highlight by androidx.compose.animation.animateColorAsState(
+        if (highlighted) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        label = "resaltado",
+    )
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(highlight)
                 .combinedClickable(onClick = onClick, onLongClick = { menu = true })
                 .padding(start = 16.dp, end = 4.dp),
         ) {

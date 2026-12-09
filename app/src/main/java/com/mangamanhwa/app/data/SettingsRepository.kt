@@ -53,6 +53,8 @@ data class Settings(
     val quality: QualityFilters = QualityFilters(),
     /** Cómo se ve la biblioteca: cuadrícula de 2, 3 o 4 columnas, o lista. */
     val libraryLayout: LibraryLayout = LibraryLayout.GRID3,
+    /** Visualización de Descargas (independiente de la Biblioteca; por defecto, lista). */
+    val downloadsLayout: LibraryLayout = LibraryLayout.LIST,
 )
 
 /** Modalidad de búsqueda en muchas fuentes. */
@@ -166,7 +168,9 @@ class SettingsRepository(private val context: Context) {
         val hideUnchecked = booleanPreferencesKey("hide_unchecked")
         val hideUnknownFormat = booleanPreferencesKey("hide_unknown_format")
         val libraryLayout = stringPreferencesKey("library_layout")
+        val downloadsLayout = stringPreferencesKey("downloads_layout")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
+        fun chapterOrder(workId: String) = androidx.datastore.preferences.core.booleanPreferencesKey("chapters_asc_$workId")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -204,6 +208,7 @@ class SettingsRepository(private val context: Context) {
             hideUnknownFormat = this[Keys.hideUnknownFormat] ?: false,
         ),
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
+        downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -258,6 +263,8 @@ class SettingsRepository(private val context: Context) {
         it[Keys.hideUnknownFormat] = filters.hideUnknownFormat
     }
     suspend fun setLibraryLayout(layout: LibraryLayout) = edit { it[Keys.libraryLayout] = layout.name }
+
+    suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */
@@ -275,6 +282,11 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMangaReaderMode(mangaId: String, mode: ReaderMode) =
         edit { it[Keys.mangaMode(mangaId)] = mode.name }
+
+    /** Orden de la lista de capítulos de una obra (true = del 1 al último). Por defecto, del último al 1. */
+    fun chapterOrder(workId: String): Flow<Boolean> = context.dataStore.data.map { it[Keys.chapterOrder(workId)] ?: false }
+
+    suspend fun setChapterOrder(workId: String, ascending: Boolean) = edit { it[Keys.chapterOrder(workId)] = ascending }
 
     /** Todos los ajustes (para la copia de seguridad), salvo la versión que se decidió saltar. */
     suspend fun exportAll(): JsonObject {

@@ -76,7 +76,23 @@ data class DetailState(
     val library: com.mangamanhwa.app.data.local.LibraryEntity? = null,
     /** Lo averiguado al buscarle fuente (propuesta de una fuente con más capítulos, fallos de revisión). */
     val sourceCheck: SourceCheckEntity? = null,
+    /** Orden de la lista: true = del capítulo 1 al último (se recuerda por obra). */
+    val ascending: Boolean = false,
+    /** Mostrar solo los capítulos descargados (al entrar desde Descargas, o a mano). */
+    val downloadedOnly: Boolean = false,
 ) {
+    /** Los capítulos descargados (de cualquier fuente de la obra): se leen sin internet. */
+    // Se calculan una vez por estado (no en cada recomposición): con cientos de capítulos se nota.
+    val downloadedChapters: List<Chapter> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val known = chapters.associateBy { it.id }
+        downloads.values.filter { it.downloadState == DownloadState.DONE }.map { known[it.chapterId] ?: it.toChapter() }
+    }
+
+    /** La lista que se ve: todos o solo los descargados, en el orden elegido. */
+    val visibleChapters: List<Chapter> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ChapterOrder.sorted(if (downloadedOnly) downloadedChapters else chapters, ascending)
+    }
+
     /** Hasta dónde ha leído el usuario: en Shiori o en MyAnimeList (lo que sea más). */
     val readUpTo: Double
         get() = maxOf(
@@ -106,6 +122,8 @@ data class DetailState(
 
     val continueTarget: ContinueTarget?
         get() {
+            // Si la fuente no respondió, se puede seguir con lo descargado.
+            val chapters = chapters.ifEmpty { downloadedChapters }
             if (chapters.isEmpty()) return null
             val latest = progress.values.maxByOrNull { it.updatedAt }
             val latestChapter = latest?.let { p -> chapters.firstOrNull { it.id == p.chapterId } }
@@ -156,10 +174,29 @@ class DetailViewModel(
     private val mangaId: String,
     private val repository: MangaRepository,
     private val mal: MalSync? = null,
+    private val settings: com.mangamanhwa.app.data.SettingsRepository? = null,
+    /** Se abrió desde Descargas: empieza mostrando solo lo descargado. */
+    downloadedOnly: Boolean = false,
 ) : ViewModel() {
     private val remote = MutableStateFlow(
-        DetailState(manga = repository.cachedManga(mangaId), loading = repository.cachedManga(mangaId) == null),
+        DetailState(
+            manga = repository.cachedManga(mangaId),
+            loading = repository.cachedManga(mangaId) == null,
+            downloadedOnly = downloadedOnly,
+        ),
     )
+
+    /** Cambia el orden de la lista (se recuerda para esta obra). */
+    fun toggleOrder() {
+        val ascending = !state.value.ascending
+        remote.update { it.copy(ascending = ascending) }
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId) ?: return@launch
+            settings?.setChapterOrder(workId, ascending)
+        }
+    }
+
+    fun setDownloadedOnly(only: Boolean) = remote.update { it.copy(downloadedOnly = only) }
 
     /** Formato de la obra: correcciones manuales y clasificación comprobada. */
     val formats get() = repository.formats
@@ -205,6 +242,13 @@ class DetailViewModel(
         }
         viewModelScope.launch {
             repository.observeSourceCheck(mangaId).collect { check -> remote.update { it.copy(sourceCheck = check) } }
+        }
+        settings?.let { prefs ->
+            viewModelScope.launch {
+                repository.works.observeWorkId(mangaId)
+                    .flatMapLatest { workId -> workId?.let { prefs.chapterOrder(it) } ?: flowOf(false) }
+                    .collect { ascending -> remote.update { it.copy(ascending = ascending) } }
+            }
         }
     }
 

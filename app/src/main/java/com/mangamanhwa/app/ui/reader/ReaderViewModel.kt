@@ -1,5 +1,6 @@
 package com.mangamanhwa.app.ui.reader
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mangamanhwa.app.data.Chapter
@@ -14,8 +15,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Marcas del selector de capítulos: descargados, leídos y el orden elegido para la obra. */
+data class ChapterMarks(
+    val downloaded: Set<String> = emptySet(),
+    val read: Set<String> = emptySet(),
+    val ascending: Boolean = false,
+)
 
 data class ReaderState(
     val mangaTitle: String = "",
@@ -23,7 +33,10 @@ data class ReaderState(
     val pages: List<String> = emptyList(),
     /** Página en la que abrir el capítulo (la última que se leyó, si se dejó a medias). */
     val startPage: Int = 0,
+    /** Posición dentro de [startPage] (milésimas de su alto; lectura vertical). */
+    val startOffset: Int = 0,
     val currentPage: Int = 0,
+    val currentOffset: Int = 0,
     /** Modo elegido (puede ser AUTO) y modo efectivo ya resuelto. */
     val selectedMode: ReaderMode = ReaderMode.AUTO,
     val mode: ReaderMode = ReaderMode.PAGED_RTL,
@@ -33,8 +46,11 @@ data class ReaderState(
     val error: String? = null,
     /** Nombre de la fuente de lectura (para el diagnóstico de imagen). */
     val sourceName: String? = null,
+    /** Todos los capítulos de la fuente (para el selector de capítulos del lector). */
+    val chapters: List<Chapter> = emptyList(),
 )
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
     private val mangaId: String,
     initialChapterId: String,
@@ -42,6 +58,12 @@ class ReaderViewModel(
     private val settings: SettingsRepository,
     /** Si el capítulo ya estaba leído, abrir el siguiente ("Continuar leyendo" desde la biblioteca). */
     private val advanceIfRead: Boolean = false,
+    /**
+     * Estado que Android guarda aunque cierre la app en segundo plano: el capítulo, la página y la
+     * posición por los que se iba. Al volver se reabre ahí, no en el capítulo con el que se abrió el
+     * lector (el argumento de navegación, que Android también restaura).
+     */
+    private val saved: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = _state.asStateFlow()
@@ -51,6 +73,27 @@ class ReaderViewModel(
      * aunque su imagen se libere, y sirve para el diagnóstico de calidad. Se vacía al cambiar de capítulo.
      */
     val pageInfo = androidx.compose.runtime.mutableStateMapOf<String, PageInfo>()
+
+    /** Capítulos descargados y leídos de la obra (para el selector de capítulos del lector). */
+    val chapterMarks: StateFlow<ChapterMarks> = kotlinx.coroutines.flow.combine(
+        repository.downloads?.observeManga(mangaId) ?: kotlinx.coroutines.flow.flowOf(emptyList()),
+        repository.observeProgress(mangaId),
+        repository.works.observeWorkId(mangaId).flatMapLatest { id ->
+            id?.let { settings.chapterOrder(it) } ?: kotlinx.coroutines.flow.flowOf(false)
+        },
+    ) { downloads, progress, ascending ->
+        ChapterMarks(
+            downloaded = downloads.filter { it.downloadState == com.mangamanhwa.app.data.download.DownloadState.DONE }.map { it.chapterId }.toSet(),
+            read = progress.filter { it.completed }.map { it.chapterId }.toSet(),
+            ascending = ascending,
+        )
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), ChapterMarks())
+
+    /** Páginas que no cargaron y sus reintentos (por índice). Se vacía al cambiar de capítulo. */
+    val pageRetry = androidx.compose.runtime.mutableStateMapOf<Int, PageRetry>()
+
+    /** Última lista de páginas pedida de nuevo a la fuente (para no repetirla en cada reintento). */
+    private var freshPages: Pair<Long, List<String>>? = null
 
     private var chapters: List<Chapter> = emptyList()
     private var manga: Manga? = null
@@ -63,18 +106,38 @@ class ReaderViewModel(
     private var loadJob: Job? = null
     private var requestedChapterId: String = initialChapterId
 
+    /** Tiempo de lectura activa en el capítulo abierto (para no darlo por leído al saltar al final). */
+    private var chapterMillis = 0L
+    private var completeJob: Job? = null
+
+    /** Posición a la que volver tras recrearse el lector (solo la primera vez que se abre). */
+    private var restore: Position? = null
+
+    private data class Position(val page: Int, val offset: Int)
+
     init {
-        openChapter(initialChapterId)
+        val restoredChapter = saved.get<String>(KEY_CHAPTER)
+        if (restoredChapter != null) {
+            // Android cerró la app y la ha vuelto a abrir: se sigue por donde se iba, sin saltar al siguiente.
+            firstOpen = false
+            restore = Position(saved.get<Int>(KEY_PAGE) ?: 0, saved.get<Int>(KEY_OFFSET) ?: 0)
+            openChapter(restoredChapter)
+        } else {
+            openChapter(initialChapterId)
+        }
     }
 
     fun openChapter(chapterId: String) {
         requestedChapterId = chapterId
         saveJob?.cancel()
+        completeJob?.cancel()
         flushProgress()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
             pageInfo.clear()
+            pageRetry.clear()
+            freshPages = null
             try {
                 if (chapters.isEmpty()) {
                     // La fuente de ese capítulo (la obra pudo pasarse a otra fuente después de leerlo).
@@ -88,7 +151,9 @@ class ReaderViewModel(
                 }
                 var chapter = chapters.firstOrNull { it.id == chapterId }
                     ?: error("No se encontró el capítulo.")
-                if (firstOpen && advanceIfRead && repository.progress(chapter.id)?.completed == true) {
+                val before = repository.progress(chapter.id)
+                // Ya leído y no se estaba releyendo: "Continuar" abre el siguiente.
+                if (firstOpen && advanceIfRead && before?.completed == true && !rereading(before)) {
                     Chapters.next(chapters, chapter)?.let {
                         chapter = it
                         requestedChapterId = it.id
@@ -98,14 +163,31 @@ class ReaderViewModel(
                 val userSettings = settings.current()
                 val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
                 val pages = repository.pageUrls(chapter.id, userSettings.dataSaver)
-                val saved = repository.progress(chapter.id)
-                val start = if (saved != null && !saved.completed) saved.lastPage.coerceIn(0, pages.lastIndex) else 0
+                if (pages.isEmpty()) error("Este capítulo no tiene páginas.")
+                val progress = repository.progress(chapter.id)
+                val resumeAt = restore?.takeIf { chapter.id == saved.get<String>(KEY_CHAPTER) }
+                    // A medias, o releyéndolo (ya leído, pero se dejó antes del final): por donde se iba.
+                    ?: progress?.takeIf { !it.completed || rereading(it) }
+                        ?.let { Position(it.lastPage, it.pageOffset) }
+                    ?: Position(0, 0)
+                restore = null
+                val start = resumeAt.page.coerceIn(0, pages.lastIndex)
+                val offset = if (start == resumeAt.page) resumeAt.offset.coerceIn(0, 999) else 0
+                chapterMillis = 0
+                remember(chapter.id, start, offset)
+                // Se guarda antes de mostrarlo: así no puede pisar una página que se pase justo después.
+                // Abrir un capítulo no lo da por leído aunque se abra en su última página.
+                val atEnd = start >= pages.lastIndex
+                if (!atEnd) repository.saveProgress(chapter, start, pages.size, manga, offset, canComplete = false)
                 _state.update {
                     it.copy(
                         chapter = chapter,
                         pages = pages,
+                        chapters = chapters,
                         startPage = start,
+                        startOffset = offset,
                         currentPage = start,
+                        currentOffset = offset,
                         selectedMode = selected,
                         mode = resolve(selected),
                         previous = Chapters.previous(chapters, chapter),
@@ -114,7 +196,9 @@ class ReaderViewModel(
                     )
                 }
                 markActive()
-                repository.saveProgress(chapter, start, pages.size, manga)
+                // Si se abre en la última página, cuenta como leído tras quedarse en ella el tiempo
+                // mínimo (capítulos de una sola página, por ejemplo).
+                if (atEnd) reachEnd(chapter, start, offset, pages.size)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -125,30 +209,149 @@ class ReaderViewModel(
 
     fun retry() = openChapter(requestedChapterId)
 
-    /** Se llama cada vez que cambia la página visible: guarda el progreso. */
-    fun onPageChanged(page: Int) {
+    /** La página [index] no cargó ([error]: el motivo que dio la carga de la imagen). */
+    fun onPageFailed(index: Int, error: Throwable?) {
+        val local = _state.value.pages.getOrNull(index)?.startsWith(DOWNLOADED_SCHEME) == true
+        val current = pageRetry[index] ?: PageRetry()
+        pageRetry[index] = current.copy(working = null, failure = PageErrors.describe(error, local))
+    }
+
+    /** La página [index] cargó bien. */
+    fun onPageLoaded(index: Int) {
+        if (index in pageRetry) pageRetry.remove(index)
+    }
+
+    /**
+     * El usuario pide reintentar la página [index]. Cada intento es una operación real:
+     * 1. se vuelve a pedir la imagen sin usar la caché (que podía guardar una copia rota);
+     * 2. desde el segundo intento (o si el fallo apunta a una dirección caducada), antes se vuelve a
+     *    pedir a la fuente la lista de páginas del capítulo (como mucho una vez cada 20 s) y se usa
+     *    la dirección nueva de esa página.
+     * Nunca se reintenta solo: así no hay bucles ni se castiga a la fuente.
+     */
+    fun retryPage(index: Int) {
         val s = _state.value
         val chapter = s.chapter ?: return
-        if (s.pages.isEmpty() || page == s.currentPage) return
+        val url = s.pages.getOrNull(index) ?: return
+        val current = pageRetry[index] ?: PageRetry()
+        if (current.working != null) return
+        val attempts = current.attempts + 1
+        val local = url.startsWith(DOWNLOADED_SCHEME)
+        val refresh = !local && (attempts >= 2 || current.failure?.refreshHelps == true)
+        pageRetry[index] = current.copy(
+            attempts = attempts,
+            working = if (refresh) "Volviendo a consultar el capítulo…" else "Reintentando…",
+        )
+        viewModelScope.launch {
+            var note: String? = null
+            if (refresh) {
+                val fresh = try {
+                    refreshedPages(chapter)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    pageRetry[index] = (pageRetry[index] ?: current).copy(
+                        working = null,
+                        lastAction = "volver a consultar el capítulo",
+                        note = "No se pudo volver a consultar el capítulo: ${e.toUserMessage()}",
+                    )
+                    return@launch
+                }
+                val now = _state.value
+                if (now.chapter?.id != chapter.id) return@launch
+                when {
+                    fresh.size != now.pages.size -> note = "La fuente ahora da ${fresh.size} páginas (antes ${now.pages.size}): vuelve a abrir el capítulo."
+                    fresh[index] != now.pages[index] -> {
+                        // Solo cambia esta página: las demás y la posición de lectura siguen igual.
+                        _state.update { st -> st.copy(pages = st.pages.toMutableList().also { it[index] = fresh[index] }) }
+                        note = "La fuente dio una dirección nueva para esta página."
+                    }
+                    else -> note = "La fuente da la misma dirección para esta página."
+                }
+            }
+            pageRetry[index] = (pageRetry[index] ?: current).copy(
+                token = current.token + 1,
+                attempts = attempts,
+                working = "Cargando…",
+                lastAction = if (refresh) "nueva consulta del capítulo y de la imagen" else "nueva descarga de la imagen sin caché",
+                note = note,
+            )
+        }
+    }
+
+    private suspend fun refreshedPages(chapter: Chapter): List<String> {
+        freshPages?.takeIf { System.currentTimeMillis() - it.first < FRESH_PAGES_MS }?.let { return it.second }
+        val list = repository.remotePageUrls(chapter.id, settings.current().dataSaver)
+        freshPages = System.currentTimeMillis() to list
+        return list
+    }
+
+    /** La página [page] (y la posición [offset] dentro de ella, en milésimas) es la que se ve ahora. */
+    fun onPageChanged(page: Int, offset: Int = 0) {
+        val s = _state.value
+        val chapter = s.chapter ?: return
+        if (s.pages.isEmpty()) return
         val clamped = page.coerceIn(0, s.pages.lastIndex)
-        _state.update { it.copy(currentPage = clamped) }
-        markActive()
+        val inPage = offset.coerceIn(0, 999)
+        if (clamped == s.currentPage && inPage == s.currentOffset) return
+        val pageChanged = clamped != s.currentPage
+        _state.update { it.copy(currentPage = clamped, currentOffset = inPage) }
+        remember(chapter.id, clamped, inPage)
+        if (pageChanged) markActive()
         val total = s.pages.size
-        val save: suspend () -> Unit = { repository.saveProgress(chapter, clamped, total, manga) }
         saveJob?.cancel()
-        if (clamped >= s.pages.lastIndex) {
-            // Última página: se guarda al momento (marca el capítulo como leído).
+        if (clamped >= s.pages.lastIndex && pageChanged) {
             pendingSave = null
-            viewModelScope.launch { save() }
+            reachEnd(chapter, clamped, inPage, total)
             return
         }
+        if (pageChanged) completeJob?.cancel()
         // Al pasar páginas seguidas se guarda solo la última (antes se escribía en la base de datos
         // con cada página, lo que gastaba batería y almacenamiento sin necesidad).
-        pendingSave = save
+        pendingSave = { repository.saveProgress(chapter, clamped, total, manga, inPage, canComplete = false) }
         saveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(SAVE_DELAY_MS)
             flushProgress()
         }
+    }
+
+    /**
+     * Se ha llegado a la última página. Cuenta como leído solo si se ha estado leyendo el capítulo un
+     * tiempo mínimo ([minReadMillis]); si se saltó al final de golpe, se guarda la posición y se espera
+     * a que pase ese tiempo en la última página antes de darlo por leído.
+     */
+    private fun reachEnd(chapter: Chapter, page: Int, offset: Int, total: Int) {
+        completeJob?.cancel()
+        val needed = minReadMillis(total)
+        if (chapterMillis >= needed) {
+            viewModelScope.launch { repository.saveProgress(chapter, page, total, manga, offset) }
+            return
+        }
+        viewModelScope.launch { repository.saveProgress(chapter, page, total, manga, offset, canComplete = false) }
+        completeJob = viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay((needed - chapterMillis).coerceAtLeast(CHECK_MS))
+                // Solo cuenta el tiempo con la pantalla delante (onPause deja de contar).
+                if (activeSince != null) markActive()
+                val now = _state.value
+                if (now.chapter?.id != chapter.id || now.currentPage < now.pages.lastIndex) return@launch
+                if (chapterMillis >= needed) {
+                    repository.saveProgress(chapter, page, total, manga, now.currentOffset)
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** Un capítulo ya leído que se está releyendo: se dejó a medias, ni al principio ni al final. */
+    private fun rereading(p: com.mangamanhwa.app.data.local.ChapterProgressEntity) =
+        p.completed && p.lastPage in 1 until p.totalPages - 1
+
+    /** Lo que Android guarda por si cierra la app (ver [saved]). Solo memoria: no escribe en disco. */
+    private fun remember(chapterId: String, page: Int, offset: Int) {
+        saved[KEY_CHAPTER] = chapterId
+        saved[KEY_PAGE] = page
+        saved[KEY_OFFSET] = offset
     }
 
     private var pendingSave: (suspend () -> Unit)? = null
@@ -176,7 +379,11 @@ class ReaderViewModel(
 
     private fun markActive() {
         val now = System.currentTimeMillis()
-        activeSince?.let { pendingMillis += (now - it).coerceIn(0, MAX_IDLE_MS) }
+        activeSince?.let {
+            val spent = (now - it).coerceIn(0, MAX_IDLE_MS)
+            pendingMillis += spent
+            chapterMillis += spent
+        }
         activeSince = now
         if (pendingMillis >= FLUSH_EVERY_MS) flushReadingTime()
     }
@@ -197,7 +404,9 @@ class ReaderViewModel(
     }
 
     fun setMode(mode: ReaderMode) {
-        _state.update { it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage) }
+        _state.update {
+            it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = it.currentOffset)
+        }
         viewModelScope.launch {
             val workId = repository.works.ensure(manga?.id ?: mangaId, manga?.title.orEmpty())
             settings.setMangaReaderMode(workId, mode)
@@ -210,12 +419,25 @@ class ReaderViewModel(
         return listOf(workId) + repository.works.refs(workId).map { it.ref } + mangaId
     }
 
-    private companion object {
+    companion object {
+        private const val KEY_CHAPTER = "reader.chapter"
+        private const val KEY_PAGE = "reader.page"
+        private const val KEY_OFFSET = "reader.offset"
+        private const val CHECK_MS = 1_000L
+        private const val FRESH_PAGES_MS = 20_000L
+        private const val DOWNLOADED_SCHEME = "shiori-dl"
+
+        /**
+         * Tiempo mínimo leyendo un capítulo para darlo por leído al llegar al final: 0,7 s por página,
+         * entre 5 y 30 s. Así un capítulo abierto por error y llevado al final de golpe no cuenta.
+         */
+        fun minReadMillis(pages: Int): Long = (pages * 700L).coerceIn(5_000L, 30_000L)
+
         /** Tope por intervalo entre páginas (3 min): si se deja el móvil encendido no cuenta todo. */
-        const val MAX_IDLE_MS = 3 * 60_000L
-        const val FLUSH_EVERY_MS = 60_000L
-        const val SAVE_DELAY_MS = 1_500L
-        val timeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        private const val MAX_IDLE_MS = 3 * 60_000L
+        private const val FLUSH_EVERY_MS = 60_000L
+        private const val SAVE_DELAY_MS = 1_500L
+        private val timeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     }
 
     private fun resolve(mode: ReaderMode): ReaderMode = when (mode) {

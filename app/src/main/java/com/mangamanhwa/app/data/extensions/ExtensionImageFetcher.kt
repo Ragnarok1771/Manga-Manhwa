@@ -31,7 +31,8 @@ class ExtensionImageFetcher(
     override suspend fun fetch(): FetchResult {
         val diskCache = imageLoader.diskCache
         val fileSystem = diskCache?.fileSystem ?: options.fileSystem
-        diskCache?.openSnapshot(data)?.let { snapshot ->
+        // Al reintentar una página no se lee la caché: podría tener guardada una copia rota.
+        if (options.diskCachePolicy.readEnabled) diskCache?.openSnapshot(data)?.let { snapshot ->
             return SourceFetchResult(
                 source = ImageSource(file = snapshot.data, fileSystem = fileSystem, closeable = snapshot),
                 mimeType = null,
@@ -41,8 +42,12 @@ class ExtensionImageFetcher(
 
         val bytes = catalog.imageBytes(data)
         if (bytes.isEmpty()) throw IOException("La imagen llegó vacía")
+        // Una página de error, de protección o un JSON no se guarda como si fuera la imagen.
+        if (com.mangamanhwa.app.ui.reader.PageErrors.looksLikeText(bytes)) {
+            throw IOException(com.mangamanhwa.app.ui.reader.PageErrors.NOT_IMAGE_MESSAGE)
+        }
 
-        diskCache?.openEditor(data)?.let { editor ->
+        if (options.diskCachePolicy.writeEnabled) diskCache?.openEditor(data)?.let { editor ->
             try {
                 fileSystem.write(editor.data) { write(bytes) }
                 editor.commitAndOpenSnapshot()?.let { snapshot ->

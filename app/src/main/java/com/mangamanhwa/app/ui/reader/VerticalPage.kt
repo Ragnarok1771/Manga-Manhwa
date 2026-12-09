@@ -7,16 +7,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +37,7 @@ import coil3.size.Size
 import coil3.toBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -54,6 +54,10 @@ data class PageInfo(
     val slices: Int = 1,
     /** De dónde llegó: red, disco, memoria. */
     val origin: String? = null,
+    /** Tira muy larga decodificada por partes ([LongImage]). */
+    val byParts: Boolean = false,
+    /** Aun por partes no cabía en el límite de memoria y se redujo un poco. */
+    val reducedForMemory: Boolean = false,
 ) {
     /** Ancho / alto: se usa para reservar el hueco de la página aunque se haya liberado su imagen. */
     val ratio: Float get() = loadedWidth.toFloat() / loadedHeight.coerceAtLeast(1)
@@ -110,6 +114,7 @@ object PageLayout {
         appendLine("Tamaño mostrado: ${info.loadedWidth}×${info.loadedHeight} px" + if (info.slices > 1) " en ${info.slices} trozos" else "")
         appendLine("Pantalla: $screenWidth px de ancho")
         info.origin?.let { appendLine("Cargada desde: $it") }
+        if (info.byParts) appendLine("Tira muy larga: decodificada por partes" + if (info.reducedForMemory) ", reducida para no pasar del límite de memoria" else ", sin reducir")
         val ow = info.originalWidth
         append(
             when {
@@ -125,7 +130,7 @@ object PageLayout {
 
 private sealed interface PageLoad {
     data object Loading : PageLoad
-    data object Failed : PageLoad
+    class Failed(val error: Throwable?) : PageLoad
     class Ready(val slices: List<ImageBitmap>, val info: PageInfo) : PageLoad
 }
 
@@ -142,16 +147,25 @@ fun VerticalPage(
     widthPx: Int,
     info: PageInfo?,
     onInfo: (PageInfo) -> Unit,
+    retry: PageRetry? = null,
+    onFailed: (Throwable?) -> Unit = {},
+    onLoaded: () -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    var attempt by remember { mutableIntStateOf(0) }
-    val load by produceState<PageLoad>(PageLoad.Loading, url, attempt, widthPx) {
+    val token = retry?.token ?: 0
+    val load by produceState<PageLoad>(PageLoad.Loading, url, token, widthPx) {
         value = try {
-            loadPage(context, url, widthPx)?.also { onInfo(it.info) } ?: PageLoad.Failed
+            loadPage(context, url, widthPx, fresh = token > 0)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            PageLoad.Failed
+        } catch (e: Exception) {
+            PageLoad.Failed(e)
+        }
+        when (val v = value) {
+            is PageLoad.Ready -> { onInfo(v.info); onLoaded() }
+            is PageLoad.Failed -> onFailed(v.error)
+            PageLoad.Loading -> Unit
         }
     }
     val ratio = when (val l = load) {
@@ -170,22 +184,72 @@ fun VerticalPage(
             }
         }
         PageLoad.Loading -> Box(Modifier.fillMaxWidth().aspectRatio(ratio), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color.White.copy(alpha = 0.5f))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.5f))
+                retry?.working?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp)) }
+            }
         }
-        PageLoad.Failed -> Box(
+        is PageLoad.Failed -> Box(
             // Sin tamaño conocido, un hueco fijo (no el de una página entera, que dejaría mucho negro).
             if (info != null) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxWidth().height(320.dp),
             contentAlignment = Alignment.Center,
         ) {
-            TextButton(onClick = { attempt++ }) { Text("No cargó la página ${index + 1}. Reintentar") }
+            PageFailedBox(index, retry, onRetry)
         }
     }
 }
 
-private suspend fun loadPage(context: android.content.Context, url: String, widthPx: Int): PageLoad.Ready? {
+/** Página que no cargó: el motivo, qué se está haciendo y el botón Reintentar (siempre hace algo). */
+@Composable
+internal fun PageFailedBox(index: Int, retry: PageRetry?, onRetry: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+        Text("No cargó la página ${index + 1}", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+        Text(
+            PageErrors.userText(retry),
+            color = Color.LightGray,
+            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        retry?.note?.let {
+            Text(
+                it,
+                color = Color.LightGray,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        val working = retry?.working
+        if (working != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                Text(working, color = Color.White, modifier = Modifier.padding(start = 8.dp))
+            }
+        } else {
+            androidx.compose.material3.OutlinedButton(
+                onClick = onRetry,
+                // Blanco sobre el fondo negro del lector (el color del tema apenas se veía).
+                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text("Reintentar") }
+        }
+    }
+}
+
+private suspend fun loadPage(context: android.content.Context, url: String, widthPx: Int, fresh: Boolean): PageLoad {
     val loader = SingletonImageLoader.get(context)
+    if (fresh) withContext(Dispatchers.IO) { runCatching { loader.diskCache?.remove(url) } }
     val request = ImageRequest.Builder(context)
         .data(url)
+        // Al reintentar no se usa nada guardado (podía ser una copia rota); lo nuevo sí se guarda.
+        .apply {
+            if (fresh) {
+                memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+            }
+        }
         // Al ancho de la pantalla como mucho (INEXACT: nunca se amplía); el alto, el que corresponda.
         .size(Size(Dimension(widthPx.coerceAtLeast(1)), Dimension.Undefined))
         .precision(Precision.INEXACT)
@@ -194,47 +258,96 @@ private suspend fun loadPage(context: android.content.Context, url: String, widt
         // En memoria normal (no de la GPU): así se puede trocear una tira alta.
         .allowHardware(false)
         .build()
-    val result = loader.execute(request) as? SuccessResult ?: return null
-    val bitmap = result.image.toBitmap()
-    return withContext(Dispatchers.Default) {
-        val cuts = PageLayout.slices(bitmap.height)
-        val slices = if (cuts.size == 1) {
-            listOf(bitmap.asImageBitmap())
-        } else {
-            cuts.map { (top, h) -> Bitmap.createBitmap(bitmap, 0, top, bitmap.width, h).asImageBitmap() }
-        }
-        val original = originalSize(loader, result, url)
-        PageLoad.Ready(
-            slices,
-            PageInfo(
-                loadedWidth = bitmap.width,
-                loadedHeight = bitmap.height,
-                originalWidth = original?.first,
-                originalHeight = original?.second,
-                slices = slices.size,
-                origin = when (result.dataSource) {
-                    DataSource.NETWORK -> "red"
-                    DataSource.DISK -> "disco (caché o descarga)"
-                    DataSource.MEMORY_CACHE, DataSource.MEMORY -> "memoria"
-                },
-            ),
-        )
+    // Una tira muy larga que ya está en el disco (descargada o vista antes): directamente por partes.
+    if (!fresh) longPage(loader, null, url, widthPx, origin = if (isLocal(url)) "disco (descarga)" else "disco (caché)")?.let { return it }
+    val result = when (val r = loader.execute(request)) {
+        is SuccessResult -> r
+        is coil3.request.ErrorResult -> return PageLoad.Failed(r.throwable)
     }
+    val origin = when (result.dataSource) {
+        DataSource.NETWORK -> "red"
+        DataSource.DISK -> "disco (caché o descarga)"
+        DataSource.MEMORY_CACHE, DataSource.MEMORY -> "memoria"
+    }
+    val original = originalSize(loader, result, url)
+    if (original != null && LongImage.needed(original.first, original.second, widthPx)) {
+        // Coil la redujo para que cupiera de una vez: se libera y se decodifica por partes, sin reducir.
+        result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
+        longPage(loader, result, url, widthPx, origin)?.let { return it }
+    }
+    return withContext(Dispatchers.Default) { wholePage(result.image.toBitmap(), original, origin) }
 }
+
+private fun wholePage(bitmap: Bitmap, original: Pair<Int, Int>?, origin: String): PageLoad.Ready {
+    val cuts = PageLayout.slices(bitmap.height)
+    val slices = if (cuts.size == 1) {
+        listOf(bitmap.asImageBitmap())
+    } else {
+        cuts.map { (top, h) -> Bitmap.createBitmap(bitmap, 0, top, bitmap.width, h).asImageBitmap() }
+    }
+    return PageLoad.Ready(
+        slices,
+        PageInfo(
+            loadedWidth = bitmap.width,
+            loadedHeight = bitmap.height,
+            originalWidth = original?.first,
+            originalHeight = original?.second,
+            slices = slices.size,
+            origin = origin,
+        ),
+    )
+}
+
+/** La página por partes ([LongImage]) si es una tira muy larga y su archivo está en el disco; null si no. */
+private suspend fun longPage(loader: coil3.ImageLoader, result: SuccessResult?, url: String, widthPx: Int, origin: String): PageLoad.Ready? =
+    withContext(Dispatchers.IO) {
+        val scope = this
+        withPageFile(loader, result, url) { path ->
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, opts)
+            if (!LongImage.needed(opts.outWidth, opts.outHeight, widthPx)) return@withPageFile null
+            val plan = LongImage.plan(opts.outWidth, opts.outHeight, widthPx)
+            val strips = LongImage.decode(path, plan) { scope.isActive } ?: return@withPageFile null
+            PageLoad.Ready(
+                strips.map { it.asImageBitmap() },
+                PageInfo(
+                    loadedWidth = plan.outWidth,
+                    loadedHeight = strips.sumOf { it.height },
+                    originalWidth = opts.outWidth,
+                    originalHeight = opts.outHeight,
+                    slices = strips.size,
+                    origin = origin,
+                    byParts = true,
+                    reducedForMemory = plan.reducedForMemory,
+                ),
+            )
+        }
+    }
+
+private fun isLocal(url: String) = url.startsWith("/") || url.startsWith("file://")
+
+/**
+ * Da a [block] la ruta del archivo de la página: la descarga, o su copia en la caché de disco (que no se
+ * borra mientras se usa). Null si no está en el disco.
+ */
+private fun <T> withPageFile(loader: coil3.ImageLoader, result: SuccessResult?, url: String, block: (String) -> T?): T? = runCatching {
+    when {
+        url.startsWith("/") -> block(url)
+        url.startsWith("file://") -> block(url.removePrefix("file://"))
+        else -> {
+            val cache = loader.diskCache ?: return@runCatching null
+            val snapshot = (result?.diskCacheKey ?: url).let { cache.openSnapshot(it) } ?: return@runCatching null
+            snapshot.use { block(it.data.toFile().path) }
+        }
+    }
+}.getOrNull()
 
 /** Tamaño de la imagen tal como la entrega la fuente (leyendo solo su cabecera). */
 private suspend fun originalSize(loader: coil3.ImageLoader, result: SuccessResult, url: String): Pair<Int, Int>? =
     withContext(Dispatchers.IO) {
-        runCatching {
+        withPageFile(loader, result, url) { path ->
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            val key = result.diskCacheKey
-            val cache = loader.diskCache
-            when {
-                key != null && cache != null -> cache.openSnapshot(key)?.use { BitmapFactory.decodeFile(it.data.toFile().path, opts) }
-                url.startsWith("/") -> BitmapFactory.decodeFile(url, opts)
-                url.startsWith("file://") -> BitmapFactory.decodeFile(url.removePrefix("file://"), opts)
-                else -> return@runCatching null
-            }
+            BitmapFactory.decodeFile(path, opts)
             if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
-        }.getOrNull()
+        }
     }

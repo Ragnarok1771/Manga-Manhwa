@@ -101,6 +101,11 @@ data class ChapterProgressEntity(
     val updatedAt: Long,
     /** La obra en la fuente de ese capítulo ([mangaId] es la identidad de Shiori). */
     val sourceId: String? = null,
+    /**
+     * Posición dentro de la página [lastPage] en milésimas de su alto (lectura vertical: una página de
+     * manhwa puede medir varias pantallas). 0 = el principio de la página.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val pageOffset: Int = 0,
 )
 
 /** Caché de cuántos capítulos en español se pueden leer de cada obra (ver Readability). */
@@ -289,7 +294,7 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.SourceCheckEntity::class,
         com.mangamanhwa.app.data.FormatOverrideEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -307,6 +312,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun formatDao(): com.mangamanhwa.app.data.FormatDao
 
     companion object {
+        /** v12 (solo añade): posición dentro de la página en el progreso de cada capítulo. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chapter_progress ADD COLUMN `pageOffset` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /**
          * v11 (solo añade): formato de cada obra (manga, manhwa, manhua, incompatible) con las correcciones
          * del usuario, y en las obras de extensiones lo que se supo de MangaDex y cuántos capítulos tienen.

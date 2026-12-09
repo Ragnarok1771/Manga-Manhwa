@@ -1,8 +1,9 @@
 package com.mangamanhwa.app.ui.downloads
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,16 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.AlertDialog
@@ -41,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,8 +68,18 @@ data class DownloadedWork(
     val coverUrl: String?,
     val originalLanguage: String?,
     val chapters: List<DownloadEntity>,
+    /** Último capítulo leído de la obra (en cualquier pantalla: es el mismo progreso que la Biblioteca). */
+    val progress: com.mangamanhwa.app.data.local.ChapterProgressEntity? = null,
 ) {
     val bytes: Long get() = chapters.sumOf { it.bytes }
+
+    /** "Cap. 20 · pág. 3/40", "Leído hasta el cap. 20" o "Sin empezar". */
+    val progressText: String
+        get() {
+            val p = progress ?: return "Sin empezar"
+            val n = p.chapterNumber ?: "?"
+            return if (p.completed) "Leído hasta el cap. $n" else "Cap. $n · pág. ${p.lastPage + 1}/${p.totalPages}"
+        }
 }
 
 data class DownloadsState(
@@ -88,8 +94,15 @@ data class DownloadsState(
     val failed: Int get() = queue.count { it.downloadState == DownloadState.FAILED }
 }
 
-class DownloadsViewModel(private val manager: DownloadManager) : ViewModel() {
-    val state: StateFlow<DownloadsState> = manager.observeAll().map { all ->
+class DownloadsViewModel(
+    private val manager: DownloadManager,
+    private val settings: com.mangamanhwa.app.data.SettingsRepository? = null,
+    repository: com.mangamanhwa.app.data.MangaRepository? = null,
+) : ViewModel() {
+    val state: StateFlow<DownloadsState> = kotlinx.coroutines.flow.combine(
+        manager.observeAll(),
+        repository?.observeLatestProgress() ?: kotlinx.coroutines.flow.flowOf(emptyMap()),
+    ) { all, progress ->
         val (done, pending) = all.partition { it.downloadState == DownloadState.DONE }
         DownloadsState(
             queue = pending.sortedWith(compareBy({ it.downloadState != DownloadState.RUNNING }, { it.createdAt })),
@@ -104,11 +117,21 @@ class DownloadsViewModel(private val manager: DownloadManager) : ViewModel() {
                         compareByDescending<DownloadEntity> { it.chapterNumber?.toDoubleOrNull() ?: -1.0 }
                             .thenByDescending { it.createdAt },
                     ),
+                    progress = progress[id],
                 )
             }.sortedBy { it.title.lowercase() },
             loaded = true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState())
+
+    /** Lista (por defecto) o cuadrícula de 2, 3 o 4 columnas; independiente de la Biblioteca. */
+    val layout: StateFlow<com.mangamanhwa.app.data.LibraryLayout> = (settings?.settings?.map { it.downloadsLayout }
+        ?: kotlinx.coroutines.flow.flowOf(com.mangamanhwa.app.data.LibraryLayout.LIST))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.mangamanhwa.app.data.LibraryLayout.LIST)
+
+    fun setLayout(layout: com.mangamanhwa.app.data.LibraryLayout) {
+        viewModelScope.launch { settings?.setDownloadsLayout(layout) }
+    }
 
     fun delete(ids: List<String>) {
         viewModelScope.launch { manager.delete(ids) }
@@ -129,8 +152,7 @@ class DownloadsViewModel(private val manager: DownloadManager) : ViewModel() {
 fun DownloadsScreen(
     viewModel: DownloadsViewModel,
     onBack: () -> Unit,
-    onOpenManga: (String) -> Unit,
-    onRead: (mangaId: String, chapterId: String) -> Unit,
+    onOpenWork: (String) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -142,21 +164,25 @@ fun DownloadsScreen(
             )
         },
     ) { padding ->
-        DownloadsContent(viewModel, onOpenManga, onRead, Modifier.padding(padding))
+        DownloadsContent(viewModel, onOpenWork, Modifier.padding(padding))
     }
 }
 
-/** Lista de descargas: la cola arriba y luego las obras de la A a la Z (también es una pestaña de la biblioteca). */
+/**
+ * Descargas: la cola arriba y luego las obras de la A a la Z, en lista o en cuadrícula. Tocar una obra
+ * abre su ficha con solo los capítulos descargados (ahí se lee, se ordena, se localiza el capítulo
+ * actual y se borra). También es una pestaña de la biblioteca.
+ */
 @Composable
 fun DownloadsContent(
     viewModel: DownloadsViewModel,
-    onOpenManga: (String) -> Unit,
-    onRead: (mangaId: String, chapterId: String) -> Unit,
+    onOpenWork: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val layout by viewModel.layout.collectAsStateWithLifecycle()
     var confirmAll by remember { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var confirmWork by remember { mutableStateOf<DownloadedWork?>(null) }
 
     if (state.loaded && state.queue.isEmpty() && state.works.isEmpty()) {
         MessageBox(
@@ -168,61 +194,72 @@ fun DownloadsContent(
         return
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item(key = "summary") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${state.totalChapters} ${if (state.totalChapters == 1) "capítulo" else "capítulos"} · ${formatSize(state.totalBytes)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "Guardados dentro de Shiori: solo se ven aquí y se leen sin internet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = { confirmAll = true }) { Text("Borrar todo") }
-            }
-        }
-
-        if (state.queue.isNotEmpty()) {
-            item(key = "queue-title") {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+        val coverHeight = com.mangamanhwa.app.ui.library.libraryCoverHeight(maxWidth, layout.columns)
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(layout.columns),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (layout.isList) 4.dp else 12.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+                { androidx.compose.foundation.lazy.grid.GridItemSpan(it.maxLineSpan) }
+            item(key = "summary", span = full) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
                 ) {
-                    Text(
-                        "En cola (${state.queue.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.failed > 0) {
-                        TextButton(onClick = viewModel::retryFailed) { Text("Reintentar fallidas (${state.failed})") }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${state.totalChapters} ${if (state.totalChapters == 1) "capítulo" else "capítulos"} · ${formatSize(state.totalBytes)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Guardados dentro de Shiori: solo se ven aquí y se leen sin internet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    com.mangamanhwa.app.ui.library.LayoutPicker(layout, viewModel::setLayout)
+                }
+            }
+            item(key = "delete-all", span = full) {
+                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { confirmAll = true }, enabled = state.works.isNotEmpty() || state.queue.isNotEmpty()) {
+                        Text("Borrar todas las descargas")
                     }
                 }
             }
-            items(state.queue, key = { "q:" + it.chapterId }) { item ->
-                QueueRow(item, onCancel = { viewModel.delete(listOf(item.chapterId)) })
-            }
-            item(key = "queue-divider") { HorizontalDivider(Modifier.padding(top = 8.dp)) }
-        }
 
-        items(state.works, key = { "w:" + it.mangaId }) { work ->
-            val open = work.mangaId in expanded
-            WorkRow(
-                work = work,
-                expanded = open,
-                onToggle = { expanded = if (open) expanded - work.mangaId else expanded + work.mangaId },
-                onOpenManga = { onOpenManga(work.mangaId) },
-                onRead = { chapterId -> onRead(work.mangaId, chapterId) },
-                onDelete = { ids -> viewModel.delete(ids) },
-            )
+            if (state.queue.isNotEmpty()) {
+                item(key = "queue-title", span = full) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp)) {
+                        Text(
+                            "En cola (${state.queue.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.failed > 0) {
+                            TextButton(onClick = viewModel::retryFailed) { Text("Reintentar fallidas (${state.failed})") }
+                        }
+                    }
+                }
+                items(state.queue, key = { "q:" + it.chapterId }, span = { full(this) }) { item ->
+                    QueueRow(item, onCancel = { viewModel.delete(listOf(item.chapterId)) })
+                }
+                item(key = "queue-divider", span = full) { HorizontalDivider(Modifier.padding(top = 8.dp)) }
+            }
+
+            items(state.works, key = { "w:" + it.mangaId }) { work ->
+                if (layout.isList) {
+                    WorkRow(work, onOpen = { onOpenWork(work.mangaId) }, onDelete = { confirmWork = work })
+                } else {
+                    WorkCard(work, coverHeight, compact = layout.columns >= 4, onOpen = { onOpenWork(work.mangaId) }, onDelete = { confirmWork = work })
+                }
+            }
         }
     }
 
@@ -230,9 +267,20 @@ fun DownloadsContent(
         AlertDialog(
             onDismissRequest = { confirmAll = false },
             title = { Text("¿Borrar todas las descargas?") },
-            text = { Text("Se liberarán ${formatSize(state.totalBytes)}. Las obras seguirán en tu biblioteca.") },
+            text = { Text("Se liberarán ${formatSize(state.totalBytes)}. Las obras, tu progreso y el historial se conservan.") },
             confirmButton = { TextButton(onClick = { confirmAll = false; viewModel.deleteAll() }) { Text("Borrar todo") } },
             dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancelar") } },
+        )
+    }
+    confirmWork?.let { work ->
+        AlertDialog(
+            onDismissRequest = { confirmWork = null },
+            title = { Text("¿Borrar las descargas de ${work.title}?") },
+            text = { Text("Se liberarán ${formatSize(work.bytes)}. La obra, tu progreso y el historial se conservan.") },
+            confirmButton = {
+                TextButton(onClick = { confirmWork = null; viewModel.delete(work.chapters.map { it.chapterId }) }) { Text("Borrar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmWork = null }) { Text("Cancelar") } },
         )
     }
 }
@@ -241,7 +289,7 @@ fun DownloadsContent(
 private fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -278,103 +326,114 @@ private fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
     }
 }
 
+/** Una obra en la lista: portada, título, formato, capítulos descargados, espacio y progreso. */
 @Composable
-private fun WorkRow(
-    work: DownloadedWork,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    onOpenManga: () -> Unit,
-    onRead: (String) -> Unit,
-    onDelete: (List<String>) -> Unit,
-) {
-    var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
+private fun WorkRow(work: DownloadedWork, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+            .padding(start = 4.dp, top = 6.dp, bottom = 6.dp)
+            .testTag(DOWNLOADED_WORK_TAG),
+    ) {
+        AsyncImage(
+            model = work.coverUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .width(52.dp)
+                .height(74.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(work.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    kindOf(work.originalLanguage),
+                    "${work.chapters.size} ${if (work.chapters.size == 1) "capítulo" else "capítulos"}",
+                    formatSize(work.bytes),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                work.progressText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (work.progress != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "Borrar las descargas de esta obra") }
+    }
+}
+
+/** Una obra en cuadrícula (mismo alto de portada en todas las columnas, como la Biblioteca). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun WorkCard(work: DownloadedWork, coverHeight: androidx.compose.ui.unit.Dp, compact: Boolean, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onDelete)
+            .testTag(DOWNLOADED_WORK_TAG),
+    ) {
+        Box {
             AsyncImage(
                 model = work.coverUrl,
-                contentDescription = null,
+                contentDescription = work.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .width(48.dp)
-                    .height(68.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .fillMaxWidth()
+                    .height(coverHeight)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
-            Column(Modifier.weight(1f)) {
-                Text(work.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
+            ) {
                 Text(
-                    listOfNotNull(
-                        kindOf(work.originalLanguage),
-                        "${work.chapters.size} ${if (work.chapters.size == 1) "capítulo" else "capítulos"}",
-                        formatSize(work.bytes),
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (compact) "${work.chapters.size}" else "${work.chapters.size} cap.",
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 1.dp),
                 )
             }
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = if (expanded) "Ocultar capítulos" else "Ver capítulos",
-            )
         }
-        if (expanded) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            ) {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    work.chapters.forEach { chapter ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { onRead(chapter.chapterId) }
-                                .padding(start = 12.dp, end = 0.dp),
-                        ) {
-                            Text(
-                                chapterLabel(chapter),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                formatSize(chapter.bytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            IconButton(onClick = { onDelete(listOf(chapter.chapterId)) }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Borrar", modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                        TextButton(onClick = onOpenManga) { Text("Abrir ficha") }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { confirm = true }) {
-                            Text("Borrar todo", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("¿Borrar las descargas de ${work.title}?") },
-            text = { Text("Se liberarán ${formatSize(work.bytes)}.") },
-            confirmButton = {
-                TextButton(onClick = { confirm = false; onDelete(work.chapters.map { it.chapterId }) }) { Text("Borrar") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        Text(
+            work.title,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            minLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            formatSize(work.bytes),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        // El progreso en su propia línea (en 3 columnas no cabía junto al tamaño); en 4, solo el capítulo.
+        Text(
+            if (compact) work.progress?.chapterNumber?.let { "Cap. $it" } ?: "Sin empezar" else work.progressText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (work.progress != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
+
+internal const val DOWNLOADED_WORK_TAG = "downloaded-work"
 
 private fun chapterLabel(item: DownloadEntity): String = buildString {
     append(item.chapterNumber?.let { "Cap. $it" } ?: "Oneshot")

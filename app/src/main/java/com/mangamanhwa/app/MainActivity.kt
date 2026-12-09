@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -99,7 +100,8 @@ import kotlinx.serialization.Serializable
 @Serializable object SettingsRoute
 @Serializable object ExtensionsRoute
 @Serializable object DownloadsRoute
-@Serializable data class DetailRoute(val mangaId: String)
+/** [downloaded]: se abre desde Descargas (empieza mostrando solo los capítulos descargados). */
+@Serializable data class DetailRoute(val mangaId: String, val downloaded: Boolean = false)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val advance: Boolean = false)
 
 private data class TopLevel(
@@ -281,8 +283,9 @@ private fun App() {
                         }.getOrNull()
                         LibraryViewModel(container.repository, container.settings, installedAt)
                     },
-                    downloadsViewModel = viewModel { DownloadsViewModel(container.downloads) },
+                    downloadsViewModel = viewModel { DownloadsViewModel(container.downloads, container.settings, container.repository) },
                     onOpenManga = { navController.navigate(DetailRoute(it)) },
+                    onOpenDownloaded = { navController.navigate(DetailRoute(it, downloaded = true)) },
                     onRead = { mangaId, chapterId, advance ->
                         navController.navigate(ReaderRoute(mangaId, chapterId, advance))
                     },
@@ -313,16 +316,17 @@ private fun App() {
             }
             composable<DownloadsRoute> {
                 DownloadsScreen(
-                    viewModel = viewModel { DownloadsViewModel(container.downloads) },
+                    viewModel = viewModel { DownloadsViewModel(container.downloads, container.settings, container.repository) },
                     onBack = { navController.popBackStack() },
-                    onOpenManga = { navController.navigate(DetailRoute(it)) },
-                    onRead = { mangaId, chapterId -> navController.navigate(ReaderRoute(mangaId, chapterId)) },
+                    onOpenWork = { navController.navigate(DetailRoute(it, downloaded = true)) },
                 )
             }
             composable<DetailRoute> { entry ->
                 val route = entry.toRoute<DetailRoute>()
                 DetailScreen(
-                    viewModel = viewModel { DetailViewModel(route.mangaId, container.repository, container.malSync) },
+                    viewModel = viewModel {
+                        DetailViewModel(route.mangaId, container.repository, container.malSync, container.settings, route.downloaded)
+                    },
                     onBack = { navController.popBackStack() },
                     onRead = { chapterId -> navController.navigate(ReaderRoute(route.mangaId, chapterId)) },
                     onReplace = { id ->
@@ -334,7 +338,10 @@ private fun App() {
                 val route = entry.toRoute<ReaderRoute>()
                 ReaderScreen(
                     viewModel = viewModel {
-                        ReaderViewModel(route.mangaId, route.chapterId, container.repository, container.settings, route.advance)
+                        ReaderViewModel(
+                            route.mangaId, route.chapterId, container.repository, container.settings, route.advance,
+                            createSavedStateHandle(),
+                        )
                     },
                     onBack = { navController.popBackStack() },
                 )

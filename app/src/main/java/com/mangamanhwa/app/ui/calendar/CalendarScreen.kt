@@ -46,10 +46,8 @@ import com.mangamanhwa.app.ui.components.MangaCoverCard
 import com.mangamanhwa.app.ui.components.MessageBox
 import com.mangamanhwa.app.ui.components.NewBadgeColor
 import com.mangamanhwa.app.ui.components.newBadgeText
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -68,17 +66,23 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
         .map { library -> build(library, LocalDate.now()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+    /** Búsqueda de capítulos nuevos en curso (la misma para toda la app: no se repite). */
+    val updateProgress: StateFlow<com.mangamanhwa.app.data.UpdateProgress?> = repository.updateProgress
 
     fun refresh() {
-        if (_refreshing.value) return
+        if (repository.updateProgress.value != null) return
         viewModelScope.launch {
-            _refreshing.value = true
-            runCatching { repository.checkUpdates() }
-            _refreshing.value = false
+            try {
+                repository.updateLibrary()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // El calendario se queda con lo guardado.
+            }
         }
     }
+
+    fun cancelUpdate() = repository.cancelLibraryUpdate()
 
     companion object {
         fun build(library: List<LibraryEntity>, today: LocalDate): CalendarState {
@@ -123,7 +127,7 @@ fun CalendarScreen(
     onOpenManga: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val updateProgress by viewModel.updateProgress.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val current = state ?: return
 
@@ -134,8 +138,12 @@ fun CalendarScreen(
 
     Column(Modifier.fillMaxSize()) {
         DayStrip(current, selected, onSelect = { selected = it })
+        updateProgress?.let { progress ->
+            com.mangamanhwa.app.ui.library.UpdateBanner(progress, viewModel::cancelUpdate)
+        }
         PullToRefreshBox(
-            isRefreshing = refreshing,
+            // El círculo se va al soltar: el avance se ve en la barra, que siempre termina.
+            isRefreshing = false,
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
         ) {

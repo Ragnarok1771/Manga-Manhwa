@@ -28,6 +28,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.SkipNext
@@ -76,6 +77,7 @@ import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.ReaderMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
@@ -91,14 +93,32 @@ fun ReaderScreen(
     // Peticiones de salto a una página concreta (desde la barra inferior).
     var jumpRequest by remember { mutableStateOf<Int?>(null) }
     var diagnose by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    val marks by viewModel.chapterMarks.collectAsStateWithLifecycle()
+    if (picker) {
+        val pickerContext = LocalContext.current
+        ChapterPickerSheet(
+            chapters = state.chapters,
+            current = state.chapter,
+            marks = marks,
+            online = remember { com.mangamanhwa.app.data.Network.isOnline(pickerContext) },
+            onPick = { picker = false; viewModel.openChapter(it.id) },
+            onDismiss = { picker = false },
+        )
+    }
     if (diagnose) {
         val page = state.currentPage
         val url = state.pages.getOrNull(page)
         val screenWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+        val host = url?.let { u ->
+            // Solo la web (sin la dirección completa, que puede llevar claves de acceso).
+            if (u.startsWith("http")) u.toUri().host else u.toUri().getQueryParameter("u")?.toUri()?.host
+        }
+        val failure = PageErrors.diagnosis(viewModel.pageRetry[page])
         val text = PageLayout.diagnosis(
-            state.sourceName, state.chapter?.displayName, page, state.pages.size, url?.let { viewModel.pageInfo[it] },
-            url?.takeIf { it.startsWith("http") }?.toUri()?.host, screenWidth,
-        )
+            state.sourceName, state.chapter?.displayName, page, state.pages.size,
+            url?.let { viewModel.pageInfo[it] }.takeIf { failure == null }, host, screenWidth,
+        ).let { if (failure != null) it.replace("Esta página aún no se ha cargado en el modo vertical.", failure) else it }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { diagnose = false },
@@ -170,6 +190,10 @@ fun ReaderScreen(
                     ReaderMode.VERTICAL -> VerticalReader(
                         state = state,
                         pageInfo = viewModel.pageInfo,
+                        pageRetry = viewModel.pageRetry,
+                        onPageFailed = viewModel::onPageFailed,
+                        onPageLoaded = viewModel::onPageLoaded,
+                        onRetryPage = viewModel::retryPage,
                         jumpRequest = jumpRequest,
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = viewModel::onPageChanged,
@@ -177,6 +201,10 @@ fun ReaderScreen(
                     )
                     else -> PagedReader(
                         state = state,
+                        pageRetry = viewModel.pageRetry,
+                        onPageFailed = viewModel::onPageFailed,
+                        onPageLoaded = viewModel::onPageLoaded,
+                        onRetryPage = viewModel::retryPage,
                         rightToLeft = state.mode != ReaderMode.PAGED_LTR,
                         jumpRequest = jumpRequest,
                         onJumpHandled = { jumpRequest = null },
@@ -199,6 +227,7 @@ fun ReaderScreen(
                     onHide = { overlay = false },
                     onModeChange = viewModel::setMode,
                     onDiagnose = { diagnose = true },
+                    onChapters = { picker = true }.takeIf { state.chapters.isNotEmpty() },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
                 if (!state.loading && state.pages.isNotEmpty()) {
@@ -218,6 +247,10 @@ fun ReaderScreen(
 @Composable
 private fun PagedReader(
     state: ReaderState,
+    pageRetry: Map<Int, PageRetry>,
+    onPageFailed: (Int, Throwable?) -> Unit,
+    onPageLoaded: (Int) -> Unit,
+    onRetryPage: (Int) -> Unit,
     rightToLeft: Boolean,
     jumpRequest: Int?,
     onJumpHandled: () -> Unit,
@@ -245,11 +278,38 @@ private fun PagedReader(
             beyondViewportPageCount = 2,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
+            val retry = pageRetry[page]
+            val token = retry?.token ?: 0
+            val url = state.pages[page]
+            val context = LocalContext.current
+            var failed by remember(url, token) { mutableStateOf(false) }
+            // La misma petición que antes, pero sabiendo si falló (para ofrecer Reintentar); al reintentar
+            // no se usa la caché (podía tener una copia rota).
+            val model = remember(url, token) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .apply {
+                        if (token > 0) {
+                            memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                            diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                        }
+                    }
+                    .listener(
+                        onError = { _, result -> failed = true; onPageFailed(page, result.throwable) },
+                        onSuccess = { _, _ -> onPageLoaded(page) },
+                    )
+                    .build()
+            }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 // Se ve mientras carga la imagen (que se dibuja encima al llegar).
-                CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
+                if (!failed) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
+                        retry?.working?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp)) }
+                    }
+                }
                 ZoomableAsyncImage(
-                    model = state.pages[page],
+                    model = model,
                     contentDescription = "Página ${page + 1}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
@@ -268,6 +328,7 @@ private fun PagedReader(
                         }
                     },
                 )
+                if (failed) PageFailedBox(page, retry, onRetry = { onRetryPage(page) })
             }
         }
     }
@@ -278,22 +339,45 @@ private fun VerticalReader(
     state: ReaderState,
     jumpRequest: Int?,
     onJumpHandled: () -> Unit,
-    onPageChanged: (Int) -> Unit,
+    onPageChanged: (Int, Int) -> Unit,
     onTap: () -> Unit,
     pageInfo: MutableMap<String, PageInfo>,
+    pageRetry: Map<Int, PageRetry>,
+    onPageFailed: (Int, Throwable?) -> Unit,
+    onPageLoaded: (Int) -> Unit,
+    onRetryPage: (Int) -> Unit,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.startPage)
     val widthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
 
+    // Volver a la posición dentro de la página (una página de manhwa puede medir varias pantallas):
+    // cuando se conoce su alto real, si el usuario aún no se ha movido.
+    LaunchedEffect(Unit) {
+        val offset = state.startOffset
+        val url = state.pages.getOrNull(state.startPage) ?: return@LaunchedEffect
+        if (offset <= 0) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(RESTORE_WAIT_MS) {
+            snapshotFlow { pageInfo[url] }.first { it != null }
+            androidx.compose.runtime.withFrameNanos { }
+            val untouched = listState.firstVisibleItemIndex == state.startPage && listState.firstVisibleItemScrollOffset == 0
+            val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.startPage }?.size
+            if (untouched && size != null && size > 0) listState.scrollToItem(state.startPage, size * offset / 1000)
+        }
+    }
+
     LaunchedEffect(listState) {
         snapshotFlow {
+            val first = listState.firstVisibleItemIndex.coerceAtMost(state.pages.lastIndex)
+            val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
+            // Posición dentro de la página en pasos de 1 % (no hace falta más precisión).
+            val offset = if (size > 0) (listState.firstVisibleItemScrollOffset * 100 / size).coerceIn(0, 99) * 10 else 0
             // Si ya no se puede bajar más, se ha llegado al final del capítulo.
             if (!listState.canScrollForward && listState.layoutInfo.totalItemsCount > 0) {
-                state.pages.lastIndex
+                state.pages.lastIndex to (if (first == state.pages.lastIndex) offset else 0)
             } else {
-                listState.firstVisibleItemIndex.coerceAtMost(state.pages.lastIndex)
+                first to offset
             }
-        }.distinctUntilChanged().collect(onPageChanged)
+        }.distinctUntilChanged().collect { (page, offset) -> onPageChanged(page, offset) }
     }
     LaunchedEffect(jumpRequest) {
         jumpRequest?.let { listState.scrollToItem(it); onJumpHandled() }
@@ -305,8 +389,19 @@ private fun VerticalReader(
             .fillMaxSize()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap() },
     ) {
-        itemsIndexed(state.pages, key = { index, url -> "$index-$url" }) { index, url ->
-            VerticalPage(url, index, widthPx, pageInfo[url]) { pageInfo[url] = it }
+        // Clave por posición: si una página recibe una dirección nueva al reintentar, la lista no se mueve.
+        itemsIndexed(state.pages, key = { index, _ -> index }) { index, url ->
+            VerticalPage(
+                url = url,
+                index = index,
+                widthPx = widthPx,
+                info = pageInfo[url],
+                onInfo = { pageInfo[url] = it },
+                retry = pageRetry[index],
+                onFailed = { onPageFailed(index, it) },
+                onLoaded = { onPageLoaded(index) },
+                onRetry = { onRetryPage(index) },
+            )
         }
         // Hueco final para que la última página no quede tapada por la barra inferior.
         item { Spacer(Modifier.height(160.dp)) }
@@ -323,6 +418,7 @@ private fun TopOverlay(
     onHide: () -> Unit,
     onModeChange: (ReaderMode) -> Unit,
     onDiagnose: () -> Unit,
+    onChapters: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -346,6 +442,11 @@ private fun TopOverlay(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (onChapters != null) {
+            IconButton(onClick = onChapters) {
+                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Capítulos", tint = Color.White)
+            }
         }
         // Esconde las dos barras: solo queda el manga en pantalla (tocar el centro las vuelve a mostrar).
         IconButton(onClick = onHide) {
@@ -463,6 +564,9 @@ private fun ImmersiveMode(showSystemBars: Boolean) {
         }
     }
 }
+
+/** Cuánto esperar a que cargue la página para volver a la posición dentro de ella. */
+private const val RESTORE_WAIT_MS = 15_000L
 
 /** Páginas que se descargan por adelantado mientras se lee. */
 private const val PREFETCH_AHEAD = 6

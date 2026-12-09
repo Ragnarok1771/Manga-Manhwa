@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.ReadingStatus
@@ -96,6 +98,8 @@ fun LibraryScreen(
     onOpenManga: (String) -> Unit,
     /** Abre el lector; advance = si ese capítulo ya está leído, pasar al siguiente. */
     onRead: (mangaId: String, chapterId: String, advance: Boolean) -> Unit,
+    /** Abre la ficha de una obra con solo sus capítulos descargados (desde la pestaña Descargas). */
+    onOpenDownloaded: (String) -> Unit = onOpenManga,
 ) {
     val pagerState = rememberPagerState { TABS.size }
     val scope = rememberCoroutineScope()
@@ -114,11 +118,7 @@ fun LibraryScreen(
             when (page) {
                 0 -> LibraryTab(viewModel, onOpenManga, onRead)
                 1 -> HistoryTab(viewModel, onOpenManga, onRead)
-                2 -> DownloadsContent(
-                    downloadsViewModel,
-                    onOpenManga,
-                    onRead = { mangaId, chapterId -> onRead(mangaId, chapterId, false) },
-                )
+                2 -> DownloadsContent(downloadsViewModel, onOpenDownloaded)
                 else -> StatsTab(viewModel)
             }
         }
@@ -138,7 +138,9 @@ private fun LibraryTab(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val updateProgress by viewModel.updateProgress.collectAsStateWithLifecycle()
+    val updateMessage by viewModel.updateMessage.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val layout by viewModel.layout.collectAsStateWithLifecycle()
     val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
     val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
@@ -149,8 +151,9 @@ private fun LibraryTab(
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = viewModel::refresh,
+            // El círculo se va al soltar: el avance se ve en la barra de abajo, que siempre termina.
+            isRefreshing = false,
+            onRefresh = { viewModel.refresh(com.mangamanhwa.app.data.Network.isOnline(context)) },
             modifier = Modifier.fillMaxSize(),
         ) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -250,6 +253,17 @@ private fun LibraryTab(
         }
 
         val current = selection
+        val progress = updateProgress
+        if (current == null && progress != null) {
+            UpdateBanner(progress, viewModel::cancelUpdate, Modifier.align(Alignment.BottomCenter))
+        }
+        if (current == null && progress == null && updateMessage != null) {
+            androidx.compose.runtime.LaunchedEffect(updateMessage) {
+                kotlinx.coroutines.delay(5_000)
+                viewModel.messageShown()
+            }
+            UpdateMessage(updateMessage!!, viewModel::messageShown, Modifier.align(Alignment.BottomCenter))
+        }
         if (current != null) {
             SelectionBar(
                 count = current.size,
@@ -479,15 +493,13 @@ internal fun LibraryCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            val pills = PillSize.forColumns(layout.columns)
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(if (pills == PillSize.REGULAR) 4.dp else 3.dp),
+                // Hasta el borde derecho como mucho: ninguna etiqueta se sale de la portada.
+                modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(if (pills == PillSize.REGULAR) 6.dp else 4.dp),
             ) {
-                format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
-                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
-                if (item.withoutSource) {
-                    Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                }
+                CardPills(format, entry.newCount, item.withoutSource, PillSize.forColumns(layout.columns))
             }
             if (selected != null) {
                 Box(
@@ -581,7 +593,7 @@ private fun libraryFormat(
 
 /** Elegir cómo se ve la biblioteca sin ir a Ajustes. */
 @Composable
-private fun LayoutPicker(layout: com.mangamanhwa.app.data.LibraryLayout, onChange: (com.mangamanhwa.app.data.LibraryLayout) -> Unit) {
+internal fun LayoutPicker(layout: com.mangamanhwa.app.data.LibraryLayout, onChange: (com.mangamanhwa.app.data.LibraryLayout) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
@@ -785,18 +797,82 @@ private fun SelectionBar(
 }
 
 @Composable
-internal fun Pill(text: String, background: Color, content: Color) {
-    Surface(color = background, shape = RoundedCornerShape(6.dp), shadowElevation = 2.dp) {
-        Text(
+internal fun Pill(text: String, background: Color, content: Color, size: PillSize = PillSize.REGULAR) {
+    Surface(
+        color = background,
+        shape = RoundedCornerShape(if (size == PillSize.REGULAR) 6.dp else 5.dp),
+        shadowElevation = 2.dp,
+        modifier = Modifier.testTag(PILL_TAG),
+    ) {
+        // Si no cabe (columnas estrechas o letra grande del sistema), la letra se reduce en vez de cortarse.
+        androidx.compose.foundation.text.BasicText(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = content,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                color = content,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize * size.scale,
+            ),
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            softWrap = false,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                minFontSize = 7.sp,
+                maxFontSize = MaterialTheme.typography.labelSmall.fontSize * size.scale,
+                stepSize = 0.5.sp,
+            ),
+            modifier = Modifier.padding(horizontal = size.horizontal, vertical = size.vertical),
         )
     }
 }
+
+/** Tamaño de las etiquetas sobre la portada según el ancho de la tarjeta. */
+internal enum class PillSize(val scale: Float, val horizontal: androidx.compose.ui.unit.Dp, val vertical: androidx.compose.ui.unit.Dp) {
+    REGULAR(1f, 6.dp, 2.dp),
+    COMPACT(0.92f, 5.dp, 1.dp),
+    TINY(0.85f, 4.dp, 1.dp),
+    ;
+
+    companion object {
+        fun forColumns(columns: Int) = when {
+            columns >= 4 -> TINY
+            columns == 3 -> COMPACT
+            else -> REGULAR
+        }
+    }
+}
+
+/** Texto de cada etiqueta: con 4 columnas, las largas se abrevian ("+12" en vez de "NUEVO · 12"). */
+internal object PillText {
+    fun new(count: Int, size: PillSize): String? = when {
+        count <= 0 -> null
+        size == PillSize.TINY && count > 1 -> "+$count"
+        else -> newBadgeText(count)
+    }
+}
+
+/** Etiquetas de formato, capítulos nuevos y "sin fuente" de una tarjeta de la cuadrícula. */
+@Composable
+private fun CardPills(format: String?, newCount: Int, withoutSource: Boolean, size: PillSize) {
+    format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, size) }
+    PillText.new(newCount, size)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor), size) }
+    if (withoutSource) {
+        val background = MaterialTheme.colorScheme.errorContainer
+        val content = MaterialTheme.colorScheme.onErrorContainer
+        // Con 4 columnas no caben tres etiquetas de texto en la portada: "Sin fuente" pasa a icono.
+        if (size == PillSize.TINY) IconPill(Icons.Filled.LinkOff, "Sin fuente", background, content) else Pill("SIN FUENTE", background, content, size)
+    }
+}
+
+@Composable
+private fun IconPill(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, background: Color, content: Color) {
+    Surface(color = background, shape = RoundedCornerShape(5.dp), shadowElevation = 2.dp, modifier = Modifier.testTag(PILL_TAG)) {
+        // Del alto de la letra de las demás etiquetas, para que crezca igual con la letra grande del sistema.
+        val side = with(androidx.compose.ui.platform.LocalDensity.current) { (MaterialTheme.typography.labelSmall.lineHeight * PillSize.TINY.scale).toDp() }
+        Icon(icon, contentDescription = description, tint = content, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp).size(side))
+    }
+}
+
+/** Para las pruebas de las etiquetas. */
+internal const val PILL_TAG = "card-pill"
 
 /** Proporción de las portadas (ancho / alto). */
 private const val COVER_RATIO = 0.7f
@@ -816,3 +892,51 @@ private const val TITLE_LINES = 2
 /** Para las pruebas de alineación de las tarjetas. */
 internal const val CARD_ACTION_TAG = "card-action"
 internal const val CARD_STATUS_TAG = "card-status"
+
+/** Barra de la búsqueda de capítulos nuevos: cuántas obras lleva, cuántas fallaron y Cancelar. */
+@Composable
+internal fun UpdateBanner(progress: com.mangamanhwa.app.data.UpdateProgress, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Surface(
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier.padding(12.dp).fillMaxWidth().testTag(UPDATE_BANNER_TAG),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Buscando capítulos nuevos", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        buildString {
+                            append("${progress.done} de ${progress.total} obras")
+                            if (progress.found > 0) append(" · ${progress.found} con novedades")
+                            if (progress.failed > 0) append(" · ${progress.failed} sin respuesta")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = onCancel) { Text("Cancelar") }
+            }
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { if (progress.total > 0) progress.done.toFloat() / progress.total else 0f },
+                modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+            )
+        }
+    }
+}
+
+/** Resumen de la última búsqueda (se va solo a los pocos segundos o al tocarlo). */
+@Composable
+private fun UpdateMessage(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Surface(
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.padding(12.dp).fillMaxWidth().clickable(onClick = onDismiss),
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
+    }
+}
+
+internal const val UPDATE_BANNER_TAG = "update-banner"

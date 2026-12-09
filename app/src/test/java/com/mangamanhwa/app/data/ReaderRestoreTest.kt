@@ -1,0 +1,259 @@
+package com.mangamanhwa.app.data
+
+import android.os.Looper
+import androidx.lifecycle.SavedStateHandle
+import androidx.room.Room
+import com.mangamanhwa.app.data.extensions.ExtensionCatalog
+import com.mangamanhwa.app.data.extensions.ExtensionManager
+import com.mangamanhwa.app.data.extensions.ExtensionRepoClient
+import com.mangamanhwa.app.data.local.AppDatabase
+import com.mangamanhwa.app.data.remote.MangaDexApi
+import com.mangamanhwa.app.ui.reader.PageErrors
+import com.mangamanhwa.app.ui.reader.PageFailureKind
+import com.mangamanhwa.app.ui.reader.PageRetry
+import com.mangamanhwa.app.ui.reader.ReaderViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * Etapa B.1 §2: el lector vuelve al capítulo y la posición por los que se iba aunque Android cierre la
+ * app en segundo plano (se simula reconstruyendo el ViewModel con el estado que Android guarda), no al
+ * capítulo con el que se abrió; abrir un capítulo o saltar a su final no lo da por leído.
+ */
+@RunWith(RobolectricTestRunner::class)
+class ReaderRestoreTest {
+    private val context = RuntimeEnvironment.getApplication()
+    private val json = Json { ignoreUnknownKeys = true }
+    private lateinit var db: AppDatabase
+    private lateinit var repository: MangaRepository
+    private lateinit var settings: SettingsRepository
+    private val opened = mutableListOf<ReaderViewModel>()
+    private val atHome = java.util.concurrent.atomic.AtomicInteger()
+
+    /** MangaDex simulado: una obra con 5 capítulos de 4 páginas. */
+    private val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val url = chain.request().url
+        val path = url.encodedPath
+        val body = when {
+            path.startsWith("/at-home/server/") -> {
+                val chapter = url.pathSegments.last()
+                // Cada consulta da direcciones nuevas (como los enlaces que caducan).
+                val hash = "$chapter-${atHome.incrementAndGet()}"
+                """{"baseUrl":"https://img.test","chapter":{"hash":"$hash","data":["1.jpg","2.jpg","3.jpg","4.jpg"]}}"""
+            }
+            path.endsWith("/feed") -> {
+                val items = (1..5).joinToString(",") { n ->
+                    """{"id":"c$n","attributes":{"chapter":"$n","translatedLanguage":"es","pages":4}}"""
+                }
+                """{"data":[$items],"total":5}"""
+            }
+            path.startsWith("/manga/") ->
+                """{"data":{"id":"md1","attributes":{"title":{"es":"Player"},"originalLanguage":"ko"}}}"""
+            else -> "{}"
+        }
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(body.toResponseBody("application/json".toMediaType())).build()
+    }.build()
+
+    @Before fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val manager = ExtensionManager(context, ExtensionRepoClient(client, json), client).also { it.start() }
+        runBlocking { withTimeout(20_000) { manager.ready.first { it } } }
+        repository = MangaRepository(MangaDexApi(client, json), db, ExtensionCatalog(manager))
+        settings = SettingsRepository(context)
+    }
+
+    @After fun tearDown() {
+        opened.forEach { it.viewModelStore() }
+        db.close()
+    }
+
+    private fun ReaderViewModel.viewModelStore() = runCatching {
+        // onCleared es protegido: se cierra como lo haría Android.
+        val store = androidx.lifecycle.ViewModelStore()
+        store.put("reader", this)
+        store.clear()
+    }
+
+    private fun reader(chapter: String, saved: SavedStateHandle = SavedStateHandle()) =
+        ReaderViewModel("md1", chapter, repository, settings, advanceIfRead = false, saved = saved).also { opened += it }
+
+    /** Deja correr el hilo principal (donde trabaja el ViewModel) hasta que se cumpla [done]. */
+    private fun waitFor(what: String, done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 15_000
+        while (!done()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            check(System.currentTimeMillis() < until) { "No llegó: $what" }
+            Thread.sleep(10)
+        }
+    }
+
+    private fun ReaderViewModel.awaitChapter(id: String) =
+        waitFor("capítulo $id") { state.value.chapter?.id == id && !state.value.loading }
+
+    /** Lo que Android guardaría al pasar la app a segundo plano (solo tipos que caben en un Bundle). */
+    private fun SavedStateHandle.afterProcessDeath(): SavedStateHandle =
+        SavedStateHandle(keys().associateWith { get<Any>(it) })
+
+    @Test fun restoredReaderReopensTheChapterBeingReadNotTheOriginalOne() {
+        val handle = SavedStateHandle()
+        val first = reader("c1", handle)
+        first.awaitChapter("c1")
+        waitFor("progreso del 1") { runBlocking { repository.progress("c1") } != null }
+        // Se avanza hasta el capítulo 3, página 3, a mitad de la página.
+        first.openChapter("c3")
+        first.awaitChapter("c3")
+        first.onPageChanged(2, 500)
+        assertEquals(2, first.state.value.currentPage)
+
+        // Android cierra la app: el argumento de navegación sigue siendo el capítulo 1.
+        val again = reader("c1", handle.afterProcessDeath())
+        again.awaitChapter("c3")
+        assertEquals(2, again.state.value.startPage)
+        assertEquals(500, again.state.value.startOffset)
+        // Volver no reescribe el progreso del capítulo 1 (Continuar seguiría en el 3).
+        waitFor("progreso del 3") { runBlocking { repository.progress("c3") } != null }
+        val c1 = runBlocking { repository.progress("c1") }!!
+        val c3 = runBlocking { repository.progress("c3") }!!
+        assertTrue(c3.updatedAt >= c1.updatedAt)
+    }
+
+    @Test fun freshNavigationStillOpensTheChapterTheUserChose() {
+        val handle = SavedStateHandle()
+        val first = reader("c3", handle)
+        first.awaitChapter("c3")
+        // El usuario vuelve a la ficha y abre a mano un capítulo anterior: es una navegación nueva.
+        val manual = reader("c1")
+        manual.awaitChapter("c1")
+        assertEquals(0, manual.state.value.startPage)
+    }
+
+    @Test fun pagePositionIsSavedAndReused() {
+        val first = reader("c2")
+        first.awaitChapter("c2")
+        first.onPageChanged(1, 300)
+        first.onPause() // al salir se guarda al momento
+        waitFor("página guardada") { runBlocking { repository.progress("c2") }?.lastPage == 1 }
+        assertEquals(300, runBlocking { repository.progress("c2") }!!.pageOffset)
+
+        // Abrirlo otra vez (sin estado de Android: p. ej. tras cerrar la app) sigue en esa página.
+        val again = reader("c2")
+        again.awaitChapter("c2")
+        assertEquals(1, again.state.value.startPage)
+        assertEquals(300, again.state.value.startOffset)
+    }
+
+    @Test fun jumpingStraightToTheEndDoesNotMarkTheChapterRead() {
+        val r = reader("c4")
+        r.awaitChapter("c4")
+        r.onPageChanged(3)
+        waitFor("posición guardada") { runBlocking { repository.progress("c4") }?.lastPage == 3 }
+        Thread.sleep(300)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(runBlocking { repository.progress("c4") }!!.completed)
+        assertEquals(0, runBlocking { db.statsDao().observeCompletedChapters().first() })
+    }
+
+    @Test fun minimumReadingTimeDependsOnPages() {
+        assertEquals(5_000L, ReaderViewModel.minReadMillis(1))
+        assertEquals(14_000L, ReaderViewModel.minReadMillis(20))
+        assertEquals(30_000L, ReaderViewModel.minReadMillis(200))
+    }
+
+    @Test fun completedChapterStaysCompletedWhenReread() = runBlocking {
+        val chapter = Chapter("c5", "md1", "5", null, null, "es", emptyList(), 4, null)
+        repository.saveProgress(chapter, 3, 4)
+        assertTrue(repository.progress("c5")!!.completed)
+        // Releer desde el principio no lo desmarca ni reduce lo leído.
+        repository.saveProgress(chapter, 0, 4, canComplete = false)
+        assertTrue(repository.progress("c5")!!.completed)
+        assertEquals(0, repository.progress("c5")!!.lastPage)
+    }
+
+    /** Releer un capítulo ya leído: al volver se sigue por donde se iba y "Continuar" no salta al siguiente. */
+    @Test fun aRereadResumesWhereItWasLeft() {
+        val chapter = Chapter("c2", "md1", "2", null, null, "es", emptyList(), 4, null)
+        runBlocking {
+            repository.saveProgress(chapter, 3, 4)
+            repository.saveProgress(chapter, 1, 4, pageOffset = 300, canComplete = false)
+        }
+        val continued = ReaderViewModel("md1", "c2", repository, settings, advanceIfRead = true, saved = SavedStateHandle()).also { opened += it }
+        continued.awaitChapter("c2")
+        assertEquals(1, continued.state.value.startPage)
+        assertEquals(300, continued.state.value.startOffset)
+        assertTrue(runBlocking { repository.progress("c2") }!!.completed)
+        // Leído hasta el final (sin relectura a medias): "Continuar" abre el siguiente, desde el principio.
+        runBlocking { repository.saveProgress(chapter, 3, 4) }
+        val next = ReaderViewModel("md1", "c2", repository, settings, advanceIfRead = true, saved = SavedStateHandle()).also { opened += it }
+        next.awaitChapter("c3")
+        assertEquals(0, next.state.value.startPage)
+    }
+
+    @Test fun retryingAPageEscalatesAndNeverLoops() {
+        val r = reader("c2")
+        r.awaitChapter("c2")
+        val before = r.state.value.pages
+        val consultas = atHome.get()
+        // Falla la página 3 por un error de conexión cualquiera.
+        r.onPageFailed(2, java.io.IOException("reset"))
+        assertEquals(PageFailureKind.UNKNOWN, r.pageRetry[2]!!.failure!!.kind)
+
+        // Primer intento: solo se vuelve a pedir la imagen (sin caché); no se consulta a la fuente.
+        r.retryPage(2)
+        waitFor("primer intento") { r.pageRetry[2]?.token == 1 }
+        assertEquals(consultas, atHome.get())
+        assertEquals(before, r.state.value.pages)
+        // Mientras se intenta, otro toque no lanza otro intento.
+        r.retryPage(2)
+        assertEquals(1, r.pageRetry[2]!!.attempts)
+
+        // Sigue fallando: el segundo intento vuelve a consultar el capítulo y cambia solo esa página.
+        r.onPageFailed(2, java.io.IOException("reset"))
+        r.retryPage(2)
+        waitFor("segundo intento") { r.pageRetry[2]?.token == 2 }
+        assertEquals(consultas + 1, atHome.get())
+        val after = r.state.value.pages
+        assertTrue(after[2] != before[2])
+        assertEquals(before.filterIndexed { i, _ -> i != 2 }, after.filterIndexed { i, _ -> i != 2 })
+        assertEquals("La fuente dio una dirección nueva para esta página.", r.pageRetry[2]!!.note)
+
+        // Carga bien: desaparece el aviso.
+        r.onPageLoaded(2)
+        assertEquals(null, r.pageRetry[2])
+    }
+
+    @Test fun pageErrorsAreExplained() {
+        assertEquals(PageFailureKind.NOT_FOUND, PageErrors.describe(java.io.IOException("HTTP error 404")).kind)
+        assertEquals(PageFailureKind.FORBIDDEN, PageErrors.describe(java.io.IOException("HTTP 403")).kind)
+        assertEquals(PageFailureKind.SERVER, PageErrors.describe(java.io.IOException("HTTP error 503")).kind)
+        assertEquals(PageFailureKind.OFFLINE, PageErrors.describe(java.net.UnknownHostException("x")).kind)
+        assertEquals(PageFailureKind.TIMEOUT, PageErrors.describe(java.net.SocketTimeoutException("t")).kind)
+        assertEquals(PageFailureKind.NOT_IMAGE, PageErrors.describe(java.io.IOException(PageErrors.NOT_IMAGE_MESSAGE)).kind)
+        assertEquals(PageFailureKind.DECODE, PageErrors.describe(IllegalStateException("Failed to decode")).kind)
+        assertEquals(PageFailureKind.LOCAL, PageErrors.describe(null, local = true).kind)
+        // Una dirección caducada se arregla consultando de nuevo el capítulo.
+        assertTrue(PageErrors.describe(java.io.IOException("HTTP error 404")).refreshHelps)
+        assertTrue(PageErrors.looksLikeText("  <!DOCTYPE html>".toByteArray()))
+        assertTrue(!PageErrors.looksLikeText(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1)))
+        // El diagnóstico no lleva direcciones.
+        val text = PageErrors.diagnosis(PageRetry(attempts = 2, failure = PageErrors.describe(java.io.IOException("HTTP error 404")), lastAction = "x"))!!
+        assertTrue(text, text.contains("HTTP 404") && text.contains("Reintentos: 2") && !text.contains("http"))
+    }
+}

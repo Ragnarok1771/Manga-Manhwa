@@ -13,6 +13,7 @@ import com.mangamanhwa.app.data.extensions.ExtensionCatalog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -31,7 +32,6 @@ import kotlinx.coroutines.sync.withLock
  */
 data class NewChapters(val mangaId: String, val title: String, val count: Int)
 
-private const val REQUEST_SPACING_MS = 300L
 
 /** Obras de extensiones que se completan cada vez que se abre la biblioteca (para no saturar las fuentes). */
 private const val BACKFILL_EXT_MAX = 25
@@ -257,8 +257,11 @@ class MangaRepository(
                 api.getChapters(mangaId)
             }
         } catch (e: java.io.IOException) {
-            // Sin internet se muestran los capítulos descargados (sin guardarlos en la caché).
-            return downloads?.downloadedChapters(mangaId)?.takeIf { it.isNotEmpty() } ?: throw e
+            // Sin internet se muestran los capítulos descargados (sin guardarlos en la caché): los de esta
+            // fuente o, si no hay, los de cualquier fuente de la obra.
+            return downloads?.downloadedChapters(mangaId)?.takeIf { it.isNotEmpty() }
+                ?: works.workIdOf(id)?.let { downloads?.downloadedChapters(it) }?.takeIf { it.isNotEmpty() }
+                ?: throw e
         }
         // Una lista vacía de una extensión no se recuerda: la próxima vez se vuelve a preguntar.
         return list.also { if (it.isNotEmpty() || !ExtIds.isExt(mangaId)) chapterCache[mangaId] = it }
@@ -733,57 +736,150 @@ class MangaRepository(
 
     // ---- Novedades y calendario ----
 
+    /** Si hay conexión (la app lo da con el estado de la red; las pruebas, siempre sí). */
+    @Volatile var isOnline: () -> Boolean = { true }
+
+    private val updateScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var fullUpdate: kotlinx.coroutines.Deferred<UpdateResult>? = null
+    private var updateWorkers: kotlinx.coroutines.Job? = null
+    private val _updateProgress = kotlinx.coroutines.flow.MutableStateFlow<UpdateProgress?>(null)
+
+    /** La búsqueda de capítulos nuevos de toda la biblioteca en curso (null = ninguna). */
+    val updateProgress: kotlinx.coroutines.flow.StateFlow<UpdateProgress?> = _updateProgress
+
     /**
-     * Revisa en MangaDex los capítulos recientes de las obras de la biblioteca (o solo de [ids]):
-     * cuenta los capítulos nuevos y estima el día de la semana en que suele actualizarse cada una.
+     * Revisa los capítulos de las obras de la biblioteca (o solo de [ids]) en su fuente activa: cuenta
+     * los capítulos nuevos y estima el día de la semana en que suele actualizarse cada una.
      * Devuelve las obras que tienen capítulos nuevos desde la revisión anterior.
      */
-    suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> {
+    suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> =
+        if (ids == null) updateLibrary().found else runUpdate(ids, publish = false).found
+
+    /**
+     * Busca capítulos nuevos en toda la biblioteca. Si ya hay una búsqueda en marcha (la de Inicio, la
+     * del aviso en segundo plano o un deslizamiento anterior), se espera a esa en vez de repetir las
+     * mismas peticiones.
+     */
+    suspend fun updateLibrary(): UpdateResult {
+        val job = synchronized(this) {
+            fullUpdate?.takeIf { it.isActive }
+                ?: updateScope.async { runUpdate(null, publish = true) }.also { fullUpdate = it }
+        }
+        return job.await()
+    }
+
+    /** Detiene la búsqueda en curso (lo ya revisado se queda guardado). */
+    fun cancelLibraryUpdate() {
+        updateWorkers?.cancel()
+    }
+
+    private suspend fun runUpdate(ids: List<String>?, publish: Boolean): UpdateResult = coroutineScope {
         // Las obras sin fuente no tienen capítulos que revisar.
         val entries = db.libraryDao().getAll().filter { (ids == null || it.mangaId in ids) && it.sourceId != null }
-        val found = mutableListOf<NewChapters>()
-        val now = java.time.Instant.now()
-        val zone = java.time.ZoneId.systemDefault()
-        for ((index, entry) in entries.withIndex()) {
-            if (index > 0) kotlinx.coroutines.delay(REQUEST_SPACING_MS) // respetar el límite de MangaDex
-            val source = entry.sourceId ?: continue
-            val chapters = runCatching {
-                if (ExtIds.isExt(source)) extensions.chapters(source) else api.getLatestChapters(source)
-            }.onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                // Se apunta el fallo: la ficha dice "Error de consulta" en vez de dar por buenos datos viejos.
-                markUpdateCheck(entry.mangaId, failed = true)
-            }.getOrNull() ?: continue
-            markUpdateCheck(entry.mangaId, failed = false)
-            val numbers = chapters.mapNotNull { it.numberValue }.distinct()
-            val latest = numbers.maxOrNull()
-            val schedule = UpdateSchedule.estimate(chapters, now, zone)
-            val lastAt = chapters.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt) }.maxOrNull()
-
-            // La primera revisión solo fija el punto de partida (no hay nada "nuevo" todavía).
-            val known = entry.knownChapter ?: latest
-            val newCount = if (known != null) numbers.count { it > known } else 0
-            val previousLatest = entry.latestChapter
-            // Si mientras tanto se cambió de fuente, estos capítulos ya no son los suyos.
-            val current = db.libraryDao().get(entry.mangaId)?.takeIf { it.sourceId == source } ?: continue
-            db.libraryDao().upsert(
-                current.copy(
-                    knownChapter = known,
-                    latestChapter = latest,
-                    newCount = newCount,
-                    updateDay = schedule.day?.value,
-                    updatePattern = schedule.pattern.name,
-                    lastChapterAt = lastAt?.toEpochMilli(),
-                    lastCheckedAt = System.currentTimeMillis(),
-                    updatedAt = if (newCount > current.newCount) System.currentTimeMillis() else current.updatedAt,
-                ),
-            )
-            if (latest != null && previousLatest != null && latest > previousLatest && newCount > 0) {
-                found += NewChapters(entry.mangaId, entry.title, newCount)
+        // Sin conexión no se pregunta a nadie: cada obra quedaría como "error de consulta" sin serlo.
+        if (!isOnline()) return@coroutineScope UpdateResult(total = entries.size, pending = entries.size, offline = true)
+        val found = java.util.Collections.synchronizedList(mutableListOf<NewChapters>())
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        val failed = java.util.concurrent.atomic.AtomicInteger()
+        fun report() {
+            if (publish) _updateProgress.value = UpdateProgress(done.get(), entries.size, failed.get(), found.size)
+        }
+        report()
+        // Por fuente: las obras de una misma web van de una en una (con una pausa entre ellas) y varias
+        // fuentes distintas a la vez. No se consulta ninguna otra extensión instalada.
+        val bySource = entries.groupBy { LibraryUpdate.sourceKey(it.sourceId!!) }.values.toList()
+        val gate = Semaphore(LibraryUpdate.PARALLEL_SOURCES)
+        val workers = launch {
+            bySource.map { group ->
+                launch {
+                    gate.withPermit {
+                        group.forEachIndexed { index, entry ->
+                            if (index > 0) kotlinx.coroutines.delay(LibraryUpdate.SPACING_MS)
+                            // Aparte, para que una petición que no atiende la cancelación (bloqueada en la red)
+                            // no retenga la búsqueda: pasado el tiempo se abandona y se sigue con la siguiente.
+                            val check = updateScope.async { checkEntry(entry) }
+                            val outcome = try {
+                                kotlinx.coroutines.withTimeoutOrNull(LibraryUpdate.perWorkMs) { check.await() }
+                            } finally {
+                                if (!check.isCompleted) check.cancel()
+                            }
+                            if (outcome == null) {
+                                markUpdateCheck(entry.mangaId, failed = true)
+                                failed.incrementAndGet()
+                            } else {
+                                if (!outcome.ok) failed.incrementAndGet()
+                                outcome.newChapters?.let { found += it }
+                            }
+                            done.incrementAndGet()
+                            report()
+                        }
+                    }
+                }
             }
         }
+        if (publish) updateWorkers = workers
+        val finished = kotlinx.coroutines.withTimeoutOrNull(LibraryUpdate.totalMs) { workers.join() } != null
+        if (!finished) workers.cancel()
+        val cancelled = finished && workers.isCancelled
+        if (publish) {
+            updateWorkers = null
+            _updateProgress.value = null
+        }
         if (ids == null) chapterCache.clear()
-        return found
+        UpdateResult(
+            found = found.toList(),
+            total = entries.size,
+            checked = done.get(),
+            failed = failed.get(),
+            pending = entries.size - done.get(),
+            cancelled = cancelled,
+            timedOut = !finished,
+        )
+    }
+
+    private class EntryOutcome(val ok: Boolean, val newChapters: NewChapters? = null)
+
+    /** Revisa una obra de la biblioteca en su fuente activa y guarda lo averiguado. */
+    private suspend fun checkEntry(entry: LibraryEntity): EntryOutcome {
+        val source = entry.sourceId ?: return EntryOutcome(ok = true)
+        val now = java.time.Instant.now()
+        val zone = java.time.ZoneId.systemDefault()
+        val chapters = try {
+            if (ExtIds.isExt(source)) extensions.chapters(source) else api.getLatestChapters(source)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Se apunta el fallo: la ficha dice "Error de consulta" en vez de dar por buenos datos viejos.
+            markUpdateCheck(entry.mangaId, failed = true)
+            return EntryOutcome(ok = false)
+        }
+        markUpdateCheck(entry.mangaId, failed = false)
+        val numbers = chapters.mapNotNull { it.numberValue }.distinct()
+        val latest = numbers.maxOrNull()
+        val schedule = UpdateSchedule.estimate(chapters, now, zone)
+        val lastAt = chapters.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt) }.maxOrNull()
+
+        // Si mientras tanto se cambió de fuente (o se quitó), estos capítulos ya no son los suyos. Se
+        // relee la entrada para no pisar el estado, el progreso o lo marcado como visto durante la búsqueda.
+        val current = db.libraryDao().get(entry.mangaId)?.takeIf { it.sourceId == source } ?: return EntryOutcome(ok = true)
+        // La primera revisión solo fija el punto de partida (no hay nada "nuevo" todavía).
+        val known = current.knownChapter ?: latest
+        val newCount = if (known != null) numbers.count { it > known } else 0
+        val previousLatest = current.latestChapter
+        db.libraryDao().upsert(
+            current.copy(
+                knownChapter = known,
+                latestChapter = latest,
+                newCount = newCount,
+                updateDay = schedule.day?.value,
+                updatePattern = schedule.pattern.name,
+                lastChapterAt = lastAt?.toEpochMilli(),
+                lastCheckedAt = System.currentTimeMillis(),
+                updatedAt = if (newCount > current.newCount) System.currentTimeMillis() else current.updatedAt,
+            ),
+        )
+        val isNew = latest != null && previousLatest != null && latest > previousLatest && newCount > 0
+        return EntryOutcome(ok = true, newChapters = if (isNew) NewChapters(entry.mangaId, entry.title, newCount) else null)
     }
 
     /** Apunta si la última revisión de capítulos de la fuente activa falló. */
@@ -824,10 +920,21 @@ class MangaRepository(
 
     suspend fun progress(chapterId: String): ChapterProgressEntity? = db.progressDao().get(chapterId)
 
-    /** [manga]: la obra que se está leyendo (para el historial y por si hay que añadirla a la biblioteca). */
-    suspend fun saveProgress(chapter: Chapter, page: Int, totalPages: Int, manga: Manga? = null) {
+    /**
+     * [manga]: la obra que se está leyendo (para el historial y por si hay que añadirla a la biblioteca).
+     * [pageOffset]: posición dentro de la página (milésimas de su alto). [canComplete]: false si se llegó
+     * al final demasiado rápido para haberlo leído (se guarda la posición, pero no cuenta como leído).
+     */
+    suspend fun saveProgress(
+        chapter: Chapter,
+        page: Int,
+        totalPages: Int,
+        manga: Manga? = null,
+        pageOffset: Int = 0,
+        canComplete: Boolean = true,
+    ) {
         val previous = db.progressDao().get(chapter.id)
-        val reachedEnd = totalPages > 0 && page >= totalPages - 1
+        val reachedEnd = canComplete && totalPages > 0 && page >= totalPages - 1
         val now = System.currentTimeMillis()
         val workId = workFor(chapter, manga)
         if (reachedEnd && db.statsDao().getRead(chapter.id) == null) {
@@ -843,6 +950,7 @@ class MangaRepository(
                 completed = reachedEnd || previous?.completed == true,
                 updatedAt = now,
                 sourceId = chapter.mangaId,
+                pageOffset = pageOffset.coerceIn(0, 999),
             ),
         )
         // Al leer, la obra pasa sola a "Leyendo": si no estaba en la biblioteca se añade, y si estaba

@@ -681,3 +681,244 @@ de fuentes consultadas): pasar de consultar 168 a 20 fuentes no es una mejora de
    En una página borrosa, menú → «Calidad de esta página».
 7. Explorar: bajar, abrir una ficha y volver: mismo sitio. Las portadas que faltaban deben aparecer.
 8. Biblioteca en 2, 3 y 4 columnas: botones y selectores alineados.
+
+# Etapa B.1 (v1.0.60)
+
+Evaluación de la v1.0.58 (9-12-2026): se aprueban los objetivos principales de la etapa B y se
+autoriza la etapa B.1. Por decisión del usuario se **adelantan a la B.1** el orden de capítulos, el
+botón para localizar el capítulo actual, el selector de capítulos dentro del lector y el rediseño de
+Descargas (estaban en «Aprobado para fases posteriores»). No se empieza la etapa C ni el documento
+maestro; tampoco la agrupación de duplicados, la comparación narrativa entre proveedores ni la
+recuperación de páginas desde otro proveedor (aprobada para la etapa C).
+
+Orden seguido (punto 15): lector → actualización de Biblioteca → progreso sin conexión → reintento de
+páginas → orden y localizar → selector del lector → Descargas → formatos → etiquetas → imágenes largas
+→ pruebas → documentación → publicación.
+
+Base de datos v12: una sola migración que **solo añade** una columna (`pageOffset`, la posición
+dentro de la página, 0 por defecto). No borra ni transforma nada; la copia previa a la actualización
+de la base de datos se sigue haciendo como siempre.
+
+## B1-1. Restaurar la posición del lector — crítico
+
+**Fallo**: al cambiar de app, bloquear el móvil o volver tras un rato, el lector volvía al capítulo con
+el que se había abierto o a la página anterior.
+
+**Causa**: cuando Android cierra la app en segundo plano y la vuelve a abrir, recrea la pantalla del
+lector con su argumento de navegación (el capítulo con el que se abrió, no el que se estaba leyendo).
+Además, al abrir un capítulo se volvía a guardar el progreso del capítulo anterior después del nuevo, y
+en el modo vertical no se guardaba la posición dentro de la página.
+
+**Cambio**: el lector guarda capítulo, página y posición dentro de la página en el estado que Android
+conserva aunque cierre la app (`SavedStateHandle`, solo memoria) y, al volver, abre eso en vez del
+argumento de navegación. En la base de datos se guarda con la escritura agrupada de siempre (1,5 s
+tras dejar de pasar páginas, y al salir), ahora con la posición dentro de la página. Abrir un
+capítulo guarda primero su posición, así que el anterior ya no la pisa. Se pueden seguir abriendo
+capítulos anteriores a mano. Al releer un capítulo ya leído se vuelve a donde se dejó la relectura, y
+«Continuar» no salta al siguiente mientras se relee; la relectura nunca desmarca lo leído ni baja el
+progreso de MyAnimeList.
+
+Un capítulo **no se da por leído** solo por abrirlo ni por llevarlo al final de golpe: hace falta haber
+estado leyéndolo un tiempo mínimo (0,7 s por página, entre 5 y 30 s; solo cuenta con la pantalla
+delante). Si se llega al final antes, se guarda la posición y se marca como leído en cuanto se cumple
+ese tiempo en la última página. Última posición, capítulos leídos e historial siguen separados.
+
+**Pruebas** (`ReaderRestoreTest`): reapertura tras cerrarse la app (se reconstruye el lector con el
+estado que guardaría Android), navegación nueva, posición guardada y reutilizada, saltar al final no
+lo marca, tiempo mínimo, lo leído sigue leído al releer, relectura a medias. `OfflineProgressTest`:
+lectura sin conexión.
+
+## B1-2. Actualizar la Biblioteca a mano — crítico
+
+**Fallo**: al deslizar para actualizar, la rueda podía quedarse girando sin fin.
+
+**Causa**: la rueda dependía de una revisión secuencial de toda la biblioteca sin límite de tiempo, con
+peticiones de red bloqueantes que no atendían la cancelación; una fuente colgada bloqueaba el resto.
+Inicio, el aviso en segundo plano y el deslizamiento podían lanzar revisiones repetidas a la vez.
+
+**Cambio**: una sola revisión compartida (si ya hay una en marcha, el resto espera a esa), con aviso de
+progreso («Buscando capítulos nuevos · N de M obras») y botón **Cancelar**. Cada obra tiene un tiempo
+máximo (45 s) y la revisión entera otro (10 min); una obra que no responde se apunta como fallida y se
+sigue. Por fuente: las obras de una misma web van de una en una con una pausa, y como mucho 4 fuentes a
+la vez; no se consulta ninguna otra extensión instalada. Siempre termina con un mensaje (sin novedades,
+N obras con capítulos nuevos, cuántas no respondieron, cancelada o tiempo agotado). Sin conexión avisa y
+no toca los datos guardados. La Biblioteca no cambia de posición. Lo ya revisado se guarda aunque se
+cancele.
+
+**Pruebas** (`LibraryUpdateTest`): fuente colgada, dos peticiones a la vez que comparten una revisión,
+cancelación, tiempo total agotado, el estado y lo marcado durante la revisión se conservan, biblioteca
+vacía.
+
+## B1-3. Progreso sin conexión y compartido entre Biblioteca y Descargas
+
+Lo leído sin conexión en un capítulo descargado mueve el progreso, el historial y «Continuar» de la
+misma obra en Biblioteca y Descargas (misma identidad), y MyAnimeList lo recibe en la siguiente
+sincronización con conexión, como cualquier otro cambio. Sin conexión, la ficha muestra los capítulos descargados de cualquier
+fuente de la obra.
+
+**Pruebas** (`OfflineProgressTest`): lectura sin red de una descarga, lista de capítulos sin red,
+progreso para MyAnimeList.
+
+## B1-4. Reintentar páginas
+
+**Fallo**: «Reintentar» en una página que no cargaba no hacía nada visible y la página seguía fallando.
+
+**Causa probable**: el cargador de imágenes de las extensiones leía siempre la copia guardada en la
+caché, también al reintentar, y guardaba como imagen lo que llegaba aunque fuera una página de error
+(HTML); el reintento volvía a leer la misma copia rota.
+
+**Cambio**: cada toque es una operación real con estado visible («Reintentando…», «Volviendo a consultar
+el capítulo…», «Cargando…») y el motivo en español (sin conexión, tiempo agotado, la imagen ya no está en
+esa dirección, acceso denegado, error del servidor, no es una imagen, imagen dañada…). El primer intento
+vuelve a pedir la imagen sin usar la caché; desde el segundo (o antes si el fallo apunta a una dirección
+caducada) se vuelve a pedir a la fuente la lista de páginas del capítulo (como mucho una vez cada 20 s)
+y se cambia solo la dirección de esa página. Nunca se reintenta solo: no hay bucles. La posición de
+lectura no se mueve. Lo que no es una imagen ya no se guarda en la caché. El diagnóstico de la página
+incluye proveedor, capítulo, página, tipo de error y reintentos, sin direcciones completas ni datos de
+acceso. Las páginas descargadas no consultan la red.
+
+**Pruebas** (`ReaderRestoreTest`): el reintento escala y no se repite solo; los errores se explican.
+
+## B1-5. Ordenar capítulos y localizar el actual (adelantado)
+
+En la cabecera de capítulos de **todas** las fichas: botón de orden (del 1 al último / del último al 1,
+recordado por obra) y botón para **ir al capítulo actual**, que desplaza la lista sin abrir el lector, lo
+centra y lo resalta un momento. Va al capítulo a medias; si el último leído está terminado, al
+siguiente; si no está en la lista (por ejemplo, con «Solo descargados»), lo dice. Lo leído en otra
+fuente o en MyAnimeList cuenta por número. «Continuar leyendo» sigue aparte. El orden es numérico y
+admite decimales (5.5), especiales sin número (al final), capítulos partidos y volúmenes.
+
+**Pruebas** (`ChapterOrderTest`, `B1ScreensTest`).
+
+## B1-6. Selector de capítulos en el lector (adelantado)
+
+Botón «Capítulos» en los controles del lector: lista con el actual resaltado, búsqueda por número
+(«10», «cap 10,5») o por nombre, marcas de leído y descargado, y sin conexión los no descargados salen
+atenuados como «No disponible sin conexión». Se mantienen «Anterior» y «Siguiente». Cambiar de
+capítulo guarda antes la posición.
+
+**Pruebas** (`ChapterOrderTest`, `B1ScreensTest`: con y sin conexión, búsqueda, elegir).
+
+## B1-7. Rediseño de Descargas (adelantado)
+
+Sin desplegable: lista por defecto y cuadrícula de 2, 3 o 4 columnas, independiente de la Biblioteca.
+Cada obra muestra portada, título, formato, capítulos descargados, progreso y tamaño. Pulsarla abre la
+**misma ficha** de la obra: sin conexión, solo con lo descargado; con conexión, empieza con «Solo
+descargados» y el filtro se quita para ver y descargar el resto. La ficha conserva Continuar, orden,
+localizar, estado, información y borrar uno o todos (con confirmación). Borrar descargas **nunca** borra
+progreso, historial, vínculos ni la obra de la Biblioteca. Sin conexión, si «Continuar» apunta a un
+capítulo no descargado, se avisa y se muestran los descargados.
+
+**Pruebas** (`DownloadsRedesignTest`): vista independiente, tocar abre la ficha, 2/3/4 columnas con
+capturas, texto de progreso, ficha con solo lo descargado en el orden elegido, Continuar sin conexión,
+borrar conserva progreso, historial y Biblioteca.
+
+## B1-8. Formatos incompatibles
+
+Se refuerza la clasificación por las **etiquetas explícitas** de cada obra: novelas («Novela ligera
+(LN)», «Web Novel», «Tipo: Novela», «Novela coreana», «Korean Novel»…) y cómics occidentales («Cómic
+occidental», «Novela gráfica», «OEL manga», «Global manga»…). Se mantienen las adaptaciones ilustradas:
+si la obra dice su tipo (Manhwa, «Tipo: Manhua», «Cómic coreano») o lleva un formato de cómic (Webtoon,
+a color) junto a «Novela», no se excluye; «Adaptación de novela», «Basado en una novela» o «Visual
+novel» no son novelas. Nunca por el nombre de la extensión, el idioma, la portada ni el país solo
+(«Western» sigue siendo un género). Las fuentes mixtas se filtran obra a obra; «Ocultar formato
+desconocido» sigue igual. No se borra nada del usuario. La clasificación no es perfecta: lo que la
+fuente no indica queda «Sin clasificar».
+
+**Pruebas** (`B1FormatsTest`).
+
+## B1-9. Contenido +18
+
+Se mantiene el modo Equilibrado (por defecto) y el Estricto. Comprobado que el difuminado provisional
+de las portadas solo dura mientras se comprueba la obra: en cuanto se consulta (aunque siga siendo
+desconocida) o la consulta falla, se ve con normalidad en el modo Equilibrado; el Estricto oculta las
+desconocidas. Sin clasificar por romance, ecchi ni gore; +18 no permite formatos incompatibles; sin
+consultas masivas (una consulta por obra, solo de las que se ven).
+
+**Pruebas** (`B1FormatsTest`).
+
+## B1-10. Etiquetas de las tarjetas de Biblioteca
+
+**Fallo**: con 4 columnas, «SIN FUENTE» o «NUEVO · 3» se cortaban en la portada.
+
+**Cambio**: las etiquetas se adaptan al ancho: tamaño normal con 2 columnas, compacto con 3 y pequeño
+con 4. Con 4 columnas, «NUEVO · 12» pasa a «+12» y «Sin fuente» a un icono (con su descripción para
+TalkBack). Si aun así no cabe (pantalla estrecha o letra grande del sistema), la letra se reduce en
+vez de cortarse. No cambia la alineación aprobada de las tarjetas.
+
+**Pruebas** (`LibraryCardsLayoutTest`): 2, 3 y 4 columnas, letra 100 %, 130 % y 200 %, pantalla
+estrecha (320 dp); comprueba que ninguna etiqueta se sale de su tarjeta ni se corta su texto.
+
+## B1-11. Imágenes de más de 16 384 px de alto
+
+**Antes**: la tira se decodificaba de una vez con el alto limitado a 16 384 px, así que una de 720×24 000
+se veía a 491 px de ancho.
+
+**Cambio**: si una tira, ajustada al ancho de la pantalla, pasa de 16 384 px, se decodifica **por
+partes** (`BitmapRegionDecoder`) directamente en los trozos de 4096 px que ya usaba el lector, con el
+**mismo límite de memoria** de antes (ancho de pantalla × 16 384 píxeles por página). Si cabe, no se
+reduce nada; si no, se reduce lo justo y en proporción (720×30 000 en una pantalla de 1080: 652 px de
+ancho en vez de 393). Nunca se amplía. Si el formato no lo admite (GIF) o falla, se usa la imagen de
+una vez como antes. Al desplazarse rápido se deja de decodificar entre trozos. El diagnóstico de
+calidad dice si se decodificó por partes y si se redujo.
+
+**Pruebas** (`LongImageTest`): cuándo hace falta, cálculo de tamaños y memoria, decodificación real
+por partes de una tira de 300×20 000 con los colores en su sitio, archivo que no es imagen, diagnóstico.
+
+## Estado de la etapa B.1
+
+| # | Punto | Estado |
+|---|---|---|
+| B1-1 | Restaurar el lector | Implementado. Probado automáticamente (recreación y cierre de la app simulados). **Pendiente de comprobación** en el móvil |
+| B1-2 | Actualizar la Biblioteca | Implementado. Probado automáticamente (fuente colgada, cancelación, tiempos). **Pendiente de comprobación** |
+| B1-3 | Progreso sin conexión | Implementado. Probado automáticamente. **Pendiente de comprobación** (modo avión) |
+| B1-4 | Reintentar páginas | Implementado. Probado automáticamente. **Pendiente de comprobación** con una página que falle de verdad |
+| B1-5 | Orden y localizar | Implementado. Probado automáticamente y Probado (simulado): capturas. **Pendiente de comprobación** |
+| B1-6 | Selector del lector | Implementado. Probado (simulado): capturas y toques. **Pendiente de comprobación** |
+| B1-7 | Descargas | Implementado. Probado automáticamente y Probado (simulado): capturas. **Pendiente de comprobación** |
+| B1-8 | Formatos | Implementado. Probado automáticamente. **Pendiente de comprobación** con las fuentes del usuario |
+| B1-9 | +18 | Comprobado el comportamiento. Probado automáticamente. **Pendiente de comprobación** |
+| B1-10 | Etiquetas | Implementado. Probado (simulado): Robolectric con capturas. **Pendiente de comprobación** |
+| B1-11 | Imágenes largas | Implementado. Probado automáticamente (decodificación real en Robolectric). **Pendiente de comprobación** con una tira muy larga |
+
+Regresiones: la batería completa, Lint sin errores y la compilación release con R8 (con la
+comprobación del ABI de extensiones) pasan en local. El resultado de la CI (compilación y sonda en el
+emulador) se anota abajo al publicar.
+
+## Riesgos y limitaciones de la etapa B.1
+
+- Si Android cierra la app justo en el segundo y medio tras pasar de página, la última página puede no
+  estar en la base de datos (sí en el estado que conserva Android al volver desde Recientes). Cerrar la
+  app a la fuerza desde Ajustes borra ese estado: entonces se vuelve a lo último guardado.
+- Un capítulo leído muy deprisa (menos de 0,7 s por página) no cuenta como leído hasta quedarse en la
+  última página el tiempo que falte; se puede marcar a mano en la ficha.
+- La actualización de Biblioteca sigue dependiendo de las fuentes: las que no responden en 45 s se
+  cuentan como «sin respuesta» y se reintentan en la siguiente revisión.
+- Reintentar no puede arreglar una página que la fuente ya no tiene; lo dice. La recuperación desde
+  otro proveedor es de la etapa C.
+- La clasificación de formatos depende de lo que diga cada fuente; lo que no indica queda «Sin
+  clasificar».
+- Las tiras enormes (más de ancho de pantalla × 16 384 píxeles) se siguen reduciendo, ahora mucho
+  menos. En el modo de páginas (no vertical) las imágenes largas se cargan como antes.
+- La primera vez que se carga una tira muy larga desde la red se decodifica dos veces (de una vez y por
+  partes); las siguientes, desde el disco, solo por partes.
+
+## Qué comprobar en el móvil (v1.0.60)
+
+1. Lector: leer a mitad de un capítulo, cambiar de app, bloquear, esperar varios minutos y volver:
+   mismo capítulo, misma página y misma altura dentro de la página. Lo mismo tras cerrar Shiori desde
+   Recientes y volver a abrirla. Pasar al capítulo siguiente y volver: se recuerda.
+2. Llevar un capítulo nuevo al final de golpe y salir: no debe salir como leído.
+3. Biblioteca: deslizar para actualizar; ver «Buscando capítulos nuevos · N de M», probar
+   «Cancelar» y comprobar que siempre termina con un mensaje. En modo avión: aviso y nada cambia.
+4. Leer sin conexión un capítulo descargado y ver el progreso en Biblioteca y en Descargas; al volver la
+   conexión, en MyAnimeList.
+5. Una página que no cargue: «Reintentar» muestra lo que hace y el motivo; menú → diagnóstico.
+6. Ficha: botón de orden (se recuerda al volver) y botón de ir al capítulo actual.
+7. Lector: botón «Capítulos», buscar un número, ver los descargados; en modo avión, los no
+   descargados atenuados.
+8. Descargas: lista y cuadrículas; tocar una obra abre su ficha con «Solo descargados»; borrar un
+   capítulo o todos no quita el progreso ni la obra de la Biblioteca.
+9. Explorar: novelas y cómics occidentales no deben salir; las adaptaciones a manhwa sí.
+10. Biblioteca en 4 columnas: «NUEVO», «+N» y el icono de sin fuente se ven enteros.
+11. Una tira muy larga: menú → «Calidad de esta página» debe decir «decodificada por partes».

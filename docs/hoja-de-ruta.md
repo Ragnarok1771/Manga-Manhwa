@@ -14,7 +14,12 @@ aún no se ha empezado.
    de extensiones, comprobación colectiva, formatos y +18, lector, Explorar y tarjetas de Biblioteca)
    van en la v1.0.58. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en el
    móvil y de la aprobación del cierre.**
-3. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
+3. **Etapa B.1** (lector, actualización de Biblioteca, progreso sin conexión, reintento de páginas,
+   formatos, +18, etiquetas e imágenes largas; y, **adelantados** por decisión del usuario, el orden de
+   capítulos, localizar el actual, el selector de capítulos del lector y el rediseño de Descargas):
+   entregada en la v1.0.60. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en
+   el móvil y de la aprobación.**
+4. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
 
@@ -49,7 +54,24 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   diagnóstico de calidad; BC7 Explorar conserva la posición y busca las portadas que faltan; BC8
   tarjetas de Biblioteca alineadas en 2/3/4 columnas.
 
+## Etapa B.1: entregada en la v1.0.60 (pendiente de aprobación)
+
+- Lector: vuelve al capítulo, la página y la altura dentro de la página aunque Android cierre la app;
+  abrir un capítulo o llevarlo al final de golpe no lo da por leído; las relecturas no bajan nada.
+- Biblioteca: actualización a mano que siempre termina (tiempos máximos, cancelar, mensaje final),
+  sin peticiones repetidas y por fuente.
+- Progreso sin conexión compartido entre Biblioteca y Descargas.
+- Reintentar página: operación real (sin caché; luego, lista de páginas nueva), con motivo y estado.
+- Adelantados: orden de capítulos y localizar el actual en todas las fichas, selector de capítulos en
+  el lector y Descargas en lista o cuadrícula que abre la ficha de la obra.
+- Formatos por etiquetas explícitas (novelas, cómics occidentales; adaptaciones ilustradas se quedan);
+  difuminado +18 solo mientras se comprueba; etiquetas de Biblioteca que caben en 2/3/4 columnas;
+  tiras de más de 16 384 px decodificadas por partes.
+
 ## Etapa C: búsqueda, cobertura y proveedores por obra (pendiente de autorización)
+
+- Recuperar una página que falla desde otro proveedor de la misma obra: **aprobado para la etapa C**
+  (no se ha empezado).
 
 - **C1. Capítulos reales.** Clasificar: narrativos normales, decimales narrativos, especiales,
   historias secundarias, avisos, comunicados, reseñas, anuncios, duplicados y desconocidos. Los avisos
@@ -113,10 +135,9 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
 - Obras de cómic occidental en fuentes que no indican el formato: quedan «Sin clasificar» y se ven en
   el modo por defecto hasta que el usuario marca la fuente o corrige la obra (o activa «Ocultar formato
   desconocido»). Shiori lo propone, pero no lo decide solo.
-- Con 4 columnas, las etiquetas largas de la portada («SIN FUENTE», «NUEVO · 3») se cortan (ya pasaba;
-  no cambia el tamaño de la tarjeta).
-- Páginas de más de 16 384 px de alto (raras) se reducen para no agotar la memoria; el diagnóstico de
-  calidad lo indica.
+- Páginas enormes (más de ancho de pantalla × 16 384 píxeles) se siguen reduciendo, mucho menos desde la
+  v1.0.60 (se decodifican por partes); el diagnóstico de calidad lo indica. En el modo de páginas (no
+  vertical) se cargan como antes.
 - Carga lenta de algunos capítulos: falta reproducirla.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
 - Algunas extensiones fallan por la web (caída, Cloudflare, cambios): se ven en Extensiones con su
@@ -127,18 +148,14 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
 
 ### Fichas y capítulos
 
-- **Ordenar capítulos** de forma ascendente o descendente (orden guardado por obra).
-- **Localizar el capítulo actual**: desplaza la lista y resalta el capítulo donde se dejó la lectura,
-  sin abrir el lector («Continuar leyendo» se queda).
-- **Aclaración del usuario**: estos dos botones van en **todas las fichas de obras**, no solo en las
-  descargadas, y funcionan igual se llegue desde Biblioteca, Descargas, Explorar, Historial o
-  cualquier otra pantalla.
+- **Ordenar capítulos** y **localizar el capítulo actual**, en todas las fichas: **adelantados y hechos
+  en la etapa B.1** (v1.0.60).
 
 ### Descargas
 
-- Pulsar una obra en Descargas abre directamente su ficha (también sin internet).
-- Filtro para ver solo los capítulos descargados.
-- Mantener número y tamaño; borrar por capítulo o por obra.
+- Abrir la ficha desde Descargas (también sin internet), filtro «Solo descargados», número y tamaño,
+  borrar por capítulo o por obra: **adelantados y hechos en la etapa B.1** (v1.0.60), junto con la
+  vista de lista o cuadrícula de 2/3/4 columnas.
 
 ### Biblioteca y vistas
 
@@ -179,7 +196,7 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
 ### Lectura
 
 - Todas las funciones de lectura aprobadas en los mensajes originales (se detallarán en el documento
-  maestro); ordenar capítulos y localizar el actual están arriba, en «Fichas y capítulos».
+  maestro). El selector de capítulos dentro del lector se adelantó a la etapa B.1 (hecho).
 
 ### Fuentes
 

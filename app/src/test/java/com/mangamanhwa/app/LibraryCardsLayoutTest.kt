@@ -65,6 +65,9 @@ class LibraryCardsLayoutTest {
         LibraryItem(entry("f", "Medio título largo de manhwa", ReadingStatus.PAUSED), progress("f", "3", 0, 0)),
         LibraryItem(entry("g", "X", ReadingStatus.DROPPED), progress("g", "1.5", 9, 10)),
         LibraryItem(entry("h", "Otro título con nombre bastante largo, de verdad", ReadingStatus.READING), null),
+        // Las tres etiquetas a la vez, con muchos capítulos nuevos: el caso más ancho.
+        LibraryItem(entry("i", "Nueva y sin fuente", ReadingStatus.READING, newCount = 128, source = null), null),
+        LibraryItem(entry("j", "Con capítulos nuevos", ReadingStatus.READING, newCount = 1), null),
     )
 
     private fun render(layout: LibraryLayout, fontScale: Float, name: String) {
@@ -115,6 +118,66 @@ class LibraryCardsLayoutTest {
         render(layout, fontScale, "$prefix-${layout.columns}col-letra${(fontScale * 100).toInt()}")
         assertAligned(CARD_ACTION_TAG, layout.columns)
         if (layout.columns == 2) assertAligned(CARD_STATUS_TAG, 2)
+    }
+
+    /**
+     * Las etiquetas (formato, Nuevo, Sin fuente) caben en la portada en cualquier ancho: ninguna se sale de
+     * su tarjeta ni se corta el texto (con poco sitio la letra se reduce o el texto se abrevia).
+     */
+    private fun assertPillsFit(columns: Int) {
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val density = rule.density.density
+        val pad = 12f * density
+        val cell = (root.width - 2 * pad - (columns - 1) * pad) / columns
+        val pills = rule.onAllNodesWithTag(com.mangamanhwa.app.ui.library.PILL_TAG, useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("No hay etiquetas", pills.size >= columns)
+        pills.forEach { pill ->
+            val b = pill.boundsInRoot
+            val column = ((b.left - pad) / (cell + pad)).toInt()
+            val right = pad + column * (cell + pad) + cell
+            assertTrue("Una etiqueta se sale de su tarjeta: $b (borde $right)", b.right <= right + 0.5f)
+        }
+        val texts = rule.onAllNodes(
+            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(com.mangamanhwa.app.ui.library.PILL_TAG)),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes().filter { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) }
+        assertTrue(texts.isNotEmpty())
+        texts.forEach { node ->
+            val text = node.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString()
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            val r = results.single()
+            assertTrue("\"$text\" se corta (${r.size}, letra ${r.layoutInput.style.fontSize}, w=${r.didOverflowWidth} h=${r.didOverflowHeight} lines=${r.lineCount} c=${r.layoutInput.constraints})", !r.didOverflowWidth && !r.didOverflowHeight && r.lineCount == 1)
+        }
+    }
+
+    private fun checkPills(layout: LibraryLayout, fontScale: Float, name: String) {
+        render(layout, fontScale, name)
+        assertPillsFit(layout.columns)
+    }
+
+    @Test fun pillsTwoColumns() = checkPills(LibraryLayout.GRID2, 1f, "etiquetas-2col")
+    @Test fun pillsThreeColumns() = checkPills(LibraryLayout.GRID3, 1f, "etiquetas-3col")
+    @Test fun pillsFourColumns() = checkPills(LibraryLayout.GRID4, 1f, "etiquetas-4col")
+    @Test fun pillsFourColumnsLargeText() = checkPills(LibraryLayout.GRID4, 1.3f, "etiquetas-4col-letra130")
+    @Test fun pillsThreeColumnsHugeText() = checkPills(LibraryLayout.GRID3, 2f, "etiquetas-3col-letra200")
+    @Test fun pillsNarrowScreen() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w320dp-h640dp-xhdpi")
+        checkPills(LibraryLayout.GRID4, 1.3f, "etiquetas-estrecha-4col-letra130")
+    }
+
+    /** Con 4 columnas, "Sin fuente" es un icono con su descripción (lo lee TalkBack). */
+    @Test fun withoutSourceIsAnIconWithFourColumns() {
+        render(LibraryLayout.GRID4, 1f, "etiquetas-4col-icono")
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Sin fuente"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun shortPillTexts() {
+        val tiny = com.mangamanhwa.app.ui.library.PillSize.forColumns(4)
+        assertEquals("+12", com.mangamanhwa.app.ui.library.PillText.new(12, tiny))
+        assertEquals("NUEVO", com.mangamanhwa.app.ui.library.PillText.new(1, tiny))
+        assertEquals("NUEVO · 12", com.mangamanhwa.app.ui.library.PillText.new(12, com.mangamanhwa.app.ui.library.PillSize.forColumns(2)))
+        assertEquals(null, com.mangamanhwa.app.ui.library.PillText.new(0, tiny))
     }
 
     @Test fun twoColumns() = check(LibraryLayout.GRID2, 1f)

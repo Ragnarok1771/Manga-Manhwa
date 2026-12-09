@@ -156,9 +156,6 @@ class LibraryViewModel(
         computeStats(library, readingStats, s.statusOrder, installedAt)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
-
     init {
         // Las obras añadidas antes de esta versión no tenían géneros guardados (para el Resumen).
         viewModelScope.launch { runCatching { repository.backfillGenres() } }
@@ -220,15 +217,47 @@ class LibraryViewModel(
         viewModelScope.launch { repository.clearHistory() }
     }
 
-    /** Busca capítulos nuevos ahora mismo (deslizando hacia abajo). */
-    fun refresh() {
-        if (_refreshing.value) return
+    /** Búsqueda de capítulos nuevos en curso (también la de Inicio o la del aviso en segundo plano). */
+    val updateProgress: StateFlow<com.mangamanhwa.app.data.UpdateProgress?> = repository.updateProgress
+
+    private val _updateMessage = MutableStateFlow<String?>(null)
+    /** Resumen de la última búsqueda pedida desde aquí (se muestra una vez). */
+    val updateMessage: StateFlow<String?> = _updateMessage.asStateFlow()
+
+    fun messageShown() {
+        _updateMessage.value = null
+    }
+
+    /**
+     * Busca capítulos nuevos ahora mismo (deslizando hacia abajo). El indicador de deslizar se quita en
+     * cuanto empieza: el avance se ve en la barra de progreso, que siempre termina (por éxito, error,
+     * cancelación o tiempo agotado). Sin conexión no se pregunta a nadie y se conserva lo guardado.
+     */
+    fun refresh(online: Boolean = true) {
+        if (!online) {
+            _updateMessage.value = "Sin conexión: se conservan los datos guardados."
+            return
+        }
+        if (waiting) return
+        waiting = true
         viewModelScope.launch {
-            _refreshing.value = true
-            runCatching { repository.checkUpdates() }
-            _refreshing.value = false
+            try {
+                // La búsqueda vive en el repositorio: sigue aunque se cambie de pestaña o se salga.
+                val result = repository.updateLibrary()
+                _updateMessage.value = result.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _updateMessage.value = "No se pudo buscar capítulos nuevos."
+            } finally {
+                waiting = false
+            }
         }
     }
+
+    private var waiting = false
+
+    fun cancelUpdate() = repository.cancelLibraryUpdate()
 }
 
 /** Agrupa el historial por día y, dentro de cada día, por obra (lo más reciente primero). */
