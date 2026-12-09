@@ -59,7 +59,7 @@ class EngineProbe(private val context: Context, private val catalog: ExtensionCa
             }
             "FALLO Contención: la clase rota se cargó (debía fallar)"
         } catch (e: IOException) {
-            val cause = generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is LinkageError }
+            val cause = linkageErrorIn(e)
             if (cause != null) {
                 "OK   Contención: ${cause.javaClass.simpleName} convertido en un error de la fuente"
             } else {
@@ -75,7 +75,7 @@ class EngineProbe(private val context: Context, private val catalog: ExtensionCa
             val outcome = withTimeoutOrNull(15_000) { enqueue(client.newCall(Request.Builder().url("http://127.0.0.1:9/").build())) }
             when {
                 outcome == null -> "FALLO Contención en red: la petición no terminó"
-                outcome is IOException && generateSequence<Throwable>(outcome) { it.cause }.any { it is LinkageError } ->
+                outcome is IOException && linkageErrorIn(outcome) != null ->
                     "OK   Contención en red: el LinkageError del interceptor llegó como error de red, sin cerrar la app"
                 outcome is IOException -> "AVISO Contención en red: error de red sin la causa esperada ($outcome)"
                 else -> "FALLO Contención en red: resultado inesperado"

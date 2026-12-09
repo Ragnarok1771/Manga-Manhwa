@@ -7,7 +7,7 @@ aún no se ha empezado.
 
 ## Siguiente paso
 
-1. **Etapa A** (estabilidad de extensiones, autorizada): entregada en la v1.0.53. Esperando la
+1. **Etapa A** (estabilidad de extensiones, autorizada): entregada en la v1.0.54. Esperando la
    comprobación del usuario en su móvil.
 2. Después, solo con su aprobación, la etapa B y luego la C.
 

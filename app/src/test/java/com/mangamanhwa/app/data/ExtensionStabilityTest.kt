@@ -88,8 +88,23 @@ class ExtensionStabilityTest {
             ExceptionInInitializerError(RuntimeException("init")),
             UnsatisfiedLinkError("libquickjs"),
             IOException("envuelto", NoClassDefFoundError("p2")),
+            artMissingClass(),
         )
         for (e in errors) assertEquals(e.toString(), ExtState.BINARY, ExtensionHealth.classify(ExtOp.SEARCH, e))
+    }
+
+    /** Como lo lanza Android (visto en el emulador): ClassNotFoundException con el LinkageError suprimido. */
+    private fun artMissingClass() = ClassNotFoundException("Didn't find class \"shiori.sonda.CargaRota\"").apply {
+        addSuppressed(NoClassDefFoundError("Failed resolution of: Lshiori/sonda/ausente/Ausente;"))
+    }
+
+    @Test fun androidStyleMissingClassIsContained() {
+        val e = guardedError(catalog()) { artMissingClass() }
+        assertTrue(e is IOException)
+        assertTrue(e.message!!.contains("no es compatible"))
+        assertNotNull(com.mangamanhwa.app.data.extensions.linkageErrorIn(e))
+        // Una clase que simplemente no existe (sin LinkageError) no es una incompatibilidad.
+        assertEquals(ExtState.INIT, ExtensionHealth.classify(ExtOp.INIT, ClassNotFoundException("x")))
     }
 
     @Test fun otherFailuresAreNotBinary() {

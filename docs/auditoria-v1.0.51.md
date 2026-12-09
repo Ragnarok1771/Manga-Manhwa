@@ -47,7 +47,7 @@ androidx.preference 376, kotlinx.serialization 155, corrutinas 139, Kotlin 168, 
 Injekt 41, OkHttp 80, Okio 39. Cualquier extensión que heredara de una de esas clases o sobrescribiera
 uno de esos métodos fallaba igual. MangaMillion fue la primera en notarse porque se buscó con ella.
 
-**Comiwa.** No hay informe de cierre de Comiwa. No se declara incompatible: con la v1.0.53 se verá su
+**Comiwa.** No hay informe de cierre de Comiwa. No se declara incompatible: con la v1.0.54 se verá su
 estado real en Extensiones.
 
 ## Etapa A: qué se ha hecho
@@ -107,14 +107,23 @@ Se ejecuta de tres formas:
    `am start … --ez shiori.sonda true`, lee el resultado del registro del sistema y comprueba que la
    app sigue viva. El resultado queda como artefacto `sonda-v1.0.N`. Es la prueba instrumentada sobre
    el APK con R8.
+   **Primera ejecución en el emulador** (CI de la rama, APK release con R8, Android 14): las 11
+   pruebas de la API pasaron, también la de `AbstractDecoder` y QuickJS (1 + 1 = 2), y la contención
+   en red (2b) también. Falló la 2a y destapó un caso real: en Android, cargar por nombre una clase
+   que no puede enlazarse no lanza `NoClassDefFoundError` (como en el ordenador) sino
+   `ClassNotFoundException` con el `NoClassDefFoundError` como excepción *suprimida*. Shiori lo
+   trataba como un fallo normal. Ahora se buscan también las excepciones suprimidas
+   (`linkageErrorIn`), y al cargar una extensión ese caso se toma como incompatibilidad. Prueba nueva:
+   `ExtensionStabilityTest.androidStyleMissingClassIsContained`.
 3. **En las pruebas en el ordenador** (`ExtensionStabilityTest.probeRunsCleanOnTheJvm`), contra las
    bibliotecas sin reducir (comprueba que la sonda está bien escrita; no sustituye a 1 y 2).
 
-**Pruebas nuevas** (`app/src/test/.../ExtensionStabilityTest.kt`, 30):
+**Pruebas nuevas** (`app/src/test/.../ExtensionStabilityTest.kt`, 31):
 
 - Clasificación: toda la familia `LinkageError` (`NoClassDefFoundError`, `VerifyError`,
   `IncompatibleClassChangeError`, `AbstractMethodError`, `NoSuchMethodError`, `NoSuchFieldError`,
-  `ExceptionInInitializerError`, `UnsatisfiedLinkError`, y envuelta en otra excepción) es
+  `ExceptionInInitializerError`, `UnsatisfiedLinkError`, envuelta en otra excepción o suprimida, como
+  la entrega Android) es
   incompatibilidad binaria; el resto (inicialización, tiempo agotado, conexión, HTTP 403/429/5xx,
   búsqueda, capítulos) no.
 - **Incompatibilidad real de la máquina virtual**: la prueba crea dos clases a mano (bytecode) — una
@@ -230,7 +239,7 @@ atribuibles a extensiones (el modo seguro ya cubre que la app pueda abrirse en e
 | # | Tarea | Estado |
 |---|---|---|
 | A1 | Reglas de R8 y comprobación del ABI | Implementado. Comprobación del ABI: 0 diferencias en la compilación release local y en la CI |
-| A2 | Prueba de regresión | Probado automáticamente y simulado (30 pruebas nuevas). Probado en emulador: ver el trabajo «sonda» de la CI de la v1.0.53. **Pendiente de comprobación** en el móvil («Comprobar» el motor; buscar con MangaMillion y Comiwa) |
+| A2 | Prueba de regresión | Probado automáticamente y simulado (31 pruebas nuevas). Probado en emulador: ver el trabajo «sonda» de la CI de la v1.0.54. **Pendiente de comprobación** en el móvil («Comprobar» el motor; buscar con MangaMillion y Comiwa) |
 | A3 | Contención | Implementado y probado (simulado). Aislamiento en otro proceso: evaluado, no implementado. **Pendiente de comprobación** en el móvil |
 | A4 | Estado por extensión | Implementado y probado (simulado). **Pendiente de comprobación** en el móvil |
 | A5 | Modo seguro | Implementado y probado (simulado). **Pendiente de comprobación**: no se puede provocar a propósito sin una extensión que cierre la app; se comprobará si vuelve a ocurrir un cierre |
@@ -253,9 +262,9 @@ atribuibles a extensiones (el modo seguro ya cubre que la app pueda abrirse en e
 - La sonda prueba una muestra representativa de la API, no cada clase; el resto lo cubre la
   comprobación del ABI.
 
-## Qué comprobar en el móvil (v1.0.53)
+## Qué comprobar en el móvil (v1.0.54)
 
-1. Actualizar a la v1.0.53.
+1. Actualizar a la v1.0.54.
 2. Extensiones → «Motor de extensiones» → «Comprobar»: debe terminar en «SONDA: OK (n pruebas)». Si
    dice FALLO, copiar el resultado y enviarlo.
 3. Con MangaMillion y Comiwa instaladas y activadas, buscar «86» (y otra obra cualquiera) en Explorar:

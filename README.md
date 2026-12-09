@@ -72,7 +72,7 @@ con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList
   llave que publica el repositorio. Se pueden actualizar, desactivar o desinstalar una a una.
 - Sus obras aparecen en **Explorar** (selector de fuente; "Todas las fuentes" busca a la vez en
   MangaDex y en las extensiones y junta las obras repetidas).
-- **Estabilidad** (desde la v1.0.53): una extensión que no encaja con esta versión de Shiori no cierra
+- **Estabilidad** (desde la v1.0.54): una extensión que no encaja con esta versión de Shiori no cierra
   la app. Su fallo se anota y se ve en Extensiones con el motivo (operativa, sin comprobar, error de
   conexión, tiempo agotado, error de búsqueda o de capítulos, incompatibilidad, error de
   inicialización, suspendida, desactivada por ti); solo una incompatibilidad confirmada la desactiva

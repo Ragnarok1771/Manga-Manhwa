@@ -234,7 +234,7 @@ class ExtensionHealth(
         /** Qué tipo de fallo es (mirando también las causas encadenadas). */
         fun classify(op: ExtOp, error: Throwable): ExtState {
             val chain = generateSequence(error) { it.cause }.take(10).toList()
-            if (chain.any { it is LinkageError }) return ExtState.BINARY
+            if (linkageErrorIn(error) != null) return ExtState.BINARY
             if (op == ExtOp.INIT) return ExtState.INIT
             if (chain.any { it is InterruptedIOException }) {
                 return ExtState.TIMEOUT
@@ -286,6 +286,24 @@ class ExtensionHealth(
             .replace(SECRET) { it.groupValues[1] + it.groupValues[2] + "[oculto]" }
             .replace(EMAIL, "[correo]")
     }
+}
+
+/**
+ * El LinkageError que hay detrás de un error, si lo hay: en sus causas o en sus excepciones suprimidas.
+ * En Android, cargar por nombre una clase que no puede enlazarse (le falta la clase madre, por ejemplo)
+ * lanza ClassNotFoundException con el NoClassDefFoundError como suprimida, no como causa.
+ */
+fun linkageErrorIn(error: Throwable): LinkageError? {
+    val seen = HashSet<Throwable>()
+    val pending = ArrayDeque<Throwable>().apply { add(error) }
+    while (pending.isNotEmpty() && seen.size < 20) {
+        val e = pending.removeFirst()
+        if (!seen.add(e)) continue
+        if (e is LinkageError) return e
+        e.cause?.let(pending::add)
+        e.suppressed.forEach(pending::add)
+    }
+    return null
 }
 
 /** Motivo que se enseña de una extensión desactivada por incompatibilidad (no se ejecuta su código). */

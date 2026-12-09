@@ -643,7 +643,8 @@ class ExtensionManager(
             health.failure(identity, null, ExtOp.INIT, e)
             failed(name, BLOCKED_TEXT, code, version)
         } catch (e: Exception) {
-            health.failure(identity, null, ExtOp.INIT, e)
+            // En Android una clase que no enlaza llega como ClassNotFoundException (con el LinkageError dentro).
+            if (health.failure(identity, null, ExtOp.INIT, e).blocked) return failed(name, BLOCKED_TEXT, code, version)
             val root = generateSequence<Throwable>(e) { it.cause }.last()
             failed(name, "No se pudo cargar: ${root.javaClass.simpleName}", code, version)
         }
