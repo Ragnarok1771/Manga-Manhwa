@@ -90,6 +90,22 @@ class FormatStore(private val db: AppDatabase, private val works: WorkStore) {
             if (auto != null && auto.known) return auto
             return stored?.first ?: auto ?: WorkFormat.UNKNOWN
         }
+
+        /**
+         * Lo mismo para una tarjeta que agrupa varias fuentes de la misma obra ([ids], la que se muestra
+         * primero): una corrección manual hecha en cualquiera de ellas manda (etapa C.1 §13).
+         */
+        fun resolveAny(
+            ids: List<String>,
+            auto: WorkFormat?,
+            manual: Map<String, WorkFormat>,
+            saved: Map<String, Pair<WorkFormat, Boolean>>,
+        ): WorkFormat {
+            ids.firstNotNullOfOrNull { manual[it] }?.let { return it }
+            ids.firstNotNullOfOrNull { id -> saved[id]?.takeIf { it.second }?.first }?.let { return it }
+            if (auto != null && auto.known) return auto
+            return ids.firstNotNullOfOrNull { saved[it]?.first } ?: auto ?: WorkFormat.UNKNOWN
+        }
     }
 
     /** Corrección manual desde la ficha; null vuelve a la clasificación automática. */

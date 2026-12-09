@@ -99,7 +99,9 @@ fun ExploreScreen(
     val cards = remember(state.items, metas, manualFormats, savedFormats, state.readable, state.brokenCovers, foundCovers, coverLookup) {
         state.items.associate { m ->
             val meta = metas[m.id]
-            val format = com.mangamanhwa.app.data.FormatStore.resolve(m.id, LocalFilters.autoFormat(m, meta), manualFormats, savedFormats)
+            // Una tarjeta puede juntar varias fuentes de la misma obra: vale la corrección hecha en cualquiera.
+            val ids = listOf(m.id) + com.mangamanhwa.app.data.works.ResultGroups.othersOf(m.id).map { it.manga.id }
+            val format = com.mangamanhwa.app.data.FormatStore.resolveAny(ids, LocalFilters.autoFormat(m, meta), manualFormats, savedFormats)
             val chapters = if (ExtIds.isExt(m.id)) meta?.chapters?.takeIf { it >= 0 } else state.readable[m.id]?.chapters
             val cover = LocalFilters.cardCover(m, meta, foundCovers[m.id], broken = m.id in state.brokenCovers, lookup = coverLookup[m.id])
             m.id to CardInfo(format, chapters, cover.url, coverMissing = cover.missing, coverPending = cover.pending)

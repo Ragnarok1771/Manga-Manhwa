@@ -116,4 +116,14 @@ class WorkGroupingTest {
         assertEquals(listOf("The Legend of the Northern Blade", "Land of the Lustrous", "Houseki no Kuni"),
             plan(listOf("The Legend of the Northern Blade", "Land of the Lustrous", "Houseki no Kuni", "The Horizon"), 3, 1))
     }
+
+    /** §13: la corrección manual de formato de cualquier fuente del grupo vale para su tarjeta. */
+    @Test fun manualFormatOfAnyMemberWins() {
+        val manual = mapOf("ext:2:/b" to WorkFormat.MANHUA)
+        assertEquals(WorkFormat.MANHUA, com.mangamanhwa.app.data.FormatStore.resolveAny(listOf("ext:1:/a", "ext:2:/b"), WorkFormat.MANHWA, manual, emptyMap()))
+        // La guardada en la identidad como manual también; la automática solo si no hay nada mejor.
+        val saved = mapOf("ext:2:/b" to (WorkFormat.MANGA to true))
+        assertEquals(WorkFormat.MANGA, com.mangamanhwa.app.data.FormatStore.resolveAny(listOf("ext:1:/a", "ext:2:/b"), WorkFormat.MANHWA, emptyMap(), saved))
+        assertEquals(WorkFormat.MANHWA, com.mangamanhwa.app.data.FormatStore.resolveAny(listOf("ext:1:/a"), WorkFormat.MANHWA, emptyMap(), emptyMap()))
+    }
 }
