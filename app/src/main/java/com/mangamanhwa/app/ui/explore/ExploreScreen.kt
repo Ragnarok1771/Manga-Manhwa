@@ -8,6 +8,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Explicit
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -92,13 +105,13 @@ fun ExploreScreen(
             m.id to CardInfo(format, chapters, cover.url, coverMissing = cover.missing, coverPending = cover.pending)
         }
     }
-    val items = remember(state.items, cards, metas, state.kind, genreNames, state.status, state.adultNow, state.strict, state.quality) {
+    val items = remember(state.items, cards, metas, state.kind, genreNames, state.status, state.adultNow, state.onlyAdult, state.strict, state.quality) {
         state.items.filter { m ->
             val card = cards.getValue(m.id)
             LocalFilters.keep(
                 m, metas[m.id], state.kind, genreNames, state.status, state.adultNow,
                 format = card.format, strict = state.strict, quality = state.quality,
-                chapters = card.chapters, coverMissing = card.coverMissing,
+                chapters = card.chapters, coverMissing = card.coverMissing, onlyAdult = state.onlyAdult,
             )
         }
     }
@@ -165,21 +178,7 @@ fun ExploreScreen(
         ) {
             // "+18": solo si se confirmó la edad en Ajustes; apagado al instalar y luego se recuerda.
             if (state.adult) item {
-                FilterChip(
-                    selected = state.showAdult,
-                    onClick = viewModel::toggleAdult,
-                    label = { Text("+18", fontWeight = FontWeight.Bold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        labelColor = MaterialTheme.colorScheme.primary,
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = state.showAdult,
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
+                AdultFilterSelector(state.adultFilter, onSelect = viewModel::setAdultFilter)
             }
             if (state.sources.isNotEmpty()) {
                 item {
@@ -565,3 +564,70 @@ private fun GenreDropdown(
         }
     }
 }
+
+/** Colores del selector +18: rojo (Excluir), verde (Todos) y amarillo (Solo +18), con texto e icono. */
+internal fun adultFilterColors(filter: com.mangamanhwa.app.data.AdultFilter): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> =
+    when (filter) {
+        com.mangamanhwa.app.data.AdultFilter.EXCLUDE -> androidx.compose.ui.graphics.Color(0xFFC62828) to androidx.compose.ui.graphics.Color.White
+        com.mangamanhwa.app.data.AdultFilter.ALL -> androidx.compose.ui.graphics.Color(0xFF2E7D32) to androidx.compose.ui.graphics.Color.White
+        com.mangamanhwa.app.data.AdultFilter.ONLY -> androidx.compose.ui.graphics.Color(0xFFF9A825) to androidx.compose.ui.graphics.Color(0xFF1F1B16)
+    }
+
+internal fun adultFilterIcon(filter: com.mangamanhwa.app.data.AdultFilter): androidx.compose.ui.graphics.vector.ImageVector =
+    when (filter) {
+        com.mangamanhwa.app.data.AdultFilter.EXCLUDE -> androidx.compose.material.icons.Icons.Default.Block
+        com.mangamanhwa.app.data.AdultFilter.ALL -> androidx.compose.material.icons.Icons.Default.DoneAll
+        com.mangamanhwa.app.data.AdultFilter.ONLY -> androidx.compose.material.icons.Icons.Default.Explicit
+    }
+
+/**
+ * Selector +18 de tres modos (etapa C.0 §4): se ve el modo actual con su color, icono y texto, y al
+ * tocarlo se elige otro. No es un género: decide qué obras se ven según su clasificación de edad.
+ */
+@Composable
+internal fun AdultFilterSelector(current: com.mangamanhwa.app.data.AdultFilter, onSelect: (com.mangamanhwa.app.data.AdultFilter) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val (background, content) = adultFilterColors(current)
+    Box {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = background,
+            contentColor = content,
+            modifier = Modifier
+                .height(32.dp)
+                .testTag(ADULT_SELECTOR_TAG)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = true }
+                .semantics { contentDescription = "Filtro +18: ${current.label}. Toca para cambiarlo." },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp)) {
+                Icon(adultFilterIcon(current), contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(current.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            com.mangamanhwa.app.data.AdultFilter.entries.forEach { option ->
+                val (color, onColor) = adultFilterColors(option)
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(option.label, fontWeight = if (option == current) FontWeight.Bold else FontWeight.Normal)
+                            Text(option.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    leadingIcon = {
+                        Surface(shape = CircleShape, color = color, contentColor = onColor, modifier = Modifier.size(28.dp)) {
+                            Box(contentAlignment = Alignment.Center) { Icon(adultFilterIcon(option), contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        }
+                    },
+                    onClick = { open = false; if (option != current) onSelect(option) },
+                    modifier = Modifier.testTag("$ADULT_SELECTOR_TAG-${option.name}"),
+                )
+            }
+        }
+    }
+}
+
+internal const val ADULT_SELECTOR_TAG = "adult-selector"

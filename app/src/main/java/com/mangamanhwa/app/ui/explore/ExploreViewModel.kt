@@ -74,8 +74,10 @@ data class ExploreState(
     val error: String? = null,
     /** El usuario confirmó su edad en Ajustes: se muestra el botón "+18". */
     val adult: Boolean = false,
-    /** Botón "+18" encendido (apagado en una instalación nueva; luego se recuerda). */
+    /** Selector +18 en «Todos» o «Solo +18» (en «Excluir +18» en una instalación nueva; luego se recuerda). */
     val showAdult: Boolean = false,
+    /** Selector +18 en «Solo +18». */
+    val onlyAdult: Boolean = false,
     /** Filtros de la fuente de extensión elegida (null si no tiene o aún no se han cargado). */
     val extFilters: FilterList? = null,
     /** Cambia cada vez que se tocan los filtros (son objetos que se modifican en el sitio). */
@@ -116,6 +118,14 @@ data class ExploreState(
 
     /** Se está mostrando contenido para adultos ahora mismo. */
     val adultNow: Boolean get() = adult && showAdult
+
+    /** Posición del selector +18. */
+    val adultFilter: com.mangamanhwa.app.data.AdultFilter
+        get() = when {
+            !adultNow -> com.mangamanhwa.app.data.AdultFilter.EXCLUDE
+            onlyAdult -> com.mangamanhwa.app.data.AdultFilter.ONLY
+            else -> com.mangamanhwa.app.data.AdultFilter.ALL
+        }
 
     val visibleGenres: List<Genre> get() = if (adultNow) genres else genres.filterNot { it.adult }
 
@@ -225,6 +235,15 @@ class ExploreViewModel(
         loadGenres()
         viewModelScope.launch {
             ExploreRequests.genre.collect { id -> if (id != null && started) takeGenreRequest() }
+        }
+        viewModelScope.launch {
+            ContentPrefs.onlyAdult.collect { only ->
+                val previous = _state.value
+                if (previous.onlyAdult == only) return@collect
+                _state.update { it.copy(onlyAdult = only) }
+                // Cambian las clasificaciones que se piden a MangaDex: se vuelve a buscar.
+                if (started && previous.adultNow) reload() else if (started) queueChecks(_state.value.items)
+            }
         }
         viewModelScope.launch {
             combine(ContentPrefs.adult, ContentPrefs.showAdult) { adult, show -> adult to (adult && show) }.collect { (adult, show) ->
@@ -343,12 +362,13 @@ class ExploreViewModel(
         return true
     }
 
-    /** Botón "+18" de Explorar (se recuerda al volver a abrir Shiori). */
-    fun toggleAdult() {
-        if (!ContentPrefs.adult.value) return
-        val show = !ContentPrefs.showAdult.value
-        ContentPrefs.showAdult.value = show
-        viewModelScope.launch { settings.setShowAdult(show) }
+    /** Selector +18 de Explorar (se recuerda al volver a abrir Shiori). */
+    fun setAdultFilter(filter: com.mangamanhwa.app.data.AdultFilter) {
+        if (!ContentPrefs.adult.value && filter != com.mangamanhwa.app.data.AdultFilter.EXCLUDE) return
+        // Se aplica ya (sin esperar a que se guarde), en el mismo orden en que se leen.
+        ContentPrefs.onlyAdult.value = filter == com.mangamanhwa.app.data.AdultFilter.ONLY
+        ContentPrefs.showAdult.value = filter != com.mangamanhwa.app.data.AdultFilter.EXCLUDE
+        viewModelScope.launch { settings.setAdultFilter(filter) }
     }
 
     /**
@@ -609,13 +629,14 @@ class ExploreViewModel(
 
     /**
      * Comprobaciones en segundo plano de las obras de extensiones que no se pueden dejar para cuando se
-     * ven: con el modo estricto o los filtros de calidad, las que aún no se han comprobado no se muestran
+     * ven: con el modo estricto, «Solo +18» o los filtros de calidad, las que aún no se han comprobado no se muestran
      * (y nunca llegarían a verse). Pocas a la vez (los límites están en [com.mangamanhwa.app.data.extensions.ExtMetaStore])
      * y como mucho [MAX_BACKGROUND_CHECKS] por búsqueda.
      */
     private fun queueChecks(items: List<Manga>) {
         val s = _state.value
-        val needMeta = (s.strict && !s.adultNow) || s.quality.hideUnknownFormat
+        // «Solo +18» también: una obra sin comprobar no se muestra hasta saber que es para adultos.
+        val needMeta = (s.strict && !s.adultNow) || (s.adultNow && s.onlyAdult) || s.quality.hideUnknownFormat
         val needChapters = s.quality.hideUnchecked
         if (!needMeta && !needChapters) return
         items.asSequence()
@@ -914,7 +935,7 @@ class ExploreViewModel(
         var pages = 0
         val aliases = mutableListOf<List<String>>()
         do {
-            val page = repository.search(s.query, s.selectedGenres, s.kind, s.order, offset = next, status = s.status)
+            val page = repository.search(s.query, s.selectedGenres, s.kind, s.order, offset = next, status = s.status, ratings = ContentPrefs.searchRatings())
             page.items.forEach { aliases += listOf(it.title) + it.altTitles }
             next += page.items.size
             more = page.hasMore && page.items.isNotEmpty()

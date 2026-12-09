@@ -130,7 +130,8 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         ProcessScope.launch {
             container.settings.settings.collect {
                 ContentPrefs.adult.value = it.adultContent
-                ContentPrefs.showAdult.value = it.showAdult
+                ContentPrefs.showAdult.value = it.adultFilter != com.mangamanhwa.app.data.AdultFilter.EXCLUDE
+                ContentPrefs.onlyAdult.value = it.adultFilter == com.mangamanhwa.app.data.AdultFilter.ONLY
                 ContentPrefs.strict.value = it.adultMode == com.mangamanhwa.app.data.AdultMode.STRICT
             }
         }

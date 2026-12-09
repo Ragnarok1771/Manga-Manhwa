@@ -18,7 +18,12 @@ data class Manga(
     val altTitles: List<String> = emptyList(),
     /** Número de la obra en MyAnimeList (MangaDex lo indica en muchas obras). */
     val malId: Int? = null,
+    /** Clasificación de edad de MangaDex (safe, suggestive, erotica, pornographic); null si no se sabe. */
+    val contentRating: String? = null,
 ) {
+    /** Obra para adultos según MangaDex (erótica o pornográfica). Las de extensiones se miran en ExtMeta. */
+    val adult: Boolean get() = contentRating == "erotica" || contentRating == "pornographic"
+
     /** Manga (japonés), Manhwa (coreano) o Manhua (chino); null si no se sabe. */
     val kind: String?
         get() = kindOf(originalLanguage)
@@ -195,7 +200,11 @@ object ContentPrefs {
     /** Modo estricto (ajuste "adult_mode"): con el botón "+18" apagado se ocultan también las obras sin clasificar. */
     val strict = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    /** Selector +18 en «Solo +18»: solo se muestran obras clasificadas como para adultos con seguridad. */
+    val onlyAdult = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")
+    val ADULT_RATINGS = listOf("erotica", "pornographic")
     val SAFE_RATINGS = listOf("safe", "suggestive")
 
     /** Se está mostrando contenido para adultos ahora mismo. */
@@ -203,6 +212,12 @@ object ContentPrefs {
 
     /** Clasificaciones de MangaDex que se piden al buscar. */
     fun ratings(): List<String> = if (adultNow) ALL_RATINGS else SAFE_RATINGS
+
+    /**
+     * Clasificaciones que se piden al buscar en Explorar: en «Solo +18», solo las de adultos (así no
+     * se piden obras que luego se ocultarían). El resto de consultas (biblioteca, fichas) usa [ratings].
+     */
+    fun searchRatings(): List<String> = if (adultNow && onlyAdult.value) ADULT_RATINGS else ratings()
 }
 
 data class MangaPage(val items: List<Manga>, val total: Int, val offset: Int) {

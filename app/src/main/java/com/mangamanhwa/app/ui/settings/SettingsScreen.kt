@@ -293,8 +293,9 @@ private fun ExplorePage(
     )
     SwitchRow(
         title = "Contenido para adultos (+18)",
-        subtitle = "Añade un botón \"+18\" en Explorar (apagado al empezar; luego se recuerda) y permite instalar extensiones para adultos. " +
-            "Con el botón apagado se ocultan las obras clasificadas como adultas (y en modo estricto, también las de clasificación desconocida). " +
+        subtitle = "Añade en Explorar el selector +18 (Excluir +18 al empezar; luego se recuerda) y permite instalar extensiones para adultos. " +
+            "«Excluir +18» oculta las obras clasificadas como adultas (y en modo estricto, también las de clasificación desconocida); " +
+            "«Todos» las muestra todas; «Solo +18» muestra solo las clasificadas como adultas con seguridad. " +
             "Los destacados de Inicio son siempre para todo público. Pide confirmar tu edad.",
         checked = settings.adultContent,
         onChange = { on -> if (on) askAge = true else scope.launch { repo.setAdultContent(false) } },
@@ -337,7 +338,7 @@ private fun ExplorePage(
         SourceTiersDialog(sources, tiers, onDismiss = { tiersOpen = false }) { id, tier -> scope.launch { repo.setSourceTier(id, tier) } }
     }
 
-    Section("Filtro +18 (con el botón +18 apagado)")
+    Section("Filtro +18 (con el selector en «Excluir +18»)")
     com.mangamanhwa.app.data.AdultMode.entries.forEach { mode ->
         RadioRow(mode.label, mode.description, settings.adultMode == mode) { scope.launch { repo.setAdultMode(mode) } }
     }

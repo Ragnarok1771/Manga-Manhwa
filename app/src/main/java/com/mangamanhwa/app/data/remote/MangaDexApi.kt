@@ -312,6 +312,7 @@ class MangaDexApi(
             },
             authors = people,
             altTitles = searchTitles(attributes),
+            contentRating = attributes.contentRating,
             malId = (attributes.links as? kotlinx.serialization.json.JsonObject)
                 ?.get("mal")?.jsonPrimitive?.contentOrNull?.trim()?.toIntOrNull(),
         )

@@ -37,6 +37,8 @@ object LocalFilters {
         quality: QualityFilters = QualityFilters(hideZeroChapters = false),
         /** Capítulos comprobados (null = sin comprobar o la consulta falló: no es "0"). */
         chapters: Int? = null,
+        /** Selector +18 en «Solo +18» (con [adultNow]): solo obras para adultos con seguridad. */
+        onlyAdult: Boolean = false,
         /** No tiene portada (ni la de la fuente ni otra de MangaDex) o no carga. */
         coverMissing: Boolean = false,
     ): Boolean {
@@ -49,6 +51,8 @@ object LocalFilters {
         if (quality.hideZeroChapters && chapters == 0) return false
         if (quality.hideUnchecked && chapters == null) return false
         if (quality.hideNoCover && coverMissing) return false
+        // «Solo +18»: solo las clasificadas como para adultos con seguridad (nunca las desconocidas).
+        if (adultNow && onlyAdult && !isSurelyAdult(manga, meta)) return false
         if (!ExtIds.isExt(manga.id)) return true
         // +18: las clasificadas como adultas con seguridad se ocultan; las desconocidas, solo en modo estricto.
         if (!adultNow) {
@@ -66,6 +70,14 @@ object LocalFilters {
         }
         return true
     }
+
+    /**
+     * La obra es para adultos con seguridad: en MangaDex por su clasificación (erótica o pornográfica);
+     * en las extensiones, por lo comprobado (géneros de adultos o la clasificación de MangaDex). Romance,
+     * ecchi o violencia por sí solos no la hacen +18 (ver [com.mangamanhwa.app.data.extensions.isAdultGenres]).
+     */
+    fun isSurelyAdult(manga: Manga, meta: ExtMeta?): Boolean =
+        if (ExtIds.isExt(manga.id)) meta?.rating == AdultRating.YES else manga.adult
 
     /** Portada de una tarjeta: la dirección (si hay), si falta de verdad y si aún se está buscando. */
     data class CardCover(val url: String?, val missing: Boolean, val pending: Boolean)

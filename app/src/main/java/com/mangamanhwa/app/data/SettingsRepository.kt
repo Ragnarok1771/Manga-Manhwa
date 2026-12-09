@@ -30,6 +30,8 @@ data class Settings(
     val adultContent: Boolean = false,
     /** Botón "+18" encendido (apagado en una instalación nueva; luego se recuerda). */
     val showAdult: Boolean = false,
+    /** Selector +18 (Excluir/Todos/Solo +18). Sin la edad confirmada siempre es [AdultFilter.EXCLUDE]. */
+    val adultFilter: AdultFilter = AdultFilter.EXCLUDE,
     /** En qué orden se buscan proveedores para las obras de MyAnimeList (ver [SourcePriority]). */
     val sourcePriority: SourcePriority = SourcePriority.MANGADEX_FIRST,
     /** Cada cuánto se hace la copia automática (por defecto, una al día). */
@@ -146,7 +148,22 @@ enum class SourceTier(val code: Char, val label: String) {
     }
 }
 
-/** Con el botón "+18" apagado. */
+/**
+ * Selector +18 de Explorar (etapa C.0 §4). No es un género: decide qué obras se ven según su
+ * clasificación de edad. Solo se puede salir de [EXCLUDE] con la edad confirmada en Ajustes.
+ */
+enum class AdultFilter(val label: String, val description: String) {
+    EXCLUDE("Excluir +18", "No se muestran obras para adultos (según el modo Equilibrado o Estricto)."),
+    ALL("Todos", "Se muestran todas las obras, también las de adultos."),
+    ONLY("Solo +18", "Solo obras clasificadas como para adultos con seguridad; nunca las que no se sabe."),
+    ;
+
+    companion object {
+        fun from(raw: String?, legacyShow: Boolean) = entries.firstOrNull { it.name == raw } ?: if (legacyShow) ALL else EXCLUDE
+    }
+}
+
+/** Con el selector "+18" en «Excluir +18». */
 enum class AdultMode(val label: String, val description: String) {
     BALANCED("Equilibrado", "Oculta las obras identificadas como para adultos; muestra las que no se sabe."),
     STRICT("Estricto", "Oculta también las obras que no se sabe si son para adultos."),
@@ -195,6 +212,7 @@ class SettingsRepository(private val context: Context) {
         val statusOrder = stringPreferencesKey("status_order")
         val adultContent = booleanPreferencesKey("adult_content")
         val showAdult = booleanPreferencesKey("show_adult")
+        val adultFilter = stringPreferencesKey("adult_filter")
         val sourcePriority = stringPreferencesKey("source_priority")
         /** Ajuste antiguo («cada tantas horas»): solo se lee para elegir la frecuencia la primera vez. */
         val autoBackupHours = stringPreferencesKey("auto_backup_hours")
@@ -238,6 +256,7 @@ class SettingsRepository(private val context: Context) {
         statusOrder = ReadingStatus.parseOrder(this[Keys.statusOrder]),
         adultContent = this[Keys.adultContent] ?: false,
         showAdult = (this[Keys.adultContent] ?: false) && (this[Keys.showAdult] ?: false),
+        adultFilter = if (this[Keys.adultContent] == true) AdultFilter.from(this[Keys.adultFilter], this[Keys.showAdult] ?: false) else AdultFilter.EXCLUDE,
         sourcePriority = SourcePriority.from(this[Keys.sourcePriority]),
         backupFrequency = com.mangamanhwa.app.data.backup.BackupFrequency.from(
             this[Keys.backupFrequency],
@@ -278,18 +297,30 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShowIncomplete(enabled: Boolean) = edit { it[Keys.showIncomplete] = enabled }
     suspend fun setAdultContent(enabled: Boolean) {
         ContentPrefs.adult.value = enabled
-        if (!enabled) ContentPrefs.showAdult.value = false
+        if (!enabled) {
+            ContentPrefs.showAdult.value = false
+            ContentPrefs.onlyAdult.value = false
+        }
         edit {
             it[Keys.adultContent] = enabled
-            if (!enabled) it[Keys.showAdult] = false
+            if (!enabled) {
+                it[Keys.showAdult] = false
+                it[Keys.adultFilter] = AdultFilter.EXCLUDE.name
+            }
         }
     }
 
-    /** Botón "+18": se recuerda (solo se puede encender con la edad confirmada). */
-    suspend fun setShowAdult(enabled: Boolean) = edit {
-        val allowed = enabled && (it[Keys.adultContent] ?: false)
-        ContentPrefs.showAdult.value = allowed
-        it[Keys.showAdult] = allowed
+    /** Botón "+18" de antes (encendido = Todos): se recuerda (solo con la edad confirmada). */
+    suspend fun setShowAdult(enabled: Boolean) = setAdultFilter(if (enabled) AdultFilter.ALL else AdultFilter.EXCLUDE)
+
+    /** Selector +18: se recuerda al volver a abrir Shiori (solo sale de «Excluir» con la edad confirmada). */
+    suspend fun setAdultFilter(filter: AdultFilter) = edit {
+        val allowed = if (it[Keys.adultContent] == true) filter else AdultFilter.EXCLUDE
+        ContentPrefs.showAdult.value = allowed != AdultFilter.EXCLUDE
+        ContentPrefs.onlyAdult.value = allowed == AdultFilter.ONLY
+        it[Keys.adultFilter] = allowed.name
+        // Para las versiones anteriores (y las copias de seguridad que las restauren).
+        it[Keys.showAdult] = allowed != AdultFilter.EXCLUDE
     }
 
     suspend fun setSourcePriority(priority: SourcePriority) = edit { it[Keys.sourcePriority] = priority.name }
