@@ -3,6 +3,7 @@ package com.mangamanhwa.app.ui.detail
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.remote.Chapters
+import com.mangamanhwa.app.data.works.ChapterClassifier
 
 /** Orden de la lista de capítulos y búsqueda del capítulo por el que se va (sin Android, para las pruebas). */
 object ChapterOrder {
@@ -44,7 +45,7 @@ object ChapterOrder {
      */
     fun locate(chapters: List<Chapter>, progress: Map<String, ChapterProgressEntity>, malRead: Int = 0): Located {
         if (chapters.isEmpty()) return Located(null, "No hay capítulos en la lista.")
-        val latest = progress.values.maxByOrNull { it.updatedAt }
+        val latest = latestStoryProgress(chapters, progress)
         if (latest == null) {
             if (malRead > 0) {
                 val after = chapters.filter { (it.numberValue ?: return@filter false) > malRead }
@@ -64,7 +65,7 @@ object ChapterOrder {
         }
         val base = same ?: number?.let { n -> chapters.filter { (it.numberValue ?: return@filter false) < n }.maxByOrNull { it.numberValue!! } }
         val next = when {
-            same != null -> Chapters.next(chapters, same)
+            same != null -> nextStory(chapters, same)
             number != null -> chapters.filter { (it.numberValue ?: return@filter false) > number }.minByOrNull { it.numberValue!! }
             else -> null
         }
@@ -76,4 +77,27 @@ object ChapterOrder {
     }
 
     private fun List<Chapter>.byNumber(n: Double): Chapter? = firstOrNull { it.numberValue == n }
+
+    /**
+     * El siguiente capítulo de la historia después de [current]: se saltan los avisos, anuncios,
+     * reseñas y publicidad (siguen en la lista y se pueden abrir, pero no son "el siguiente").
+     */
+    fun nextStory(all: List<Chapter>, current: Chapter): Chapter? {
+        var at = current
+        repeat(MAX_SKIPPED) {
+            val next = Chapters.next(all, at) ?: return null
+            if (!ChapterClassifier.isExcluded(next)) return next
+            at = next
+        }
+        return null
+    }
+
+    /** El último progreso que cuenta: el de un aviso abierto no cambia por dónde se va. */
+    fun latestStoryProgress(chapters: List<Chapter>, progress: Map<String, ChapterProgressEntity>): ChapterProgressEntity? {
+        val byId = chapters.associateBy { it.id }
+        return progress.values.filter { p -> byId[p.chapterId]?.let { !ChapterClassifier.isExcluded(it) } ?: true }
+            .maxByOrNull { it.updatedAt }
+    }
+
+    private const val MAX_SKIPPED = 20
 }

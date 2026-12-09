@@ -354,7 +354,11 @@ class ExtMetaStore(
 
     /** Una consulta (con su repetición limitada dentro del catálogo). Null si se agotó el tiempo. */
     private suspend fun countOnce(manga: Manga): Int? = chapterGate.withPermit {
-        withTimeoutOrNull(CHAPTERS_TIMEOUT_MS) { catalog.chapterReport(manga.id).chapters.size }
+        withTimeoutOrNull(CHAPTERS_TIMEOUT_MS) {
+            // Capítulos de la historia (sin avisos ni repetidos); los que no se pueden clasificar (un
+            // oneshot sin número) cuentan, para no dar por vacía una obra que sí se puede leer.
+            com.mangamanhwa.app.data.works.Coverage.of(catalog.chapterReport(manga.id).chapters).let { it.narrative + it.unknown }
+        }
     }
 
     private suspend fun fetch(manga: Manga, previous: ExtMeta?): ExtMeta? {

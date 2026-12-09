@@ -338,8 +338,16 @@ fun DetailScreen(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
                     )
+                    // Todas las fuentes vinculadas, con lo que tiene cada una, para cambiar sin volver a buscar.
+                    val linked = state.identity?.refs.orEmpty().count { hasReadingSource(it.ref) }
+                    if (linked > 0) {
+                        TextButton(onClick = viewModel::openComparator, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(if (linked == 1) "Comparar con otras fuentes" else "Fuentes de esta obra ($linked): comparar y cambiar")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
@@ -358,6 +366,24 @@ fun DetailScreen(
             onSearch = viewModel::searchOtherSources,
             onPick = { otherDialog = false; viewModel.switchSource(it) },
             onDismiss = { otherDialog = false; viewModel.dismissOtherSources() },
+            coverage = state.coverage,
+            next = state.nextChapter,
+            activeRef = state.activeRef,
+            activeName = state.identity?.refs?.firstOrNull { it.active }?.label ?: state.manga?.sourceName ?: "MangaDex",
+            onCheck = viewModel::checkCoverage,
+        )
+    }
+
+    if (state.comparing) {
+        ComparatorDialog(
+            refs = state.identity?.refs.orEmpty().filter { hasReadingSource(it.ref) },
+            coverage = state.coverage,
+            next = state.nextChapter,
+            onCheck = viewModel::checkLinked,
+            onUse = viewModel::useLinked,
+            onRefresh = viewModel::refreshComparator,
+            onSearchOthers = { viewModel.closeComparator(); otherDialog = true; viewModel.searchOtherSources() },
+            onDismiss = viewModel::closeComparator,
         )
     }
 
@@ -669,7 +695,14 @@ private fun ChapterRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Qué es la entrada si no es un capítulo normal (los avisos se pueden abrir, pero no cuentan).
+            val kind = remember(chapter) { com.mangamanhwa.app.data.works.ChapterClassifier.classifyOne(chapter) }
             val details = buildList {
+                when {
+                    kind.kind.excluded -> add("${kind.kind.label} (no cuenta)")
+                    kind.kind.extra || kind.kind == com.mangamanhwa.app.data.works.ChapterKind.SPLIT -> add(kind.kind.label)
+                    !kind.sure -> add("${kind.kind.label} (dudoso)")
+                }
                 add(chapter.languageLabel)
                 formatDate(chapter.publishedAt)?.let(::add)
                 if (chapter.groups.isNotEmpty()) add(chapter.groups.joinToString(", "))

@@ -17,6 +17,9 @@ import com.mangamanhwa.app.ui.explore.normalizeTitle
 import com.mangamanhwa.app.ui.explore.toUserMessage
 import com.mangamanhwa.app.data.mal.MalEntry
 import com.mangamanhwa.app.data.works.Availability
+import com.mangamanhwa.app.data.works.ChapterClassifier
+import com.mangamanhwa.app.data.works.Coverage
+import com.mangamanhwa.app.data.works.CoverageState
 import com.mangamanhwa.app.data.works.SearchOutcome
 import com.mangamanhwa.app.data.works.SourceCheckEntity
 import com.mangamanhwa.app.data.mal.MalLinkEntity
@@ -81,6 +84,10 @@ data class DetailState(
     val sourceCheck: SourceCheckEntity? = null,
     /** Orden de la lista: true = del capítulo 1 al último (se recuerda por obra). */
     val ascending: Boolean = false,
+    /** Lo comprobado de cada fuente candidata o vinculada (por referencia): nunca 0 si no se sabe. */
+    val coverage: Map<String, CoverageState> = emptyMap(),
+    /** "Fuentes de esta obra" (comparador de las fuentes vinculadas) abierto. */
+    val comparing: Boolean = false,
     /** Mostrar solo los capítulos descargados (al entrar desde Descargas, o a mano). */
     val downloadedOnly: Boolean = false,
 ) {
@@ -95,6 +102,14 @@ data class DetailState(
     val visibleChapters: List<Chapter> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         ChapterOrder.sorted(if (downloadedOnly) downloadedChapters else chapters, ascending)
     }
+
+    /** El capítulo que le toca leer (null si aún no ha leído nada): se mira si cada fuente lo tiene. */
+    val nextChapter: Double?
+        get() = readUpTo.takeIf { it > 0 }?.let { kotlin.math.floor(it) + 1 }
+
+    /** La fuente de lectura activa (null si no tiene: obra importada de MyAnimeList sin fuente). */
+    val activeRef: String?
+        get() = library?.sourceId ?: manga?.id?.takeIf { com.mangamanhwa.app.data.hasReadingSource(it) }
 
     /** Hasta dónde ha leído el usuario: en Shiori o en MyAnimeList (lo que sea más). */
     val readUpTo: Double
@@ -123,14 +138,13 @@ data class DetailState(
 
     val downloadedCount: Int get() = downloads.values.count { it.downloadState == DownloadState.DONE }
 
-    val continueTarget: ContinueTarget?
-        get() {
+    val continueTarget: ContinueTarget? by lazy(LazyThreadSafetyMode.PUBLICATION) {
             // Si la fuente no respondió, se puede seguir con lo descargado.
             val chapters = chapters.ifEmpty { downloadedChapters }
-            if (chapters.isEmpty()) return null
-            val latest = progress.values.maxByOrNull { it.updatedAt }
+            if (chapters.isEmpty()) return@lazy null
+            val latest = ChapterOrder.latestStoryProgress(chapters, progress)
             val latestChapter = latest?.let { p -> chapters.firstOrNull { it.id == p.chapterId } }
-            return when {
+            when {
                 latest == null || latestChapter == null -> Chapters.first(chapters)?.let {
                     ContinueTarget(it, "Empezar a leer")
                 }
@@ -138,7 +152,7 @@ data class DetailState(
                     latestChapter,
                     "Continuar · Cap. ${latestChapter.number ?: "?"}",
                 )
-                else -> Chapters.next(chapters, latestChapter)?.let {
+                else -> ChapterOrder.nextStory(chapters, latestChapter)?.let {
                     ContinueTarget(it, "Leer Cap. ${it.number ?: "?"}")
                 } ?: ContinueTarget(latestChapter, "Releer Cap. ${latestChapter.number ?: "?"}")
             }
@@ -156,7 +170,7 @@ private fun scheduleText(entry: com.mangamanhwa.app.data.local.LibraryEntity): S
 }
 
 /** Una referencia externa de la obra: [label] ("MangaDex", nombre de la extensión...) y su [ref]. */
-data class WorkRef(val label: String, val ref: String, val active: Boolean)
+data class WorkRef(val label: String, val ref: String, val active: Boolean, val installed: Boolean = true)
 
 /**
  * Identidad de Shiori de la obra: [workId] (permanente, igual en todas sus fuentes), su número de
@@ -274,11 +288,12 @@ class DetailViewModel(
         val malId = all.firstOrNull { it.provider == com.mangamanhwa.app.data.works.Providers.MAL }
             ?.ref?.let(com.mangamanhwa.app.data.MalIds::parse)
         val refs = all.filter { it.provider != com.mangamanhwa.app.data.works.Providers.MAL }.map { r ->
+            val installed = r.provider == com.mangamanhwa.app.data.works.Providers.MANGADEX || ExtIds.sourceId(r.ref)?.let { it in names } == true
             val name = when (r.provider) {
                 com.mangamanhwa.app.data.works.Providers.MANGADEX -> "MangaDex"
                 else -> ExtIds.sourceId(r.ref)?.let { names[it] } ?: "Extensión no instalada"
             }
-            WorkRef(name, r.ref, r.ref == active)
+            WorkRef(name, r.ref, r.ref == active, installed)
         }.distinctBy { it.ref }
         val aliases = runCatching { repository.workTitles(workId) }.getOrDefault(emptyList())
             .filter { it.kind == com.mangamanhwa.app.data.works.WorkTitleEntity.USER }.map { it.title }
@@ -310,7 +325,7 @@ class DetailViewModel(
                 .onSuccess { chapters ->
                     remote.update { it.copy(chapters = chapters, chaptersLoading = false) }
                     // Al ver la lista de capítulos, desaparece la etiqueta "NUEVO" de la biblioteca.
-                    repository.markSeen(mangaId, chapters.mapNotNull { it.numberValue }.maxOrNull())
+                    repository.markSeen(mangaId, ChapterClassifier.narrativeNumbers(chapters).maxOrNull())
                     // Lo leído en MyAnimeList se marca también aquí (solo avanza).
                     runCatching { mal?.applyProgress(mangaId, chapters) }
                 }
@@ -355,6 +370,12 @@ class DetailViewModel(
     private companion object {
         /** Títulos distintos que se prueban como mucho al buscar en otras fuentes. */
         const val MAX_OTHER_QUERIES = 3
+
+        /** Candidatas que se comprueban solas en "Buscar en otras fuentes" (las demás, al pedirlo). */
+        const val MAX_AUTO_COVERAGE = 16
+
+        /** De ellas, cuántas sin el mismo título (las del mismo título van siempre primero). */
+        const val AUTO_COVERAGE_LOOSE = 6
     }
 
     /** Busca esta obra en las extensiones instaladas (y en MangaDex si es de una extensión). */
@@ -391,9 +412,23 @@ class DetailViewModel(
             val first = queries.first()
             val names = (known + typed).map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
             fun exact(m: Manga) = normalizeTitle(m.title) in names || m.altTitles.any { normalizeTitle(it) in names }
-            fun add(hits: List<SourceHit>) = remote.update { s ->
-                val merged = (s.otherSources.orEmpty() + hits).distinctBy { it.manga.id }
-                s.copy(otherSources = merged.sortedByDescending { it.exact })
+            rememberActiveCoverage()
+            // Cada candidata se comprueba en cuanto aparece (pocas a la vez, con lo guardado si es
+            // reciente): las del mismo título siempre; de las demás, las primeras.
+            val requested = HashSet<String>()
+            var looseChecks = 0
+            fun add(hits: List<SourceHit>) {
+                remote.update { s ->
+                    val merged = (s.otherSources.orEmpty() + hits).distinctBy { it.manga.id }
+                    s.copy(otherSources = merged.sortedByDescending { it.exact })
+                }
+                for (hit in hits.sortedByDescending { it.exact }) {
+                    if (hit.manga.id in requested || requested.size >= MAX_AUTO_COVERAGE) continue
+                    if (!hit.exact && looseChecks >= AUTO_COVERAGE_LOOSE) continue
+                    if (!hit.exact) looseChecks++
+                    requested += hit.manga.id
+                    launch { cover(hit.manga, force = false) }
+                }
             }
             val currentSource = ExtIds.sourceId(manga.id)
             // MangaDex también, salvo que la obra ya sea de MangaDex (obras de extensiones y «Sin fuente»).
@@ -478,7 +513,107 @@ class DetailViewModel(
 
     fun dismissOtherSources() {
         otherJob?.cancel()
-        remote.update { it.copy(otherSources = null, otherSearching = false, otherProgress = null) }
+        // Las comprobaciones a medias se cancelan con la búsqueda: no se quedan en "Comprobando".
+        remote.update { s ->
+            s.copy(otherSources = null, otherSearching = false, otherProgress = null, coverage = s.coverage.filterValues { it !is CoverageState.Checking })
+        }
+    }
+
+    /** Comprueba (otra vez) los capítulos de una fuente candidata o vinculada. */
+    fun checkCoverage(manga: Manga) {
+        viewModelScope.launch { cover(manga, force = true) }
+    }
+
+    private fun setCoverage(ref: String, state: CoverageState) = remote.update { it.copy(coverage = it.coverage + (ref to state)) }
+
+    /** Lo que tiene la fuente [manga]: lo guardado si es reciente; si no, se pregunta a la fuente. */
+    private suspend fun cover(manga: Manga, force: Boolean) {
+        val ref = manga.id
+        if (!force) {
+            val cached = repository.coverage.cached(listOf(ref))[ref]
+            if (cached != null && repository.coverage.isFresh(cached)) return setCoverage(ref, cached)
+        }
+        setCoverage(ref, CoverageState.Checking)
+        try {
+            setCoverage(ref, repository.checkCoverage(manga, force))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            remote.update { s -> s.copy(coverage = s.coverage.filterNot { (k, v) -> k == ref && v is CoverageState.Checking }) }
+            throw e
+        }
+    }
+
+    /**
+     * La fuente activa se cuenta con los capítulos que ya se cargaron de ella (sin otra consulta). Solo
+     * si vinieron de la fuente: los descargados que se ven sin conexión no dicen lo que tiene.
+     */
+    private suspend fun rememberActiveCoverage() {
+        val ref = state.value.activeRef ?: return
+        val chapters = repository.cachedChapters(ref) ?: return
+        val counted = CoverageState.Counted(Coverage.of(chapters), System.currentTimeMillis())
+        repository.coverage.remember(ref, counted)
+        setCoverage(ref, counted)
+    }
+
+    /** "Fuentes de esta obra": lo guardado al momento y, de las nunca comprobadas, se pregunta. */
+    fun openComparator() {
+        remote.update { it.copy(comparing = true) }
+        compareJob?.cancel()
+        compareJob = viewModelScope.launch { loadLinked(force = false) }
+    }
+
+    /** Vuelve a comprobar todas las fuentes vinculadas (solo cuando se pide). */
+    fun refreshComparator() {
+        compareJob?.cancel()
+        compareJob = viewModelScope.launch { loadLinked(force = true) }
+    }
+
+    fun closeComparator() {
+        compareJob?.cancel()
+        remote.update { s -> s.copy(comparing = false, coverage = s.coverage.filterValues { it !is CoverageState.Checking }) }
+    }
+
+    private var compareJob: kotlinx.coroutines.Job? = null
+
+    private suspend fun loadLinked(force: Boolean) = kotlinx.coroutines.coroutineScope {
+        rememberActiveCoverage()
+        val refs = linkedRefs()
+        val cached = repository.coverage.cached(refs.map { it.ref })
+        remote.update { it.copy(coverage = it.coverage + cached) }
+        // Una extensión desinstalada no se puede consultar: se queda con lo último que se supo.
+        refs.filter { it.installed && (force || cached[it.ref] == null) }.forEach { r -> launch { cover(linkedManga(r), force) } }
+    }
+
+    /** Las fuentes de lectura vinculadas a la obra (sin MyAnimeList). */
+    private fun linkedRefs(): List<WorkRef> =
+        state.value.identity?.refs.orEmpty().filter { com.mangamanhwa.app.data.hasReadingSource(it.ref) }
+
+    /** Una fuente vinculada como obra (con el título y la portada de la ficha: no se pierden al cambiar). */
+    private fun linkedManga(ref: WorkRef): Manga {
+        val m = state.value.manga
+        return Manga(
+            id = ref.ref,
+            title = m?.title.orEmpty(),
+            coverUrl = m?.coverUrl,
+            description = "",
+            status = null,
+            year = null,
+            originalLanguage = m?.originalLanguage,
+            genres = emptyList(),
+            authors = emptyList(),
+            sourceName = ref.label.takeIf { ExtIds.isExt(ref.ref) },
+        )
+    }
+
+    /** Vuelve a comprobar una fuente vinculada. */
+    fun checkLinked(ref: WorkRef) {
+        if (ref.installed) checkCoverage(linkedManga(ref))
+    }
+
+    /** Pasa a otra fuente ya vinculada, sin volver a buscarla (conserva todo, como "Buscar en otras fuentes"). */
+    fun useLinked(ref: WorkRef) {
+        if (ref.active || !ref.installed) return
+        remote.update { it.copy(comparing = false) }
+        switchSource(SourceHit(linkedManga(ref), ref.label, exact = true))
     }
 
     fun consumeMoved() = remote.update { it.copy(movedTo = null) }

@@ -1,5 +1,10 @@
 package com.mangamanhwa.app.data.mal
 
+import com.mangamanhwa.app.data.works.ChapterClassifier
+import com.mangamanhwa.app.data.works.Coverage
+import com.mangamanhwa.app.data.works.CoverageState
+import com.mangamanhwa.app.data.works.ProviderCandidate
+import com.mangamanhwa.app.data.works.ProviderRanking
 import android.content.Context
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.MdLookup
@@ -690,8 +695,20 @@ class MalSync(
 
     /** Una obra encontrada, ya comprobada, con sus capítulos. */
     private class Hit(val manga: Manga, val chapters: List<Chapter>) {
-        /** Último capítulo en español. */
-        val last: Double = chapters.mapNotNull { it.numberValue }.maxOrNull() ?: 0.0
+        /** Lo que tiene de la historia (sin avisos ni repetidos; otra traducción no cuenta dos veces). */
+        val coverage: Coverage = Coverage.of(chapters)
+
+        /** Último capítulo de la historia en español. */
+        val last: Double = coverage.last ?: 0.0
+
+        /** Mejor que [other] según las reglas de [ProviderRanking] (no solo por el número más alto). */
+        fun betterThan(other: Hit, progress: Double): Boolean {
+            val next = progress.takeIf { it > 0 }?.let { floor(it) + 1 }
+            val cmp = ProviderRanking.comparator(next, active = other.manga.id)
+            return cmp.compare(candidate(), other.candidate()) < 0
+        }
+
+        private fun candidate() = ProviderCandidate(manga.id, CoverageState.Counted(coverage, 0))
     }
 
     /** La mejor obra encontrada (o ninguna) y en cuántos proveedores se buscó. */
@@ -715,7 +732,7 @@ class MalSync(
         var best: Hit? = null
         var tried = 0
         fun consider(hit: Hit) {
-            if (hit.manga.id != exclude && (best == null || hit.last > best!!.last)) best = hit
+            if (hit.manga.id != exclude && (best == null || hit.betterThan(best!!, progress))) best = hit
         }
         fun enough() = best?.let { it.last >= progress } == true
         suspend fun fromMangaDex() {
@@ -848,7 +865,7 @@ class MalSync(
     /** Una obra terminada de 20 capítulos no puede tener 300: sería otra con el mismo nombre. */
     private fun plausible(entry: MalEntry, chapters: List<Chapter>): Boolean {
         if (entry.numChapters <= 0) return true
-        val last = chapters.mapNotNull { it.numberValue }.maxOrNull() ?: return true
+        val last = ChapterClassifier.narrativeNumbers(chapters).maxOrNull() ?: return true
         return last <= entry.numChapters * 1.5 + 5
     }
 
@@ -866,10 +883,12 @@ class MalSync(
         // Solo en su fuente activa (lo aplicado se apunta una vez, para esa fuente).
         val active = db.libraryDao().get(mangaId)?.sourceId ?: return
         if (chapters.any { it.mangaId != active }) return
-        val available = chapters.mapNotNull { it.numberValue }.filter { it > 0 }.maxOrNull() ?: return
+        val available = ChapterClassifier.narrativeNumbers(chapters).filter { it > 0 }.maxOrNull() ?: return
         val target = link.malChaptersRead
         val done = db.progressDao().completedFor(mangaId).mapTo(HashSet()) { it.chapterId }
+        // Los avisos y anuncios no se marcan: no son capítulos de la historia.
         val toMark = chapters.filter { c ->
+            if (ChapterClassifier.isExcluded(c)) return@filter false
             val n = c.numberValue ?: return@filter false
             n > link.appliedRead && n <= target && c.id !in done
         }

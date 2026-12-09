@@ -377,7 +377,7 @@ private fun ExplorePage(
         onChange = { scope.launch { repo.setQuality(q.copy(hideUnknownFormat = it)) } },
     )
     Text(
-        "Nunca afectan a tu biblioteca, al historial ni a las descargas. El número de capítulos es el que informa cada fuente (puede incluir avisos).",
+        "Nunca afectan a tu biblioteca, al historial ni a las descargas. El número de capítulos cuenta solo los de la historia (sin avisos, anuncios ni repetidos).",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

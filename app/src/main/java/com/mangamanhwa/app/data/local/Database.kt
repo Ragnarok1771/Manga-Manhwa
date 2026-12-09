@@ -293,8 +293,9 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.WorkTitleEntity::class,
         com.mangamanhwa.app.data.works.SourceCheckEntity::class,
         com.mangamanhwa.app.data.FormatOverrideEntity::class,
+        com.mangamanhwa.app.data.works.ProviderCoverageEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -310,8 +311,25 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun workTitleDao(): com.mangamanhwa.app.data.works.WorkTitleDao
     abstract fun sourceCheckDao(): com.mangamanhwa.app.data.works.SourceCheckDao
     abstract fun formatDao(): com.mangamanhwa.app.data.FormatDao
+    abstract fun providerCoverageDao(): com.mangamanhwa.app.data.works.ProviderCoverageDao
 
     companion object {
+        /**
+         * v14 (solo añade una tabla): lo comprobado de cada fuente de una obra (capítulos de la historia,
+         * último, huecos, avisos excluidos y la fecha), para comparar fuentes sin repetir consultas.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `provider_coverage` (`ref` TEXT NOT NULL, `state` TEXT NOT NULL, " +
+                        "`narrative` INTEGER NOT NULL, `first` REAL, `last` REAL, `gaps` TEXT NOT NULL, `extras` INTEGER NOT NULL, " +
+                        "`excluded` INTEGER NOT NULL, `duplicates` INTEGER NOT NULL, `unknown` INTEGER NOT NULL, " +
+                        "`languages` TEXT NOT NULL, `numbers` TEXT NOT NULL, `message` TEXT, `tookMs` INTEGER NOT NULL, " +
+                        "`checkedAt` INTEGER NOT NULL, PRIMARY KEY(`ref`))",
+                )
+            }
+        }
+
         /**
          * v13 (solo añade): en los vínculos con MyAnimeList, la entrada propuesta cuando la coincidencia
          * es dudosa (no se envía nada hasta que el usuario la confirme).

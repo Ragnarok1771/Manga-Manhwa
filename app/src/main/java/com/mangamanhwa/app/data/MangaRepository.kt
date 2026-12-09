@@ -122,6 +122,21 @@ class MangaRepository(
     /** Lo comprobado de las obras de extensiones (+18, país, formato, géneros, capítulos, número de MyAnimeList). */
     val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats)
 
+    /**
+     * Comprobación de lo que tiene cada fuente de una obra (capítulos de la historia, último, huecos).
+     * Pide la lista directamente a la fuente: sin conexión no se cuentan los descargados (eso sería
+     * decir que la fuente tiene menos de los que tiene).
+     */
+    val coverage = com.mangamanhwa.app.data.works.CoverageChecker(db.providerCoverageDao(), fetch = { ref ->
+        if (ExtIds.isExt(ref)) extensions.chapters(ref) else api.getChapters(ref)
+    })
+
+    /** Comprueba la fuente [manga] (una obra de un resultado de búsqueda o una fuente vinculada). */
+    suspend fun checkCoverage(manga: Manga, force: Boolean = false): com.mangamanhwa.app.data.works.CoverageState {
+        if (ExtIds.isExt(manga.id)) extensions.remember(manga)
+        return coverage.check(manga.id, force)
+    }
+
     /** Busca una obra en todo MangaDex por sus títulos (aunque no tenga capítulos en español). */
     suspend fun findOnMangaDexByTitle(titles: List<String>, maxQueries: Int = 2): MdLookup? =
         api.findByTitle(titles, maxQueries)
@@ -854,7 +869,8 @@ class MangaRepository(
             return EntryOutcome(ok = false)
         }
         markUpdateCheck(entry.mangaId, failed = false)
-        val numbers = chapters.mapNotNull { it.numberValue }.distinct()
+        // Solo los capítulos de la historia: un aviso o un anuncio no es un capítulo nuevo ni el último.
+        val numbers = com.mangamanhwa.app.data.works.ChapterClassifier.narrativeNumbers(chapters)
         val latest = numbers.maxOrNull()
         val schedule = UpdateSchedule.estimate(chapters, now, zone)
         val lastAt = chapters.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt) }.maxOrNull()
@@ -937,14 +953,17 @@ class MangaRepository(
         val reachedEnd = canComplete && totalPages > 0 && page >= totalPages - 1
         val now = System.currentTimeMillis()
         val workId = workFor(chapter, manga)
-        if (reachedEnd && db.statsDao().getRead(chapter.id) == null) {
+        // Un aviso, anuncio, reseña o publicidad se puede abrir y su posición se guarda, pero no cuenta
+        // como capítulo leído (ni en las estadísticas ni en "hasta dónde vas"). Lo guardado antes no se toca.
+        val notStory = com.mangamanhwa.app.data.works.ChapterClassifier.isExcluded(chapter)
+        if (reachedEnd && !notStory && db.statsDao().getRead(chapter.id) == null) {
             db.statsDao().upsertRead(ChapterReadEntity(chapter.id, workId, now, sourceId = chapter.mangaId))
         }
         db.progressDao().upsert(
             ChapterProgressEntity(
                 chapterId = chapter.id,
                 mangaId = workId,
-                chapterNumber = chapter.number,
+                chapterNumber = chapter.number.takeUnless { notStory },
                 lastPage = page,
                 totalPages = totalPages,
                 completed = reachedEnd || previous?.completed == true,
@@ -1001,7 +1020,7 @@ class MangaRepository(
                     ChapterProgressEntity(
                         chapterId = it.id,
                         mangaId = workIds.getValue(it.mangaId),
-                        chapterNumber = it.number,
+                        chapterNumber = it.number.takeUnless { _ -> com.mangamanhwa.app.data.works.ChapterClassifier.isExcluded(it) },
                         lastPage = (it.pages - 1).coerceAtLeast(0),
                         totalPages = it.pages,
                         completed = true,
