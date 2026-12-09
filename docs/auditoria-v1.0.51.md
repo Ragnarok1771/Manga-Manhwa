@@ -924,3 +924,157 @@ release): **Probado en emulador** (arranque y navegación básica). Ninguno de l
 9. Explorar: novelas y cómics occidentales no deben salir; las adaptaciones a manhwa sí.
 10. Biblioteca en 4 columnas: «NUEVO», «+N» y el icono de sin fuente se ven enteros.
 11. Una tira muy larga: menú → «Calidad de esta página» debe decir «decodificada por partes».
+
+# Etapa C (v1.0.62)
+
+Aprobación de la etapa B.1 (v1.0.60) y autorización de la etapa C (9-12-2026), en el orden
+C.0 → C.1 → C.2 → C.3 → C.4. No se empieza el documento maestro. Al terminar la etapa C se detiene el
+desarrollo para las pruebas en el móvil y la tercera auditoría externa.
+
+Base de datos v13 y v14: dos migraciones que **solo añaden** (la columna `proposedMalId` y la tabla
+`provider_coverage`). Ninguna borra ni transforma datos; la copia protegida previa a la migración se
+sigue haciendo. Todas las migraciones están ahora en una sola lista (`AppDatabase.ALL_MIGRATIONS`),
+que usan la app y la recuperación de copias protegidas.
+
+## C.0a. Criterio de capítulo leído (§2)
+
+Tres modos en Ajustes → Lector: **Automático** (por defecto: llegar al final pasando páginas lo marca,
+sin tiempo mínimo por página), **Preguntar si salto al final** (un salto con la barra de páginas o un
+salto largo ofrece marcarlo) y **Manual**. Releer no desmarca ni baja lo leído. Sustituye el umbral de
+0,7 s por página de la B.1. Va en las copias. Pruebas: `ReaderRestoreTest`, `StageC3Test`
+(preferencias en las copias).
+
+## C.0b. MyAnimeList (§3)
+
+Preferencias (capítulos, estados, valoraciones, añadir obras nuevas, enviar lo pendiente al volver la
+conexión, traer cambios). **Vincular no es añadir**: con «Añadir obras nuevas» apagado se vincula sin
+tocar la lista. Las coincidencias por título dudosas (varias obras o tipo distinto) se proponen en la
+ficha y no se envía nada hasta confirmarlas. Lo pendiente se envía con un trabajo único con red aunque
+la app esté cerrada; los envíos son idempotentes. Ajustes muestra pendientes, errores y obras por
+confirmar. Documentado en `docs/myanimelist.md`. Pruebas: `MalSyncTest`.
+
+## C.0c. Selector +18 y etiquetas de la Biblioteca (§4, §5)
+
+- Selector de tres modos: **Excluir +18** (rojo, por defecto), **Todos** (verde) y **Solo +18**
+  (amarillo), con icono y texto. «Solo +18» muestra solo obras clasificadas como adultas con seguridad
+  (nunca las desconocidas). Sin la edad confirmada siempre es «Excluir». Quien tenía el botón +18
+  encendido pasa a «Todos». La Biblioteca y las fichas no cambian. Pruebas: `AdultFilterTest`.
+- Etiquetas de las tarjetas proporcionales a la portada en 3 y 4 columnas: letra, márgenes y esquinas
+  más pequeños; cada etiqueta mide lo que su texto. Pruebas: `LibraryCardsLayoutTest`.
+
+## C.1. Obras equivalentes y búsquedas coherentes (§6, §11, §13)
+
+- `WorkGrouper`: en Explorar, una tarjeta por obra con «en N fuentes». Se juntan resultados por
+  identidad de Shiori o número de MyAnimeList, o por título exacto con un autor en común o un título
+  distintivo; se separan si algo lo contradice (origen, autores, identificadores). **Nunca solo por
+  parecido del título**; ante la duda quedan separados. «86» y «86: Operation High School» quedan
+  aparte. Ninguna entrada se pierde: las demás quedan para la ficha.
+- `TitleQueries.plan`: la búsqueda de una obra, la de MyAnimeList y el diagnóstico usan las mismas
+  consultas (títulos guardados, alternativos y alias). Los títulos cortos o numéricos se buscan tal
+  cual. Un tiempo agotado no se cuenta como «no existe».
+- Una corrección manual de formato hecha en cualquiera de las fuentes agrupadas vale para la tarjeta.
+- Pruebas: `WorkGroupingTest` (incluye los casos de regresión de la autorización con datos ficticios).
+
+## C.2. Capítulos reales y comparación de fuentes (§7, §8, §9, §19)
+
+- `ChapterClassifier` clasifica cada entrada **solo con sus datos** (título, número, idioma, grupo):
+  historia, intermedios (decimales), partes, historias secundarias, especiales, avisos, comunicados,
+  reseñas, publicidad, repetidos y sin clasificar (se conserva y se marca «dudoso»). Reglas en
+  `docs/capitulos.md`.
+- Los avisos, comunicados, reseñas y publicidad **no** son capítulos nuevos, ni el último capítulo,
+  ni cuentan como leídos; lo ya guardado no se toca. Caso real: I Killed the Main Player en
+  Mangas.in («141: Reseña», «140.1: Aviso») → la historia llega al 140.
+- `Coverage`: capítulos de la historia distintos (las partes cuentan como su número), último, huecos,
+  extras, avisos fuera, repetidos, idiomas.
+- `ProviderRanking`: el orden es (1) tiene tu siguiente capítulo, (2) misma edición, (3) más capítulos
+  de la historia, (4) último capítulo, (5) menos huecos, (6) menos fallos, (7) más rápida, (8) más
+  extras; en empate gana la fuente activa. Se dice el motivo. «Recomendada» solo si se comprobaron
+  todas; si no, «Mejor comprobada». **Nunca se cambia de fuente sin que lo elija el usuario.**
+- **Comparación antes de vincular (§19)**: en «Buscar en otras fuentes», cada candidata se comprueba
+  sola, de 3 en 3 (20 s como máximo cada una, caché de 6 h en memoria y en la tabla
+  `provider_coverage`). Estados progresivos: «Sin comprobar», «Comprobando…», «N capítulos», «Error» o
+  «Sin respuesta» con reintento. **Nunca se muestra 0 si no se sabe.** Con tres resultados se ve cuál
+  tiene más sin tocar ninguno.
+- **Comparador en la ficha**: «Fuentes de esta obra (N): comparar y cambiar» lista las fuentes ya
+  vinculadas con su cobertura, la fecha de comprobación y la recomendación; «Leer en esta fuente»
+  cambia sin repetir la búsqueda y conserva identidad, estado, valoración, historial y progreso.
+- MyAnimeList elige la fuente con las mismas reglas.
+- Pruebas: `ChapterCoverageTest` (16), `ChapterKindsRepoTest` (3), `C2ScreensTest` (2, con capturas).
+
+## C.3. Capítulo alternativo, diagnóstico, copias y avisos (§10, §12, §14, §15)
+
+- **Capítulo alternativo (§10)**: si un capítulo no carga, el lector ofrece «Buscar alternativa»: el
+  mismo capítulo (mismo número, de la historia, volumen que no contradiga; entero o la misma parte;
+  primero el mismo idioma) en las otras fuentes **ya vinculadas** a la obra. Se lee desde ahí con su
+  origen a la vista; no cambia la fuente activa ni las descargas. Pruebas: `StageC3Test`.
+- **Diagnóstico (§12)**: separa la fuente activa, otras fuentes con la obra, candidatas con otro
+  título, sin resultados, con error, sin respuesta y sin consultar. Ya no dice «ninguna extensión» si
+  la activa la encontró; cuenta capítulos de la historia. «Fuente activa» dice el nombre real (antes
+  «?»).
+- **Copias (§14)**:
+  - Formato 3: una referencia reclamada por dos obras de la copia, o referencias que apuntan a obras
+    distintas del móvil, **no unen obras**: se mantienen separadas y se informa («…se mantuvieron
+    separadas»). Restaurar dos veces da lo mismo.
+  - La lista de copias se relee al volver a Shiori (p. ej. del gestor de archivos).
+  - La retención solo borra copias **automáticas** de la misma carpeta; nunca manuales, guardadas en
+    archivo, de fuentes ni protegidas (prueba nueva).
+  - Las preferencias nuevas (criterio de leído, MyAnimeList, +18) van en las copias.
+  - **Copia protegida (previa a una migración)**: «Recuperar datos» la abre aparte, la actualiza a la
+    versión actual con todas las migraciones (sin tocar el archivo original) y junta lo que falta con
+    lo actual, sin borrar nada. Prueba: `IdentityTest.recoversDataFromAProtectedCopy` (copia v8).
+- **Avisos (§15)**: los avisos y comunicados no generan notificaciones de capítulo nuevo; se mantiene
+  la deduplicación sin impedir avisos futuros de la misma obra. `checkUpdates()` sigue revisando la
+  fuente activa de cada obra. La etiqueta «Nuevo» hasta las 00:00 **sigue pendiente** (fase posterior).
+
+## Estado de la etapa C
+
+| # | Punto | Estado |
+|---|---|---|
+| C.0a | Criterio de leído | Implementado. Probado automáticamente. **Pendiente de comprobación** |
+| C.0b | MyAnimeList | Implementado. Probado automáticamente (API simulada). **Pendiente de comprobación** con la cuenta real |
+| C.0c | +18 y etiquetas | Implementado. Probado automáticamente y Probado (simulado): capturas. **Pendiente de comprobación** |
+| C.1 | Agrupar obras y búsquedas | Implementado. Probado automáticamente (datos ficticios). **Pendiente de comprobación** con las fuentes del usuario |
+| C.2 | Capítulos reales y comparación | Implementado. Probado automáticamente y Probado (simulado): capturas. **Pendiente de comprobación** |
+| C.3 | Alternativa, diagnóstico, copias y avisos | Implementado. Probado automáticamente. **Pendiente de comprobación** |
+| C.4 | Fuente activa, copia protegida | Implementado. Probado automáticamente. **Pendiente de comprobación** con la copia real |
+
+Regresiones: la batería completa (308 pruebas; 1 omitida, la que usa la API real de MangaDex), Lint sin
+errores (34 avisos) y la compilación release con R8 pasan en local. La v1.0.62 la compila la CI
+(ejecución 62). Ninguno de los puntos está todavía **Verificado en dispositivo**.
+
+## Riesgos y limitaciones de la etapa C
+
+- La clasificación de capítulos depende del título y el número que publica cada fuente. Un aviso con
+  un título normal («Capítulo 141») no se puede distinguir; uno sin número queda «sin clasificar»
+  (cuenta, marcado como dudoso).
+- La comprobación de cobertura descarga la lista de capítulos de cada candidata (no las páginas): con
+  muchas candidatas tarda; por eso son 3 a la vez, máximo 16 automáticas y caché de 6 h.
+- «Recomendada» compara solo lo comprobado; una fuente que no responde no entra en la comparación.
+- El capítulo alternativo solo busca en fuentes ya vinculadas a la obra (no busca obras nuevas) y
+  necesita la extensión instalada.
+- Agrupar en Explorar es prudente: puede dejar separadas obras que sí son la misma si las fuentes no
+  dan autores ni identificadores.
+- La recuperación de la copia protegida junta datos; no deshace cambios posteriores ni sustituye lo
+  actual.
+- `checkUpdates()` solo revisa la fuente activa de cada obra.
+
+## Qué comprobar en el móvil (v1.0.62)
+
+1. Ajustes → Lector: probar los tres modos de «capítulo leído»; saltar al final con la barra en
+   «Preguntar» debe ofrecer marcarlo.
+2. Explorar: el selector +18 (Excluir / Todos / Solo +18) se recuerda; Biblioteca en 3 y 4 columnas:
+   etiquetas pequeñas y enteras.
+3. Explorar: una obra que esté en varias fuentes sale una sola vez con «en N fuentes»; «86» y
+   «86: Operation High School» por separado.
+4. I Killed the Main Player: la ficha y la tarjeta deben decir 140 capítulos de la historia; «141:
+   Reseña» y «140.1: Aviso» marcados como «Aviso (no cuenta)».
+5. Ficha → «Buscar en otras fuentes»: con varias candidatas se ve progresivamente «Comprobando…» y
+   luego los capítulos de cada una, la «Recomendada» o «Mejor comprobada» y el motivo, sin elegir
+   ninguna. Nunca un 0 mientras se comprueba.
+6. Ficha → «Fuentes de esta obra»: comparar y cambiar de fuente; el progreso se mantiene.
+7. Un capítulo que no carga: «Buscar alternativa» en el lector.
+8. Menú de la ficha → diagnóstico: «Fuente activa» con el nombre real.
+9. Copias: borrar una copia desde el gestor de archivos y volver: la lista se actualiza. La copia
+   protegida que no se podía restaurar: «Recuperar datos».
+10. MyAnimeList: preferencias, una obra con coincidencia dudosa (se propone en la ficha) y enviar lo
+    pendiente tras el modo avión.

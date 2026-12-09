@@ -17,9 +17,12 @@ aún no se ha empezado.
 3. **Etapa B.1** (lector, actualización de Biblioteca, progreso sin conexión, reintento de páginas,
    formatos, +18, etiquetas e imágenes largas; y, **adelantados** por decisión del usuario, el orden de
    capítulos, localizar el actual, el selector de capítulos del lector y el rediseño de Descargas):
-   entregada en la v1.0.60. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en
-   el móvil y de la aprobación.**
-4. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
+   entregada en la v1.0.60 y **aprobada**.
+4. **Etapa C** (criterio de leído, MyAnimeList, +18 de tres modos, obras equivalentes, búsquedas
+   coherentes, capítulos reales, comparación de fuentes, capítulo alternativo, diagnóstico, copias y
+   avisos): entregada en la v1.0.62. Detalle en `docs/auditoria-v1.0.51.md` y `docs/capitulos.md`.
+   **Desarrollo detenido** para las pruebas en el móvil y la tercera auditoría externa.
+5. El documento maestro no se empieza todavía.
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
 
@@ -54,7 +57,7 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   diagnóstico de calidad; BC7 Explorar conserva la posición y busca las portadas que faltan; BC8
   tarjetas de Biblioteca alineadas en 2/3/4 columnas.
 
-## Etapa B.1: entregada en la v1.0.60 (pendiente de aprobación)
+## Etapa B.1: entregada en la v1.0.60 (aprobada)
 
 - Lector: vuelve al capítulo, la página y la altura dentro de la página aunque Android cierre la app;
   abrir un capítulo o llevarlo al final de golpe no lo da por leído; las relecturas no bajan nada.
@@ -68,70 +71,46 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   difuminado +18 solo mientras se comprueba; etiquetas de Biblioteca que caben en 2/3/4 columnas;
   tiras de más de 16 384 px decodificadas por partes.
 
-## Etapa C: búsqueda, cobertura y proveedores por obra (pendiente de autorización)
+## Etapa C: entregada en la v1.0.62 (pendiente de comprobación y de la tercera auditoría)
 
-- Recuperar una página que falla desde otro proveedor de la misma obra: **aprobado para la etapa C**
-  (no se ha empezado).
+Autorizada el 9-12-2026 en el orden C.0 → C.4. Lo que se pidió (C1–C9 de la propuesta anterior) y
+dónde quedó:
 
-- **C1. Capítulos reales.** Clasificar: narrativos normales, decimales narrativos, especiales,
-  historias secundarias, avisos, comunicados, reseñas, anuncios, duplicados y desconocidos. Los avisos
-  y comunicados no cuentan como capítulos; los decimales no se excluyen solos; los desconocidos se
-  conservan marcando la duda. Tener en cuenta volúmenes, ediciones, capítulos divididos y faltantes.
-  Aplicarlo también a disponibilidad, estadísticas, progreso importado y avisos. Hoy `ChapterReport`
-  solo distingue entradas y duplicados, y `MalSync.locate()`/`findInExtensions()` miran sobre todo el
-  número máximo y paran en la primera fuente que alcanza el progreso.
-- **C2. Mejor proveedor.** Separar «encontrar rápido una fuente» de «comparar cobertura». Comparar
-  por: capítulo que se necesita, capítulos narrativos únicos, último narrativo, huecos, idioma,
-  edición, estabilidad y preferencias. No recomendar por tener un número máximo mayor o más avisos.
-  Nunca cambiar de proveedor sin avisar.
-- **C3. Comparador en la ficha.** Ver las fuentes ya vinculadas, comparar su cobertura y cambiar sin
-  repetir la búsqueda: fecha de la última comprobación, último capítulo narrativo, cantidad, extras,
-  avisos y estado, cuando haya datos fiables. Sin consultas masivas desde Explorar (caché y bajo
-  demanda). Se conservan identidad, estado, valoración, historial y progreso.
-- **C4. Búsquedas coherentes.** Unificar lo que comparten la búsqueda de una obra y la masiva; revisar
-  límites de variantes, títulos alternativos y candidatos; usar los títulos y alias guardados; no
-  depender de MangaDex para los títulos traducidos; un tiempo agotado no prueba que la obra no exista;
-  decir cuándo la búsqueda quedó incompleta; confirmación manual ante coincidencias dudosas; no fusionar
-  obras distintas, secuelas, novelas ni remakes por parecido. Casos de regresión (con proveedores
-  controlados y datos ficticios): I Killed the Main Player, The Horizon, The Legend of the Northern
-  Blade, Land of the Lustrous, Latna Saga, The Novel's Extra, Campo de Batalla Superhumano y 86.
-- **C5. Diagnóstico de fuentes.** En `SourceDiagnostics.kt` la fuente activa se excluye de las
-  coincidencias y puede decir que ninguna extensión encontró la obra. Distinguir: coincidencia en la
-  fuente actual, en otras, candidatos con otro título, sin resultados, fuentes no consultadas, errores y
-  tiempos agotados. Corregir «Fuente activa: ?» (viene de `DetailViewModel.diagnose`, que solo
-  reconoce MangaDex o una obra de extensión). Documentar en I Killed the Main Player la diferencia
-  entre la fuente anterior (MangaDex, 8 capítulos en español) y la actual (Mangas.in, 142 entradas
-  numeradas 1–141 cuyas últimas son «Capítulo 141: Reseña» y «Capítulo 140.1: Aviso»).
-- **C6. Copias de seguridad.** Refrescar la lista al volver del gestor de archivos si se borraron o
-  cambiaron archivos; comprobar que quedan 3 automáticas sin tocar manuales ni protegidas; revisar el
-  conflicto de restauraciones de formato 3 en que una referencia externa puede quedar asociada a obras
-  distintas. No borrar ni fusionar datos dudosos automáticamente. La copia protegida que no se podía
-  restaurar (informe del usuario sobre la v1.0.51) entra aquí.
-- **C8. Agrupar obras repetidas (como en Repisa).** Una sola tarjeta para la misma obra en varios
-  proveedores, eligiendo la mejor versión y dejando elegir otra. Solo se agrupan equivalencias
-  **confirmadas** (identidad, MAL, MangaDex, títulos alternativos verificados); **nunca solo por
-  parecido del título**. «86: Operation High School» (y otros spin-offs, secuelas, novelas o remakes)
-  queda separada de la obra principal «86». No destructivo: se puede deshacer y no borra referencias.
-- **C9. Comparar la cobertura real.** Contar capítulos narrativos únicos, sin avisos ni comunicados,
-  conservando los decimales narrativos; mostrar la fecha de comprobación y los huecos. Recomendar la
-  fuente con mejor cobertura (p. ej. 102 frente a 100 capítulos reales) explicando por qué, y **nunca
-  sustituir en silencio** la fuente que eligió el usuario. Relacionado con C1–C3.
-- **C7. Notificaciones.** `checkUpdates()` revisa solo la fuente activa: documentarlo y conservar los
-  avisos. No avisar de comunicados como capítulos nuevos. Mantener la deduplicación sin impedir avisos
-  futuros de la misma obra. Calendario, hiatus y temporadas quedan para sus fases.
+- **C.0** Criterio de leído en tres modos, sin tiempo mínimo; MyAnimeList (preferencias, vincular no
+  es añadir, coincidencias dudosas por confirmar, envío de pendientes; `docs/myanimelist.md`); selector
+  +18 Excluir / Todos / Solo +18; etiquetas de Biblioteca proporcionales.
+- **C1 Capítulos reales: hecho** (C.2). Clasificador por metadatos; los avisos no cuentan como
+  capítulos, nuevos, últimos ni leídos. Se aplica a disponibilidad, recuentos, progreso, MyAnimeList y
+  avisos. Reglas en `docs/capitulos.md`.
+- **C2 Mejor proveedor y C9 cobertura real: hechos** (C.2). Recomendación con reglas explícitas y
+  motivo; «Mejor comprobada» si faltan fuentes; nunca se cambia sola. La comparación se ve **antes de
+  vincular** (§19), con estados progresivos y sin ceros falsos.
+- **C3 Comparador en la ficha: hecho** (C.2). «Fuentes de esta obra».
+- **C4 Búsquedas coherentes: hecho** (C.1). Mismas consultas en la búsqueda de una obra, MyAnimeList
+  y el diagnóstico; los tiempos agotados no prueban que la obra no exista.
+- **C5 Diagnóstico: hecho** (C.3–C.4), con «Fuente activa» por su nombre.
+- **C6 Copias: hecho** (C.3–C.4). Conflictos de formato 3 separados e informados, lista que se relee,
+  retención solo de automáticas y recuperación de la copia protegida.
+- **C7 Avisos: hecho** (C.3) salvo la etiqueta «Nuevo» hasta las 00:00, que sigue pendiente.
+- **C8 Agrupar obras repetidas: hecho en Explorar** (C.1), solo con equivalencias confirmadas.
+- **Recuperar un capítulo que falla desde otro proveedor: hecho** (C.3), entre las fuentes ya
+  vinculadas a la obra.
 
 ## Propuestas del usuario (9-12-2026)
 
 - Número de capítulos en las tarjetas y ocultar obras sin capítulos o sin portada: **hechos en la
-  etapa B** (B7), con el recuento que da el proveedor; contar solo capítulos reales es C1.
-- Unir obras repetidas como en Repisa: **etapa C** (C8), con las reglas de arriba.
+  etapa B** (B7); desde la etapa C cuentan solo los capítulos de la historia.
+- Unir obras repetidas como en Repisa: **hecho en la etapa C** (C.1) para Explorar, con las reglas de
+  arriba. En la Biblioteca cada obra ya es una sola tarjeta por su identidad.
 
 ## Errores conocidos (sin corregir todavía)
 
-- Los recuentos de capítulos incluyen avisos, reseñas o comunicados si el proveedor los publica como
-  capítulos (p. ej. I Killed the Main Player en Mangas.in: «Capítulo 141: Reseña»). Etapa C (C1).
-- «Fuente activa: ?» en el diagnóstico de capítulos de algunas fichas. Etapa C (C5).
-- Una copia protegida que no se podía restaurar (informe sobre la v1.0.51). Etapa C (C6).
+Corregidos en la etapa C (pendientes de comprobar en el móvil): recuentos con avisos o reseñas,
+«Fuente activa: ?» y la copia protegida que no se podía restaurar.
+
+- Un aviso publicado con un título de capítulo normal («Capítulo 141») no se puede distinguir solo con
+  los datos de la fuente.
+
 - Obras de cómic occidental en fuentes que no indican el formato: quedan «Sin clasificar» y se ven en
   el modo por defecto hasta que el usuario marca la fuente o corrige la obra (o activa «Ocultar formato
   desconocido»). Shiori lo propone, pero no lo decide solo.
