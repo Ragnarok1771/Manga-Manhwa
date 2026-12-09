@@ -154,6 +154,33 @@ class LibraryCardsLayoutTest {
     private fun checkPills(layout: LibraryLayout, fontScale: Float, name: String) {
         render(layout, fontScale, name)
         assertPillsFit(layout.columns)
+        assertPillsHugTheirText()
+    }
+
+    /**
+     * Etapa C.0 §5: cada etiqueta ocupa solo lo que necesita su texto (más su margen), nunca el ancho
+     * de la portada.
+     */
+    private fun assertPillsHugTheirText() {
+        val density = rule.density.density
+        val pills = rule.onAllNodesWithTag(com.mangamanhwa.app.ui.library.PILL_TAG, useUnmergedTree = true).fetchSemanticsNodes()
+        val texts = rule.onAllNodes(
+            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(com.mangamanhwa.app.ui.library.PILL_TAG)),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes().filter { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) }
+        texts.forEach { node ->
+            val pill = pills.first { p -> p.boundsInRoot.contains(node.boundsInRoot.center) }
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            val r = results.single()
+            val ink = r.getLineRight(0) - r.getLineLeft(0)
+            val text = node.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString()
+            // Margen a cada lado (como mucho 6 dp) y algo de holgura por redondeo.
+            assertTrue(
+                "\"$text\" se estira: etiqueta ${pill.boundsInRoot.width} px, texto $ink px",
+                pill.boundsInRoot.width <= ink + (2 * 6 + 2) * density,
+            )
+        }
     }
 
     @Test fun pillsTwoColumns() = checkPills(LibraryLayout.GRID2, 1f, "etiquetas-2col")

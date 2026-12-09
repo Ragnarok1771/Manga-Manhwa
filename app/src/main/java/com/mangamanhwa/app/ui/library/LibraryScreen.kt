@@ -495,9 +495,10 @@ internal fun LibraryCard(
             )
             val pills = PillSize.forColumns(layout.columns)
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (pills == PillSize.REGULAR) 4.dp else 3.dp),
-                // Hasta el borde derecho como mucho: ninguna etiqueta se sale de la portada.
-                modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(if (pills == PillSize.REGULAR) 6.dp else 4.dp),
+                verticalArrangement = Arrangement.spacedBy(pills.gap),
+                // Hasta el borde derecho como mucho: ninguna etiqueta se sale de la portada (pero cada una
+                // mide lo que su texto: el ancho disponible es solo el máximo).
+                modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(pills.inset),
             ) {
                 CardPills(format, entry.newCount, item.withoutSource, PillSize.forColumns(layout.columns))
             }
@@ -800,8 +801,8 @@ private fun SelectionBar(
 internal fun Pill(text: String, background: Color, content: Color, size: PillSize = PillSize.REGULAR) {
     Surface(
         color = background,
-        shape = RoundedCornerShape(if (size == PillSize.REGULAR) 6.dp else 5.dp),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(size.corner),
+        shadowElevation = if (size == PillSize.REGULAR) 2.dp else 1.dp,
         modifier = Modifier.testTag(PILL_TAG),
     ) {
         // Si no cabe (columnas estrechas o letra grande del sistema), la letra se reduce en vez de cortarse.
@@ -824,11 +825,23 @@ internal fun Pill(text: String, background: Color, content: Color, size: PillSiz
     }
 }
 
-/** Tamaño de las etiquetas sobre la portada según el ancho de la tarjeta. */
-internal enum class PillSize(val scale: Float, val horizontal: androidx.compose.ui.unit.Dp, val vertical: androidx.compose.ui.unit.Dp) {
-    REGULAR(1f, 6.dp, 2.dp),
-    COMPACT(0.92f, 5.dp, 1.dp),
-    TINY(0.85f, 4.dp, 1.dp),
+/**
+ * Tamaño de las etiquetas sobre la portada según el ancho de la tarjeta (etapa C.0 §5): con más columnas,
+ * letra, márgenes y esquinas más pequeños, en proporción a la portada. Cada etiqueta ocupa solo lo que
+ * necesita su texto (nunca el ancho de la portada).
+ */
+internal enum class PillSize(
+    val scale: Float,
+    val horizontal: androidx.compose.ui.unit.Dp,
+    val vertical: androidx.compose.ui.unit.Dp,
+    val corner: androidx.compose.ui.unit.Dp,
+    /** Separación entre etiquetas y con el borde de la portada. */
+    val gap: androidx.compose.ui.unit.Dp,
+    val inset: androidx.compose.ui.unit.Dp,
+) {
+    REGULAR(1f, 6.dp, 2.dp, 6.dp, 4.dp, 6.dp),
+    COMPACT(0.85f, 4.dp, 1.dp, 4.dp, 3.dp, 4.dp),
+    TINY(0.75f, 3.dp, 1.dp, 3.dp, 2.dp, 3.dp),
     ;
 
     companion object {
@@ -864,10 +877,10 @@ private fun CardPills(format: String?, newCount: Int, withoutSource: Boolean, si
 
 @Composable
 private fun IconPill(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, background: Color, content: Color) {
-    Surface(color = background, shape = RoundedCornerShape(5.dp), shadowElevation = 2.dp, modifier = Modifier.testTag(PILL_TAG)) {
+    Surface(color = background, shape = RoundedCornerShape(PillSize.TINY.corner), shadowElevation = 1.dp, modifier = Modifier.testTag(PILL_TAG)) {
         // Del alto de la letra de las demás etiquetas, para que crezca igual con la letra grande del sistema.
         val side = with(androidx.compose.ui.platform.LocalDensity.current) { (MaterialTheme.typography.labelSmall.lineHeight * PillSize.TINY.scale).toDp() }
-        Icon(icon, contentDescription = description, tint = content, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp).size(side))
+        Icon(icon, contentDescription = description, tint = content, modifier = Modifier.padding(horizontal = PillSize.TINY.horizontal, vertical = PillSize.TINY.vertical).size(side))
     }
 }
 
