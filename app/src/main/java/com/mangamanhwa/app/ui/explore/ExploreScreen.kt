@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Explicit
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.testTag
@@ -177,6 +178,7 @@ fun ExploreScreen(
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // "+18": solo si se confirmó la edad en Ajustes; apagado al instalar y luego se recuerda.
             if (state.adult) item {
@@ -591,7 +593,9 @@ internal fun adultFilterIcon(filter: com.mangamanhwa.app.data.AdultFilter): andr
 internal fun AdultFilterSelector(current: com.mangamanhwa.app.data.AdultFilter, onSelect: (com.mangamanhwa.app.data.AdultFilter) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val (background, content) = adultFilterColors(current)
-    Box {
+    // Ocupa lo mismo que un FilterChip (32 dp visibles dentro de 48 dp táctiles, centrados): así queda a
+    // la misma altura que los demás filtros de la fila (auditoría v1.0.62 §11).
+    Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = background,

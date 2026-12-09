@@ -137,6 +137,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
                 runCatching { container.repository.repairGuessedOrigins() }
                     .onSuccess { repairs.edit().putBoolean(REPAIR_ORIGINS, true).apply() }
             }
+            if (!repairs.getBoolean(REPAIR_GENERIC_ADULT, false)) {
+                runCatching { container.repository.extMeta.reviseGenericAdultRatings() }
+                    .onSuccess { repairs.edit().putBoolean(REPAIR_GENERIC_ADULT, true).apply() }
+            }
         }
         // Si la app se cerró con descargas pendientes, siguen solas.
         ProcessScope.launch { runCatching { container.downloads.resume() } }
@@ -175,6 +179,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
     companion object {
         const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
         private const val REPAIR_ORIGINS = "origins_from_source_names"
+        private const val REPAIR_GENERIC_ADULT = "adult_generic_labels_v1062"
     }
 }
 
