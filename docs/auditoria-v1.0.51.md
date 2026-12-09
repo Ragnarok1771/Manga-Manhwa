@@ -472,7 +472,8 @@ bajan de 9 a 7 al abrir Explorar. Con 25 fuentes la ampliada termina algo más t
 consultas a la vez), pero el primer resultado llega antes.
 
 Regresiones: la batería completa (162 pruebas, incluida la etapa A), Lint sin errores, la compilación
-release con R8 y la comprobación del ABI (0 diferencias) pasan.
+release con R8 y la comprobación del ABI (0 diferencias) pasan. En la CI (ejecución 56), la v1.0.56 compiló y la
+sonda pasó en el emulador (Android 14, APK release): **Probado en emulador**.
 
 ## Riesgos y limitaciones de la etapa B
 
