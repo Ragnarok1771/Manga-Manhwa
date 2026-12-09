@@ -120,6 +120,12 @@ private val topLevels = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        // Al volver a la app, "NUEVO" se calcula con el día y la zona horaria de ahora.
+        com.mangamanhwa.app.data.Today.refresh()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

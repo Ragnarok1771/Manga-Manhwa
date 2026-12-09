@@ -85,6 +85,7 @@ import com.mangamanhwa.app.ui.downloads.DownloadsContent
 import com.mangamanhwa.app.ui.downloads.DownloadsViewModel
 import com.mangamanhwa.app.ui.components.NewBadgeColor
 import com.mangamanhwa.app.ui.components.newBadgeText
+import com.mangamanhwa.app.ui.components.newLabelCount
 import com.mangamanhwa.app.ui.components.statusColor
 import kotlinx.coroutines.launch
 
@@ -500,7 +501,7 @@ internal fun LibraryCard(
                 // mide lo que su texto: el ancho disponible es solo el máximo).
                 modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(pills.inset),
             ) {
-                CardPills(format, entry.newCount, item.withoutSource, PillSize.forColumns(layout.columns))
+                CardPills(format, newLabelCount(entry), item.withoutSource, PillSize.forColumns(layout.columns))
             }
             if (selected != null) {
                 Box(
@@ -669,7 +670,7 @@ private fun LibraryListRow(
             Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                 format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
-                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
+                newBadgeText(newLabelCount(entry))?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
                 if (item.withoutSource) {
                     Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                 }

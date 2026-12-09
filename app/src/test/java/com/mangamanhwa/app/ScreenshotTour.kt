@@ -98,7 +98,8 @@ class ScreenshotTour {
             // Simulamos capítulos nuevos en dos obras para ver la etiqueta "NUEVO".
             val dao = container.database.libraryDao()
             dao.getAll().filter { it.status == ReadingStatus.READING.name }.take(2).forEachIndexed { i, e ->
-                dao.upsert(e.copy(newCount = if (i == 0) 2 else 1, updatedAt = System.currentTimeMillis()))
+                val n = if (i == 0) 2 else 1
+                dao.upsert(e.copy(newCount = n, newMarkAt = System.currentTimeMillis(), newMarkCount = n, updatedAt = System.currentTimeMillis()))
             }
         }
         settle(10000)

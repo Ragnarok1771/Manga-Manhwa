@@ -156,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15)
         .allowMainThreadQueries()
         .build()
 
@@ -184,7 +184,7 @@ class IdentityTest {
         try {
             val works = WorkStore(db)
             // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
-            assertEquals(14, db.openHelper.readableDatabase.version)
+            assertEquals(15, db.openHelper.readableDatabase.version)
             // Etapa C.2 (v14, solo añade): la tabla de lo comprobado de cada fuente, vacía y usable.
             assertTrue(db.providerCoverageDao().get(listOf("x")).isEmpty())
             // Etapa B.1 (v12, solo añade): la posición dentro de la página empieza en 0 y no se pierde nada.

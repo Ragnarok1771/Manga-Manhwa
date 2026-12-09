@@ -51,6 +51,8 @@ class LibraryCardsLayoutTest {
     private fun entry(id: String, title: String, status: ReadingStatus, newCount: Int = 0, source: String? = id) = LibraryEntity(
         mangaId = id, title = title, coverUrl = null, originalLanguage = if (id.hashCode() % 2 == 0) "ko" else "ja",
         status = status.name, addedAt = 0, updatedAt = 0, newCount = newCount, sourceId = source,
+        // La etiqueta "NUEVO" es la de hoy (ver NewLabel).
+        newMarkAt = if (newCount > 0) System.currentTimeMillis() else null, newMarkCount = newCount,
     )
 
     private fun progress(id: String, chapter: String, page: Int, total: Int, done: Boolean = false) =

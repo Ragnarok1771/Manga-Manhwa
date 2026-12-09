@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.mangamanhwa.app.ui.components.MangaCoverCard
 import com.mangamanhwa.app.ui.components.MessageBox
 import com.mangamanhwa.app.ui.components.NewBadgeColor
 import com.mangamanhwa.app.ui.components.newBadgeText
+import com.mangamanhwa.app.ui.components.newLabelCount
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -62,8 +64,9 @@ data class CalendarGroup(val title: String, val subtitle: String, val items: Lis
 data class CalendarState(val days: List<CalendarDay>, val others: List<CalendarGroup>, val isEmpty: Boolean)
 
 class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
-    val state: StateFlow<CalendarState?> = repository.observeLibrary()
-        .map { library -> build(library, LocalDate.now()) }
+    val state: StateFlow<CalendarState?> = kotlinx.coroutines.flow.combine(repository.observeLibrary(), com.mangamanhwa.app.data.Today.day) { library, day ->
+        build(library, day.date, day.zone)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Búsqueda de capítulos nuevos en curso (la misma para toda la app: no se repite). */
@@ -85,8 +88,10 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
     fun cancelUpdate() = repository.cancelLibraryUpdate()
 
     companion object {
-        fun build(library: List<LibraryEntity>, today: LocalDate): CalendarState {
-            val sorted = library.sortedWith(compareByDescending<LibraryEntity> { it.newCount > 0 }.thenBy { it.title })
+        fun build(library: List<LibraryEntity>, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): CalendarState {
+            val sorted = library.sortedWith(
+                compareByDescending<LibraryEntity> { com.mangamanhwa.app.data.NewLabel.count(it, today, zone) > 0 }.thenBy { it.title },
+            )
             val days = (0..6).map { offset ->
                 val date = today.plusDays(offset.toLong())
                 CalendarDay(date, sorted.filter { it.updateDay == date.dayOfWeek.value })
@@ -191,6 +196,8 @@ fun CalendarScreen(
 @Composable
 private fun DayStrip(state: CalendarState, selected: Int, onSelect: (Int) -> Unit) {
     val today = state.days.first().date
+    val zone = com.mangamanhwa.app.data.Today.day.collectAsState().value.zone
+    fun hasLabel(e: LibraryEntity) = com.mangamanhwa.app.data.NewLabel.count(e, today, zone) > 0
     // Los 7 días + "Otros" reparten el ancho: toda la semana a la vista, sin desplazar.
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -201,7 +208,7 @@ private fun DayStrip(state: CalendarState, selected: Int, onSelect: (Int) -> Uni
                 top = CalendarViewModel.shortName(day.date, today),
                 main = "${day.date.dayOfMonth}",
                 count = day.items.size,
-                hasNews = day.items.any { it.newCount > 0 },
+                hasNews = day.items.any(::hasLabel),
                 selected = selected == index,
                 onClick = { onSelect(index) },
                 modifier = Modifier.weight(1f),
@@ -211,7 +218,7 @@ private fun DayStrip(state: CalendarState, selected: Int, onSelect: (Int) -> Uni
             top = "OTROS",
             main = "•••",
             count = state.others.sumOf { it.items.size },
-            hasNews = state.others.any { g -> g.items.any { it.newCount > 0 } },
+            hasNews = state.others.any { g -> g.items.any(::hasLabel) },
             selected = selected == OTHERS_TAB,
             onClick = { onSelect(OTHERS_TAB) },
             modifier = Modifier.weight(1f),
@@ -304,7 +311,7 @@ private fun LazyGridScope.covers(items: List<LibraryEntity>, onOpenManga: (Strin
                 title = entry.title,
                 coverUrl = entry.coverUrl,
                 badge = kindOf(entry.originalLanguage),
-                highlight = newBadgeText(entry.newCount),
+                highlight = newBadgeText(newLabelCount(entry)),
                 onClick = { onOpenManga(entry.mangaId) },
             )
             UpdatePattern.from(entry.updatePattern)

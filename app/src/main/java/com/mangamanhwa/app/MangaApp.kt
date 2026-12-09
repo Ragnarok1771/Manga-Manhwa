@@ -40,7 +40,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 14
+private const val DB_VERSION = 15
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -99,6 +99,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         com.mangamanhwa.app.data.works.ChapterKindOverrides.init(this)
+        com.mangamanhwa.app.data.Today.init(this, ProcessScope)
         SafeMode.init(this)
         CrashReporter.install(this)
         // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.

@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -170,6 +171,13 @@ val NewBadgeColor: Color
     @androidx.compose.runtime.Composable
     @androidx.compose.runtime.ReadOnlyComposable
     get() = com.mangamanhwa.app.ui.theme.LocalThemeColors.current[com.mangamanhwa.app.ui.theme.ThemeColor.NEW_BADGE]
+
+/** Capítulos de la etiqueta "NUEVO" de [entry] hoy (cambia sola a medianoche, ver [com.mangamanhwa.app.data.Today]). */
+@Composable
+fun newLabelCount(entry: com.mangamanhwa.app.data.local.LibraryEntity): Int {
+    val day by com.mangamanhwa.app.data.Today.day.collectAsState()
+    return com.mangamanhwa.app.data.NewLabel.count(entry, day.date, day.zone)
+}
 
 fun newBadgeText(count: Int): String? = when {
     count <= 0 -> null

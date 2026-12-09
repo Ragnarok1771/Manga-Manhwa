@@ -118,7 +118,7 @@ class LibraryViewModel(
     /** Formatos guardados en la identidad de las obras (y las correcciones manuales). */
     val formats get() = repository.formats
 
-    val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings) { all, f, s ->
+    val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings, com.mangamanhwa.app.data.Today.day) { all, f, s, day ->
         val query = normalizeTitle(f.query)
         val visible = all.filter { item ->
             (f.status == null || item.status == f.status) &&
@@ -126,8 +126,8 @@ class LibraryViewModel(
                 (query.isEmpty() || normalizeTitle(item.entry.title).contains(query))
         }
         val comparator: Comparator<LibraryItem> = when (f.sort) {
-            // Las que tienen capítulos nuevos primero; luego lo último leído o cambiado.
-            LibrarySort.UPDATED -> compareByDescending<LibraryItem> { it.entry.newCount > 0 }
+            // Las que tienen la etiqueta "NUEVO" hoy primero; luego lo último leído o cambiado.
+            LibrarySort.UPDATED -> compareByDescending<LibraryItem> { com.mangamanhwa.app.data.NewLabel.count(it.entry, day.date, day.zone) > 0 }
                 .thenByDescending { maxOf(it.entry.updatedAt, it.progress?.updatedAt ?: 0) }
             LibrarySort.TITLE -> compareBy { normalizeTitle(it.entry.title) }
             LibrarySort.ADDED -> compareByDescending { it.entry.addedAt }

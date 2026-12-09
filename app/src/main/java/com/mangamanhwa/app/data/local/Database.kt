@@ -33,7 +33,7 @@ data class LibraryEntity(
     val knownChapter: Double? = null,
     /** Último capítulo en español publicado según la última revisión. */
     val latestChapter: Double? = null,
-    /** Capítulos nuevos desde la última vez que se abrió la obra (etiqueta "NUEVO"). */
+    /** Capítulos sin ver en la lista desde la última vez que se abrió la obra (la etiqueta es [newMarkAt]). */
     @ColumnInfo(defaultValue = "0") val newCount: Int = 0,
     /** Día estimado de actualización (1 = lunes … 7 = domingo) o null si no hay día fijo. */
     val updateDay: Int? = null,
@@ -46,6 +46,12 @@ data class LibraryEntity(
     @ColumnInfo(defaultValue = "") val genres: String = "",
     /** Fuente de lectura activa (identificador de la obra en MangaDex o en una extensión); null = sin fuente. */
     val sourceId: String? = null,
+    /**
+     * Etiqueta "NUEVO" (v15, ver NewLabel): cuándo salieron los capítulos nuevos (fecha de publicación
+     * fiable o primera detección) y cuántos. Dura hasta la medianoche local; abrir la ficha no la quita.
+     */
+    val newMarkAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val newMarkCount: Int = 0,
 ) {
     val genreList: List<String> get() = genres.split('|').filter { it.isNotBlank() }
 }
@@ -226,7 +232,7 @@ interface LibraryDao {
     @Query("UPDATE library SET originalLanguage = NULL WHERE sourceId LIKE 'ext:%' AND originalLanguage = 'ja'")
     suspend fun forgetJapaneseExtOrigins(): Int
 
-    /** Al abrir la obra, los capítulos nuevos pasan a "vistos" y desaparece la etiqueta. */
+    /** Al abrir la obra, los capítulos nuevos pasan a "vistos" (la etiqueta "NUEVO" sigue hasta medianoche). */
     @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
     suspend fun markSeen(mangaId: String)
 
@@ -295,7 +301,7 @@ interface ProgressDao {
         com.mangamanhwa.app.data.FormatOverrideEntity::class,
         com.mangamanhwa.app.data.works.ProviderCoverageEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -319,8 +325,19 @@ abstract class AppDatabase : RoomDatabase() {
             arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-                MIGRATION_13_14,
+                MIGRATION_13_14, MIGRATION_14_15,
             )
+        }
+
+        /**
+         * v15 (solo añade dos columnas, sin tocar los datos): la etiqueta "NUEVO" hasta medianoche
+         * (auditoría v1.0.62 §9). Las obras empiezan sin etiqueta; la siguiente revisión la pone.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE library ADD COLUMN `newMarkAt` INTEGER")
+                db.execSQL("ALTER TABLE library ADD COLUMN `newMarkCount` INTEGER NOT NULL DEFAULT 0")
+            }
         }
 
         /**

@@ -837,7 +837,10 @@ class MangaRepository(
         db.statsDao().addToDay(day, millis)
     }
 
-    /** Quita la etiqueta "NUEVO": el usuario ya ha visto la lista de capítulos. */
+    /**
+     * El usuario ya ha visto la lista de capítulos: dejan de contar como "sin ver". La etiqueta "NUEVO"
+     * no se quita (dura hasta medianoche, ver [NewLabel]).
+     */
     suspend fun markSeen(id: String, latestNumber: Double? = null) {
         val workId = works.workIdOf(id) ?: return
         // Solo con los capítulos de su fuente activa.
@@ -978,6 +981,8 @@ class MangaRepository(
         val known = current.knownChapter ?: latest
         val newCount = if (known != null) numbers.count { it > known } else 0
         val previousLatest = current.latestChapter
+        // "NUEVO" hasta medianoche: solo con capítulos que no estaban en la revisión anterior.
+        val (markAt, markCount) = NewLabel.afterCheck(current, chapters, previousLatest, now, zone)
         db.libraryDao().upsert(
             current.copy(
                 knownChapter = known,
@@ -987,6 +992,8 @@ class MangaRepository(
                 updatePattern = schedule.pattern.name,
                 lastChapterAt = lastAt?.toEpochMilli(),
                 lastCheckedAt = System.currentTimeMillis(),
+                newMarkAt = markAt,
+                newMarkCount = markCount,
                 updatedAt = if (newCount > current.newCount) System.currentTimeMillis() else current.updatedAt,
             ),
         )

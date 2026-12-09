@@ -53,7 +53,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, "migracion.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15)
             .allowMainThreadQueries()
             .build()
         try {
@@ -63,6 +63,9 @@ class LibraryTest {
             assertTrue(entry.mangaId.startsWith("w:"))
             assertEquals("m1", entry.sourceId)
             assertEquals("", entry.genres)
+            // v15: sin etiqueta "NUEVO" hasta la siguiente revisión.
+            assertEquals(null, entry.newMarkAt)
+            assertEquals(0, entry.newMarkCount)
             val history = room.historyDao().observe().first()
             assertEquals(listOf("c2", "c1"), history.map { it.chapterId })
             assertEquals("c.jpg", history.first().coverUrl)

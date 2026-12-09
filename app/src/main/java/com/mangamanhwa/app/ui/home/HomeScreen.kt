@@ -87,6 +87,7 @@ import com.mangamanhwa.app.data.UpdateSchedule
 import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.ui.components.MangaCoverCard
 import com.mangamanhwa.app.ui.components.newBadgeText
+import com.mangamanhwa.app.ui.components.newLabelCount
 import com.mangamanhwa.app.ui.components.statusColor
 import kotlinx.coroutines.delay
 import java.time.Duration
@@ -201,7 +202,7 @@ fun HomeScreen(
                                     title = entry.title,
                                     coverUrl = entry.coverUrl,
                                     badge = kindOf(entry.originalLanguage),
-                                    highlight = newBadgeText(entry.newCount),
+                                    highlight = newBadgeText(newLabelCount(entry)),
                                     caption = entry.latestChapter?.let { "Cap. ${formatNumber(it)}" },
                                     onClick = { onOpenManga(entry.mangaId) },
                                     modifier = Modifier.width(COMPACT_WIDTH),

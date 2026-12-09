@@ -69,9 +69,11 @@ class HomeViewModel(
     private val library: StateFlow<List<LibraryEntity>> = repository.observeLibrary()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Obras de la biblioteca con capítulos nuevos, las más recientes primero. */
-    val libraryNews: StateFlow<List<LibraryEntity>> = library
-        .map { list -> list.filter { it.newCount > 0 }.sortedByDescending { it.updatedAt } }
+    /** Obras de la biblioteca con la etiqueta "NUEVO" hoy (hasta medianoche), las más recientes primero. */
+    val libraryNews: StateFlow<List<LibraryEntity>> = combine(library, com.mangamanhwa.app.data.Today.day) { list, day ->
+        list.filter { com.mangamanhwa.app.data.NewLabel.count(it, day.date, day.zone) > 0 }
+            .sortedByDescending { it.newMarkAt ?: it.updatedAt }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Obras de la biblioteca con todas sus referencias (para el botón "Mi lista" de los destacados). */
