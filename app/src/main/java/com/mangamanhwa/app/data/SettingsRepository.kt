@@ -57,9 +57,30 @@ data class Settings(
     val downloadsLayout: LibraryLayout = LibraryLayout.LIST,
     /** Cuándo se da un capítulo por leído (sin tiempo mínimo en ningún caso). */
     val completion: CompletionMode = CompletionMode.AUTO,
+    /** Qué se sincroniza con MyAnimeList (ver docs/myanimelist.md). */
+    val mal: MalOptions = MalOptions(),
 )
 
 /** Cuándo se marca un capítulo como leído al llegar a su final. */
+/**
+ * Qué se sincroniza con MyAnimeList. La sincronización automática periódica sigue en
+ * [com.mangamanhwa.app.data.mal.MalSync.autoSync]. Nada de esto borra nunca nada en MyAnimeList.
+ */
+data class MalOptions(
+    /** Enviar los capítulos leídos (solo avanzan: nunca se reducen en MyAnimeList). */
+    val chapters: Boolean = true,
+    /** Enviar y recibir el estado de lectura (Leyendo, Completado…). */
+    val statuses: Boolean = true,
+    /** Traer tu valoración de MyAnimeList para verla en la ficha (Shiori no tiene nota propia: no envía ninguna). */
+    val scores: Boolean = true,
+    /** Añadir a tu lista de MyAnimeList las obras vinculadas que aún no están en ella. */
+    val autoAdd: Boolean = true,
+    /** Enviar lo pendiente en cuanto vuelva la conexión, aunque la app esté cerrada. */
+    val pushOnReconnect: Boolean = true,
+    /** Traer a Shiori lo que cambies en MyAnimeList (estado y capítulos leídos). */
+    val importRemote: Boolean = true,
+)
+
 enum class CompletionMode(val label: String, val description: String) {
     AUTO(
         "Automático",
@@ -193,6 +214,12 @@ class SettingsRepository(private val context: Context) {
         val libraryLayout = stringPreferencesKey("library_layout")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
         val completion = stringPreferencesKey("chapter_completion")
+        val malChapters = booleanPreferencesKey("mal_send_chapters")
+        val malStatus = booleanPreferencesKey("mal_send_status")
+        val malScore = booleanPreferencesKey("mal_import_score")
+        val malAutoAdd = booleanPreferencesKey("mal_auto_add")
+        val malReconnect = booleanPreferencesKey("mal_push_on_reconnect")
+        val malImport = booleanPreferencesKey("mal_import_remote")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
         fun chapterOrder(workId: String) = androidx.datastore.preferences.core.booleanPreferencesKey("chapters_asc_$workId")
     }
@@ -234,6 +261,14 @@ class SettingsRepository(private val context: Context) {
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
         downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
         completion = CompletionMode.from(this[Keys.completion]),
+        mal = MalOptions(
+            chapters = this[Keys.malChapters] ?: true,
+            statuses = this[Keys.malStatus] ?: true,
+            scores = this[Keys.malScore] ?: true,
+            autoAdd = this[Keys.malAutoAdd] ?: true,
+            pushOnReconnect = this[Keys.malReconnect] ?: true,
+            importRemote = this[Keys.malImport] ?: true,
+        ),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -291,6 +326,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }
     suspend fun setCompletion(mode: CompletionMode) = edit { it[Keys.completion] = mode.name }
+    suspend fun setMal(options: MalOptions) = edit {
+        it[Keys.malChapters] = options.chapters
+        it[Keys.malStatus] = options.statuses
+        it[Keys.malScore] = options.scores
+        it[Keys.malAutoAdd] = options.autoAdd
+        it[Keys.malReconnect] = options.pushOnReconnect
+        it[Keys.malImport] = options.importRemote
+    }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

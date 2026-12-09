@@ -56,13 +56,14 @@ import com.mangamanhwa.app.data.mal.MalLinkEntity
 
 /** "MyAnimeList: vinculada con …" en la ficha; al tocarla se puede elegir otra obra. */
 @Composable
-internal fun MalRow(link: MalLinkEntity?, onClick: () -> Unit) {
+internal fun MalRow(link: MalLinkEntity?, showScore: Boolean = true, onClick: () -> Unit) {
     val text = when {
         link == null -> "MyAnimeList: se vinculará sola al sincronizar · Vincular ahora"
         link.malId == 0 -> "MyAnimeList: no se encontró · Vincular a mano"
+        link.syncedStatus == null && !link.dirty -> "MyAnimeList: ${link.malTitle} · vinculada (no consta aún en tu lista)"
         else -> "MyAnimeList: ${link.malTitle}" +
             (if (link.malChaptersRead > 0) " · ${link.malChaptersRead} caps. leídos" else "") +
-            (if (link.malScore > 0) " · tu nota: ${link.malScore}/10" else "")
+            (if (showScore && link.malScore > 0) " · tu nota: ${link.malScore}/10" else "")
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -80,6 +81,39 @@ internal fun MalRow(link: MalLinkEntity?, onClick: () -> Unit) {
         }
     }
 }
+
+/**
+ * La obra se parece a una entrada de MyAnimeList, pero la coincidencia es dudosa (varias con el mismo
+ * título, u otro tipo de obra): no se envía nada hasta que el usuario diga si es esa.
+ */
+@Composable
+internal fun MalProposal(link: MalLinkEntity, onConfirm: () -> Unit, onReject: () -> Unit, onChoose: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag(MAL_PROPOSAL_TAG),
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(
+                "¿Es «${link.malTitle}» en MyAnimeList?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                "Hay más de una obra parecida. No se enviará nada a tu lista hasta que lo confirmes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onChoose) { Text("Elegir otra") }
+                TextButton(onClick = onReject) { Text("No es esta") }
+                TextButton(onClick = onConfirm) { Text("Sí, vincular") }
+            }
+        }
+    }
+}
+
+internal const val MAL_PROPOSAL_TAG = "mal-proposal"
 
 /** Buscar en MyAnimeList y elegir con qué obra se vincula esta. */
 @Composable

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -56,6 +57,8 @@ data class DetailState(
     /** Vínculo con MyAnimeList (solo si la cuenta está conectada). */
     val malConnected: Boolean = false,
     val malLink: MalLinkEntity? = null,
+    /** Ajustes > MyAnimeList > Valoraciones. */
+    val showMalScore: Boolean = true,
     val malResults: List<com.mangamanhwa.app.data.mal.MalCandidate>? = null,
     val malSearching: Boolean = false,
     val malError: String? = null,
@@ -249,6 +252,9 @@ class DetailViewModel(
                     .flatMapLatest { workId -> workId?.let { prefs.chapterOrder(it) } ?: flowOf(false) }
                     .collect { ascending -> remote.update { it.copy(ascending = ascending) } }
             }
+            viewModelScope.launch {
+                prefs.settings.map { it.mal.scores }.distinctUntilChanged().collect { show -> remote.update { it.copy(showMalScore = show) } }
+            }
         }
     }
 
@@ -330,6 +336,18 @@ class DetailViewModel(
         val sync = mal ?: return
         remote.update { it.copy(malResults = null) }
         viewModelScope.launch { runCatching { sync.link(mangaId, entry, alias) } }
+    }
+
+    /** La entrada propuesta (coincidencia dudosa) es la buena: se vincula y se añade a la lista. */
+    fun confirmMalProposal() {
+        val sync = mal ?: return
+        viewModelScope.launch { runCatching { sync.confirmProposal(mangaId) } }
+    }
+
+    /** La entrada propuesta no es esta obra: no se vuelve a proponer. */
+    fun rejectMalProposal() {
+        val sync = mal ?: return
+        viewModelScope.launch { runCatching { sync.rejectProposal(mangaId) } }
     }
 
     private var otherJob: kotlinx.coroutines.Job? = null

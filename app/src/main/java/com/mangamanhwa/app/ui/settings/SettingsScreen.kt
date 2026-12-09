@@ -872,9 +872,53 @@ private fun MalPage(sync: MalSync, settings: Settings, repo: SettingsRepository)
         "Cada pocas horas, al abrir la app y al revisar capítulos nuevos. Los cambios que hagas se envían al momento.",
         state.autoSync,
     ) { sync.autoSync = it }
+    val mal = settings.mal
+    val setMal: (com.mangamanhwa.app.data.MalOptions) -> Unit = { scope.launch { repo.setMal(it) } }
+    SwitchRow("Capítulos leídos", "Enviar los capítulos que leas. En MyAnimeList solo avanzan: nunca se reducen.", mal.chapters) {
+        setMal(mal.copy(chapters = it))
+    }
+    SwitchRow("Estados de lectura", "Enviar y recibir el estado (Leyendo, Completado, En pausa…).", mal.statuses) {
+        setMal(mal.copy(statuses = it))
+    }
+    SwitchRow("Valoraciones", "Ver en la ficha tu nota de MyAnimeList. Shiori no tiene nota propia: nunca la cambia.", mal.scores) {
+        setMal(mal.copy(scores = it))
+    }
+    SwitchRow(
+        "Añadir obras nuevas a tu lista",
+        "Al añadir una obra a Shiori, si se reconoce con seguridad, se añade a tu lista de MyAnimeList. " +
+            "Si hay dudas, se pregunta en su ficha. Apagado: se vincula, pero solo se añade si la vinculas a mano.",
+        mal.autoAdd,
+    ) { setMal(mal.copy(autoAdd = it)) }
+    SwitchRow(
+        "Enviar lo pendiente al volver la conexión",
+        "Lo que leas sin internet se envía en cuanto haya conexión, aunque la app esté cerrada.",
+        mal.pushOnReconnect,
+    ) { setMal(mal.copy(pushOnReconnect = it)) }
+    SwitchRow(
+        "Traer cambios de MyAnimeList",
+        "Lo que cambies allí (estado y capítulos leídos) pasa a Shiori al sincronizar.",
+        mal.importRemote,
+    ) { setMal(mal.copy(importRemote = it)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { sync.refreshQueue() }
+    if (state.pending > 0 || state.toConfirm.isNotEmpty() || state.errors.isNotEmpty()) {
+        Section("Pendiente")
+        if (state.pending > 0) {
+            StatusText(
+                if (state.pending == 1) "1 obra con cambios sin enviar a esta cuenta." else "${state.pending} obras con cambios sin enviar a esta cuenta.",
+            )
+        }
+        state.errors.forEach { StatusText("No se pudo enviar $it") }
+        if (state.toConfirm.isNotEmpty()) {
+            StatusText(
+                "Confirma en su ficha con qué obra de MyAnimeList se vinculan (hay más de una parecida): " +
+                    state.toConfirm.joinToString(", ") { "«$it»" },
+            )
+        }
+    }
     Text(
-        "Las obras se vinculan solas (por MangaDex o por el título). Si alguna no se encuentra o es otra, " +
-            "puedes vincularla a mano desde su ficha. Los capítulos leídos solo avanzan: nunca se borran.",
+        "Las obras se vinculan solas cuando se reconocen con seguridad (por su número en MangaDex o por un " +
+            "título que solo coincide con una obra). Si alguna no se encuentra o es otra, puedes vincularla a " +
+            "mano desde su ficha. Shiori nunca borra nada de tu lista de MyAnimeList.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(16.dp),

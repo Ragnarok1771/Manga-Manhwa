@@ -156,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13)
         .allowMainThreadQueries()
         .build()
 
@@ -184,7 +184,7 @@ class IdentityTest {
         try {
             val works = WorkStore(db)
             // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
-            assertEquals(12, db.openHelper.readableDatabase.version)
+            assertEquals(13, db.openHelper.readableDatabase.version)
             // Etapa B.1 (v12, solo añade): la posición dentro de la página empieza en 0 y no se pierde nada.
             assertTrue(db.progressDao().getAllProgress().isNotEmpty())
             assertTrue(db.progressDao().getAllProgress().all { it.pageOffset == 0 })

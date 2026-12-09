@@ -817,4 +817,155 @@ class MalSyncTest {
         assertEquals("NOT_FOUND", check.outcome)
         assertEquals(1, check.sourcesTried)
     }
+
+    // ---- Etapa C.0 §3: preferencias, coincidencias dudosas y envíos pendientes ----
+
+    private fun syncWith(options: MalOptions, onPending: () -> Unit = {}) = MalSync(
+        context, MalClient(context, client, FakeTokenCipher()), db, repository, CoroutineScope(Dispatchers.Unconfined),
+        spacingMs = 0, optionsOf = { options }, onPending = { onPending() },
+    )
+
+    /** Vincular no es añadir: con «Añadir obras nuevas» apagado, la obra se vincula pero no se manda a la lista. */
+    @Test fun linkingIsNotAddingWhenAutoAddIsOff() = runBlocking {
+        val noAdd = syncWith(MalOptions(autoAdd = false))
+        addToLibrary("m1", "Obra única", ReadingStatus.READING, 1)
+        completed("m1", "1", "2")
+        searchResult = """{"data":[{"node":{"id":100,"title":"Obra única","media_type":"manhwa"}}]}"""
+        noAdd.pushNow(w("m1"))
+        assertEquals(100, db.malLinkDao().get(w("m1"))!!.malId)
+        assertTrue(patches.isEmpty())
+        // Al sincronizar tampoco se añade (no está en la lista de MyAnimeList).
+        assertEquals(0, noAdd.syncAll())
+        assertTrue(patches.isEmpty())
+        // Con la opción encendida (lo predeterminado) sí se añade, con su estado.
+        assertEquals(1, sync.syncAll())
+        assertEquals(listOf("100 status=reading&num_chapters_read=2"), patches.toList())
+    }
+
+    /** Vincular a mano sí la añade aunque «Añadir obras nuevas» esté apagado: el usuario lo pidió. */
+    @Test fun manualLinkAddsEvenWithAutoAddOff() = runBlocking {
+        val noAdd = syncWith(MalOptions(autoAdd = false))
+        addToLibrary("m1", "Obra", ReadingStatus.PLANNED, 1)
+        noAdd.link("m1", com.mangamanhwa.app.data.mal.MalEntry(100, "Obra", emptyList(), null, 0))
+        assertEquals(listOf("100 status=plan_to_read"), patches.toList())
+    }
+
+    /** Solo capítulos o solo estados: se envía únicamente lo elegido (una obra ya en la lista). */
+    @Test fun sendsOnlyWhatIsEnabled() = runBlocking {
+        addToLibrary("m1", "Obra", ReadingStatus.COMPLETED, 1)
+        completed("m1", "1", "2", "3")
+        myList = malList(malItem(100, "Obra", "reading", 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 1, 1, account = 1, syncedStatus = "READING"))
+        syncWith(MalOptions(statuses = false)).syncAll()
+        assertEquals(listOf("100 num_chapters_read=3"), patches.toList())
+        // Estado local sin traer el de MyAnimeList, ni enviarlo.
+        assertEquals(ReadingStatus.COMPLETED.name, lib("m1")!!.status)
+        patches.clear()
+        myList = malList(malItem(100, "Obra", "reading", 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 1, 1, account = 1, syncedStatus = "READING"))
+        syncWith(MalOptions(chapters = false)).syncAll()
+        assertEquals(listOf("100 status=completed"), patches.toList())
+    }
+
+    /** «Traer cambios» apagado: lo de MyAnimeList no cambia Shiori, y los capítulos allí nunca bajan. */
+    @Test fun importOffKeepsShioriAsItIs() = runBlocking {
+        addToLibrary("m1", "Obra", ReadingStatus.READING, 1)
+        completed("m1", "1")
+        myList = malList(malItem(100, "Obra", "dropped", 8))
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 1, 1, account = 1, syncedStatus = "READING"))
+        syncWith(MalOptions(importRemote = false)).syncAll()
+        assertEquals(ReadingStatus.READING.name, lib("m1")!!.status)
+        // Se envía el estado de Shiori, pero no los capítulos (no se reducen de 8 a 1).
+        assertEquals(listOf("100 status=reading"), patches.toList())
+        // Abrir la ficha no marca los 8 capítulos de MyAnimeList.
+        syncWith(MalOptions(importRemote = false)).applyProgress("m1", chapters("m1", 10))
+        assertEquals(1, db.progressDao().completedFor(w("m1")).size)
+    }
+
+    /** Varias obras con el mismo título: se propone una, no se vincula ni se envía nada hasta confirmarla. */
+    @Test fun ambiguousTitleAsksForConfirmation() = runBlocking {
+        addToLibrary("m1", "Horizon", ReadingStatus.READING, 1)
+        searchResult = """{"data":[{"node":{"id":104,"title":"Horizon","media_type":"manga"}},{"node":{"id":105,"title":"Horizon","media_type":"manga"}},{"node":{"id":106,"title":"Horizon","media_type":"light_novel"}}]}"""
+        sync.pushNow(w("m1"))
+        val link = db.malLinkDao().get(w("m1"))!!
+        assertEquals(0, link.malId)
+        assertEquals(104, link.proposedMalId)
+        assertTrue(patches.isEmpty())
+        assertEquals(listOf("Horizon"), sync.state.value.let { sync.refreshQueue(); sync.state.value.toConfirm })
+        // El usuario confirma: se vincula y se añade a su lista.
+        byId[104] = """{"id":104,"title":"Horizon","media_type":"manga"}"""
+        assertTrue(sync.confirmProposal("m1"))
+        assertEquals(104, db.malLinkDao().get(w("m1"))!!.malId)
+        assertEquals(listOf("104 status=reading"), patches.toList())
+    }
+
+    @Test fun rejectedProposalIsNotOfferedAgain() = runBlocking {
+        addToLibrary("m1", "Horizon", ReadingStatus.READING, 1)
+        searchResult = """{"data":[{"node":{"id":104,"title":"Horizon","media_type":"manga"}},{"node":{"id":105,"title":"Horizon","media_type":"manga"}}]}"""
+        sync.pushNow(w("m1"))
+        sync.rejectProposal("m1")
+        assertEquals(-104, db.malLinkDao().get(w("m1"))!!.proposedMalId)
+        // Al volver a buscar (pasada una semana) no se propone la misma.
+        db.malLinkDao().upsert(db.malLinkDao().get(w("m1"))!!.copy(checkedAt = 0))
+        sync.pushNow(w("m1"))
+        assertEquals(-104, db.malLinkDao().get(w("m1"))!!.proposedMalId)
+        assertEquals(0, db.malLinkDao().get(w("m1"))!!.malId)
+    }
+
+    @Test fun titleMatchRules() {
+        fun e(id: Int, title: String, type: String = "manga") = com.mangamanhwa.app.data.mal.MalEntry(id, title, emptyList(), null, 0, mediaType = type)
+        val names = setOf(com.mangamanhwa.app.ui.explore.normalizeTitle("The Horizon"))
+        assertTrue(MalSync.titleMatch(listOf(e(1, "The Horizon", "manhwa")), names, "ko") is com.mangamanhwa.app.data.mal.TitleMatch.Sure)
+        // Origen desconocido: no contradice.
+        assertTrue(MalSync.titleMatch(listOf(e(1, "The Horizon", "manhwa")), names, null) is com.mangamanhwa.app.data.mal.TitleMatch.Sure)
+        // El tipo no cuadra con el país de origen: dudosa.
+        assertTrue(MalSync.titleMatch(listOf(e(1, "The Horizon", "manga")), names, "ko") is com.mangamanhwa.app.data.mal.TitleMatch.Doubtful)
+        // Las novelas no cuentan.
+        assertEquals(com.mangamanhwa.app.data.mal.TitleMatch.None, MalSync.titleMatch(listOf(e(1, "The Horizon", "novel")), names, "ko"))
+        assertTrue(MalSync.titleMatch(listOf(e(1, "The Horizon", "manhwa"), e(2, "The Horizon", "novel")), names, "ko") is com.mangamanhwa.app.data.mal.TitleMatch.Sure)
+        // Dos cómics con el mismo título: dudosa.
+        assertTrue(MalSync.titleMatch(listOf(e(1, "The Horizon", "manhwa"), e(2, "The Horizon", "manhwa")), names, "ko") is com.mangamanhwa.app.data.mal.TitleMatch.Doubtful)
+        assertEquals(com.mangamanhwa.app.data.mal.TitleMatch.None, MalSync.titleMatch(listOf(e(1, "Otra")), names, "ko"))
+    }
+
+    /** Sin conexión: queda pendiente, se avisa para enviarlo al volver la conexión, y se envía una sola vez. */
+    @Test fun failedPushStaysPendingAndIsSentLater() = runBlocking {
+        var scheduled = 0
+        val s = syncWith(MalOptions(), onPending = { scheduled++ })
+        addToLibrary("m1", "Obra", ReadingStatus.READING, 1)
+        completed("m1", "1", "2")
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 777, "Obra", 0, 1, account = 1))
+        // MyAnimeList no responde para esta obra (el simulador da 503 a lo desconocido… aquí, a la obra 777).
+        val failing = MalSync(
+            context, MalClient(context, OkHttpClient.Builder().addInterceptor { chain ->
+                if (chain.request().method == "PATCH") throw java.net.UnknownHostException("sin red")
+                chain.proceed(chain.request())
+            }.addInterceptor { chain -> client.newCall(chain.request()).execute() }.build(), FakeTokenCipher()),
+            db, repository, CoroutineScope(Dispatchers.Unconfined), spacingMs = 0,
+            optionsOf = { MalOptions() }, onPending = { scheduled++ },
+        )
+        failing.schedulePush(listOf(w("m1")))
+        kotlinx.coroutines.delay(5_000)
+        assertTrue(db.malLinkDao().get(w("m1"))!!.dirty)
+        assertEquals(1, scheduled)
+        assertEquals(1, failing.state.value.pending)
+        assertTrue(failing.state.value.errors.single(), failing.state.value.errors.single().contains("sin conexión"))
+        // Vuelve la conexión: se envía, y repetirlo no envía nada más.
+        assertEquals(0, s.pushPending())
+        assertEquals(listOf("777 status=reading&num_chapters_read=2"), patches.toList())
+        assertEquals(0, s.pushPending())
+        assertEquals(1, patches.size)
+        assertEquals(0, s.state.value.pending)
+    }
+
+    /** Lo pendiente de otra cuenta nunca se envía a la conectada. */
+    @Test fun pendingOfAnotherAccountIsNeverSent() = runBlocking {
+        addToLibrary("m1", "Obra", ReadingStatus.READING, 1)
+        completed("m1", "1")
+        db.malLinkDao().upsert(MalLinkEntity(w("m1"), 100, "Obra", 0, 1, dirty = true, account = 2))
+        assertEquals(0, sync.pushPending())
+        sync.pushNow(w("m1"))
+        assertTrue(patches.isEmpty())
+        assertTrue(db.malLinkDao().get(w("m1"))!!.dirty)
+    }
 }

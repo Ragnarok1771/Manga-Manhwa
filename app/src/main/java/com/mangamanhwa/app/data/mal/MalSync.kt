@@ -9,6 +9,7 @@ import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.SourcePriority
 import com.mangamanhwa.app.data.MalIds
+import com.mangamanhwa.app.data.MalOptions
 import com.mangamanhwa.app.data.isMangaDexId
 import com.mangamanhwa.app.data.extensions.ExtIds
 import com.mangamanhwa.app.data.local.AppDatabase
@@ -47,6 +48,12 @@ data class MalSyncState(
     val notFound: List<String> = emptyList(),
     /** Obras con una fuente propuesta que tiene más capítulos (se confirma en su ficha). */
     val suggested: List<String> = emptyList(),
+    /** Obras con cambios de Shiori sin enviar a esta cuenta (se envían al volver la conexión). */
+    val pending: Int = 0,
+    /** Obras cuya entrada de MyAnimeList es dudosa y espera que el usuario la confirme en su ficha. */
+    val toConfirm: List<String> = emptyList(),
+    /** Últimos errores al enviar (título y motivo), el más reciente primero. */
+    val errors: List<String> = emptyList(),
 )
 
 /**
@@ -67,6 +74,10 @@ class MalSync(
     private val spacingMs: Long = REQUEST_SPACING_MS,
     /** Dónde se busca fuente primero (Ajustes > MyAnimeList). */
     private val priorityOf: suspend () -> SourcePriority = { SourcePriority.MANGADEX_FIRST },
+    /** Qué se sincroniza (Ajustes > MyAnimeList). */
+    private val optionsOf: suspend () -> MalOptions = { MalOptions() },
+    /** Quedaron cambios sin enviar: se programa el envío para cuando vuelva la conexión. */
+    private val onPending: suspend () -> Unit = {},
 ) {
     private val dao get() = db.malLinkDao()
     private val prefs = context.getSharedPreferences(MalClient.PREFS, Context.MODE_PRIVATE)
@@ -110,13 +121,59 @@ class MalSync(
                 withContext(NonCancellable) {
                     lock.withLock {
                         ids.forEach { id ->
-                            runCatching { push(id) }.onFailure { runCatching { dao.setDirty(id, true) } }
+                            runCatching { push(id) }.onFailure { e -> failed(id, e) }
                             delay(spacingMs)
                         }
                     }
+                    refreshQueue()
                 }
             }
         }
+    }
+
+    /** No se pudo enviar: queda pendiente (se reintenta al volver la conexión y al sincronizar). */
+    private suspend fun failed(mangaId: String, e: Throwable) {
+        if (e is CancellationException) throw e
+        runCatching { dao.setDirty(mangaId, true) }
+        val title = runCatching { db.libraryDao().get(mangaId)?.title }.getOrNull() ?: mangaId
+        val why = when (e) {
+            is java.net.UnknownHostException, is java.net.ConnectException -> "sin conexión"
+            is java.net.SocketTimeoutException -> "MyAnimeList no respondió a tiempo"
+            else -> e.message?.take(120) ?: e.javaClass.simpleName
+        }
+        _state.update { it.copy(errors = (listOf("«$title»: $why") + it.errors).distinct().take(MAX_ERRORS)) }
+        runCatching { if (optionsOf().pushOnReconnect) onPending() }
+    }
+
+    /**
+     * Envía los cambios pendientes de la cuenta conectada (los que fallaron, p. ej. sin internet). Lo usa
+     * el envío al volver la conexión. Devuelve cuántos siguen pendientes.
+     */
+    suspend fun pushPending(): Int {
+        if (!client.connected) return 0
+        lock.withLock {
+            val account = account()
+            dao.all().filter { it.dirty && it.malId > 0 && it.account == account }.forEach { link ->
+                runCatching { push(link.mangaId) }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    runCatching { dao.setDirty(link.mangaId, true) }
+                }
+                delay(spacingMs)
+            }
+        }
+        return refreshQueue()
+    }
+
+    /** Recuenta lo pendiente y lo que espera confirmación (para Ajustes). Devuelve lo pendiente. */
+    suspend fun refreshQueue(): Int {
+        val links = runCatching { dao.all() }.getOrElse { return 0 }
+        val account = client.knownAccountId
+        val library = db.libraryDao().getAll().associateBy { it.mangaId }
+        val pendingCount = links.count { it.dirty && it.malId > 0 && it.account == account && it.mangaId in library }
+        val toConfirm = links.filter { it.malId == 0 && it.proposedMalId > 0 && it.mangaId in library && it.account == account }
+            .mapNotNull { library[it.mangaId]?.title }.sorted()
+        _state.update { it.copy(pending = pendingCount, toConfirm = toConfirm, errors = if (pendingCount == 0) emptyList() else it.errors) }
+        return pendingCount
     }
 
     /** Envía ya una obra (para las pruebas; la app usa [schedulePush]). */
@@ -139,7 +196,28 @@ class MalSync(
         val user = alias?.trim()?.takeIf { isAliasCandidate(it) }
             ?.let { listOf(WorkTitleEntity(workId, TitleQueries.norm(it), it, WorkTitleEntity.USER, now)) }.orEmpty()
         db.workTitleDao().upsertAll((titles + user).filter { it.norm.isNotEmpty() }.distinctBy { it.norm })
-        runCatching { lock.withLock { push(workId) } }
+        runCatching { lock.withLock { push(workId, add = true) } }.onFailure { e -> failed(workId, e) }
+        refreshQueue()
+    }
+
+    /**
+     * La entrada propuesta para la obra [id] (coincidencia dudosa) es la correcta: se vincula y se
+     * añade a la lista, como al vincular a mano.
+     */
+    suspend fun confirmProposal(id: String): Boolean {
+        val workId = works.workIdOf(id) ?: id
+        val proposed = dao.get(workId)?.proposedMalId?.takeIf { it > 0 } ?: return false
+        val entry = client.byId(proposed) ?: return false
+        link(workId, entry)
+        return true
+    }
+
+    /** No es esa: no se vuelve a proponer la misma (se puede vincular a mano otra). */
+    suspend fun rejectProposal(id: String) {
+        val workId = works.workIdOf(id) ?: id
+        val link = dao.get(workId) ?: return
+        if (link.malId == 0 && link.proposedMalId > 0) dao.upsert(link.copy(proposedMalId = -link.proposedMalId, malTitle = ""))
+        refreshQueue()
     }
 
     /**
@@ -294,6 +372,7 @@ class MalSync(
         var message = "No se pudo sincronizar."
         try {
             val account = account()
+            val options = optionsOf()
             val remote = client.myList().associateBy { it.id }
             val library = db.libraryDao().getAll()
             val links = dao.all().associateBy { it.mangaId }
@@ -317,7 +396,7 @@ class MalSync(
                     if (origin != entry.originalLanguage) db.libraryDao().setOrigin(entry.mangaId, origin)
                 }
                 // Una obra que falla (p. ej. MyAnimeList la quitó) no detiene las demás.
-                runCatching { if (syncOne(entry, link, remote[link.malId])) synced++ }
+                runCatching { if (syncOne(entry, link, remote[link.malId], options)) synced++ }
                     .onFailure { if (it is CancellationException) throw it else dao.setDirty(entry.mangaId, true) }
             }
             val now = System.currentTimeMillis()
@@ -334,6 +413,7 @@ class MalSync(
             throw e
         } finally {
             _state.update { it.copy(running = false, progress = null, message = message) }
+            runCatching { refreshQueue() }
         }
     }
 
@@ -782,6 +862,8 @@ class MalSync(
         val mangaId = works.workIdOf(id) ?: return
         val link = dao.get(mangaId) ?: return
         if (!isOwned(link) || link.malId == 0 || link.malChaptersRead <= link.appliedRead) return
+        // «Traer cambios de MyAnimeList» apagado: lo leído allí no se marca en Shiori.
+        if (!optionsOf().importRemote) return
         // Solo en su fuente activa (lo aplicado se apunta una vez, para esa fuente).
         val active = db.libraryDao().get(mangaId)?.sourceId ?: return
         if (chapters.any { it.mangaId != active }) return
@@ -911,6 +993,22 @@ class MalSync(
         /** Búsquedas de texto en MyAnimeList al vincular a mano (más una por título de MangaDex). */
         private const val MAX_LINK_SEARCHES = 3
         private const val MAX_LINK_MANGADEX = 3
+        private const val MAX_ERRORS = 5
+
+        /**
+         * Busca entre [results] la obra con alguno de los títulos [names] (normalizados). Es segura si
+         * hay una sola (sin contar novelas) y su tipo no contradice el país de origen [origin]; si hay
+         * varias, o su tipo no cuadra, es dudosa: se propone sin vincular.
+         */
+        fun titleMatch(results: List<MalEntry>, names: Set<String>, origin: String?): TitleMatch {
+            val same = results.filter { r -> !r.isNovel && (listOf(r.title) + r.altTitles).any { normalizeTitle(it) in names } }
+                .distinctBy { it.id }
+            val first = same.firstOrNull() ?: return TitleMatch.None
+            val kindFits = origin == null || first.originalLanguage == null || sameOriginKey(origin) == sameOriginKey(first.originalLanguage!!)
+            return if (same.size == 1 && kindFits) TitleMatch.Sure(first) else TitleMatch.Doubtful(first)
+        }
+
+        private fun sameOriginKey(lang: String) = if (lang.startsWith("zh")) "zh" else lang
 
         /** ¿Gana el estado de MyAnimeList? (ver [syncOne]). */
         fun pickRemote(
@@ -933,23 +1031,39 @@ class MalSync(
 
     private fun stale(link: MalLinkEntity) = System.currentTimeMillis() - link.checkedAt > RETRY_NOT_FOUND_MS
 
-    /** Envía a MyAnimeList el estado y los capítulos leídos de una obra de la biblioteca. */
-    private suspend fun push(mangaId: String) {
+    /**
+     * Envía a MyAnimeList el estado y los capítulos leídos de una obra de la biblioteca, según
+     * [MalOptions]. Solo se envía lo que cambió desde la última vez (repetirlo no hace nada). Una obra
+     * que aún no está en la lista solo se añade con [MalOptions.autoAdd] o si el usuario la vinculó a
+     * mano ([add]); al añadirla se envía su estado, que es lo que la crea en la lista.
+     */
+    private suspend fun push(mangaId: String, add: Boolean = false) {
         if (!client.connected) return
         val entry = db.libraryDao().get(mangaId) ?: return
         val account = account()
+        val options = optionsOf()
         val existing = dao.get(mangaId)
         // Seguimiento de otra cuenta: no se envía a esta.
         if (existing != null && existing.account != account && existing.malId > 0) return
         val link = existing?.takeUnless { it.malId == 0 && (it.account != account || stale(it)) } ?: resolve(entry, account) ?: return
         if (link.malId == 0) return
+        // Sin estado sincronizado no se sabe si está en la lista: se trata como nueva.
+        val onList = link.syncedStatus != null
+        if (!onList && !options.autoAdd && !add) return
         val localRead = localChaptersRead(mangaId)
         val read = maxOf(localRead, link.malChaptersRead)
         val status = ReadingStatus.from(entry.status)
-        client.update(link.malId, status, read.takeIf { it > 0 })
+        val sendStatus = !onList || (options.statuses && (link.dirty || status.name != link.syncedStatus))
+        val sendRead = options.chapters && read > 0 && (!onList || link.dirty || read > link.malChaptersRead)
+        if (sendStatus || sendRead) client.update(link.malId, status.takeIf { sendStatus }, read.takeIf { sendRead })
         // Lo que viene de Shiori no se "aplica" de vuelta (no rellena capítulos saltados).
         dao.upsert(
-            link.copy(malChaptersRead = read, dirty = false, appliedRead = maxOf(link.appliedRead, localRead), syncedStatus = status.name),
+            link.copy(
+                malChaptersRead = if (sendRead) read else link.malChaptersRead,
+                dirty = false,
+                appliedRead = maxOf(link.appliedRead, localRead),
+                syncedStatus = if (sendStatus) status.name else link.syncedStatus,
+            ),
         )
     }
 
@@ -958,30 +1072,40 @@ class MalSync(
      * si solo cambió un lado, manda ese; si cambiaron los dos, el cambio más reciente. Los capítulos
      * leídos se quedan con el mayor de los dos. Devuelve true si cambió algo en algún lado.
      */
-    private suspend fun syncOne(entry: LibraryEntity, link: MalLinkEntity, remote: MalEntry?): Boolean {
+    private suspend fun syncOne(entry: LibraryEntity, link: MalLinkEntity, remote: MalEntry?, options: MalOptions = MalOptions()): Boolean {
+        // No está en la lista de MyAnimeList: solo se añade si se pidió (nunca se borra nada allí).
+        if (remote == null && !options.autoAdd) {
+            if (link.syncedStatus != null || link.dirty) dao.upsert(link.copy(syncedStatus = null, dirty = false))
+            return false
+        }
         val localStatus = ReadingStatus.from(entry.status)
         val localRead = localChaptersRead(entry.mangaId)
         val remoteRead = remote?.chaptersRead ?: 0
-        val useRemote = remote?.status != null && remote.status != localStatus &&
+        val useRemote = options.importRemote && options.statuses &&
+            remote?.status != null && remote.status != localStatus &&
             pickRemote(link, localStatus, remote.status, localUpdatedAt = entry.updatedAt, remoteUpdatedAt = remote.updatedAt)
         val status = if (useRemote) remote!!.status!! else localStatus
         if (useRemote) db.libraryDao().setStatus(listOf(entry.mangaId), status.name, maxOf(entry.updatedAt, remote!!.updatedAt))
         val read = maxOf(localRead, remoteRead)
-        val needPush = remote?.status == null || remote.status != status || remoteRead < localRead
-        if (needPush) {
-            client.update(link.malId, status, read.takeIf { it > 0 })
+        // Al añadirla a la lista se envía su estado; después, solo si se sincronizan los estados.
+        val pushStatus = remote?.status == null || (options.statuses && remote.status != status)
+        val pushRead = options.chapters && remoteRead < localRead
+        if (pushStatus || pushRead) {
+            client.update(link.malId, status.takeIf { pushStatus }, read.takeIf { pushRead && it > 0 })
             delay(spacingMs)
         }
+        // Lo que dice MyAnimeList: con «Traer cambios» apagado no se marca nada en Shiori.
+        val known = if (options.importRemote) read else maxOf(link.malChaptersRead, if (pushRead) localRead else remoteRead)
         dao.upsert(
             link.copy(
-                malChaptersRead = read,
+                malChaptersRead = known,
                 dirty = false,
                 appliedRead = maxOf(link.appliedRead, localRead),
-                syncedStatus = status.name,
-                malScore = remote?.score ?: link.malScore,
+                syncedStatus = if (pushStatus || remote?.status == null) status.name else remote.status.name,
+                malScore = if (options.scores) remote?.score ?: link.malScore else link.malScore,
             ),
         )
-        return useRemote || needPush || remoteRead > link.malChaptersRead
+        return useRemote || pushStatus || pushRead || (options.importRemote && remoteRead > link.malChaptersRead)
     }
 
     /** Busca la obra en MyAnimeList y guarda el vínculo (malId = 0 si no se encontró). */
@@ -1028,15 +1152,26 @@ class MalSync(
         val queries = titles.filter { t -> t.isNotBlank() && t.all { it.code < 0x250 } }.distinct().take(2)
             .ifEmpty { listOf(entry.title) }
         var match: MalEntry? = null
+        var doubtful: MalEntry? = null
+        val rejected = dao.get(entry.mangaId)?.proposedMalId?.takeIf { it < 0 }?.let { -it }
         for (query in queries) {
             val results = runCatching { client.search(query) }
                 .getOrElse { if (it is CancellationException) throw it else return null }
             delay(spacingMs)
-            match = results.firstOrNull { r -> (listOf(r.title) + r.altTitles).any { normalizeTitle(it) in names } }
+            when (val found = titleMatch(results, names, entry.originalLanguage)) {
+                is TitleMatch.Sure -> match = found.entry
+                is TitleMatch.Doubtful -> if (doubtful == null) doubtful = found.entry
+                TitleMatch.None -> Unit
+            }
             if (match != null) break
         }
-        // Coincidencia solo por título: queda como vínculo, no como referencia segura de la obra.
-        val link = MalLinkEntity(entry.mangaId, match?.id ?: 0, match?.title.orEmpty(), 0, now, account = account)
+        // Coincidencia solo por título: queda como vínculo, no como referencia segura de la obra. Si es
+        // dudosa se propone (sin enviar nada) para que el usuario la confirme en la ficha.
+        val proposal = doubtful?.takeIf { match == null && it.id != rejected }
+        val link = MalLinkEntity(
+            entry.mangaId, match?.id ?: 0, (match ?: proposal)?.title.orEmpty(), 0, now, account = account,
+            proposedMalId = proposal?.id ?: rejected?.let { -it } ?: 0,
+        )
         dao.upsert(link)
         return link
     }
@@ -1140,4 +1275,11 @@ enum class MalSearchMode(val label: String, val hint: String) {
     TITLE("Título", "Título de la obra (en español, inglés o japonés). Un enlace o «id:154692» también valen."),
     ID("Número", "Número de la obra en MyAnimeList, por ejemplo 154692."),
     LINK("Enlace", "Enlace de la obra en MyAnimeList (myanimelist.net/manga/…)."),
+}
+
+/** Resultado de buscar una obra por título en MyAnimeList (ver [MalSync.titleMatch]). */
+sealed interface TitleMatch {
+    data class Sure(val entry: MalEntry) : TitleMatch
+    data class Doubtful(val entry: MalEntry) : TitleMatch
+    data object None : TitleMatch
 }

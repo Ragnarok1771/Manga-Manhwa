@@ -154,6 +154,11 @@ data class MalLinkEntity(
      * conectada, el vínculo no se envía ni se mezcla: solo se pasa a la nueva si el usuario lo pide.
      */
     val account: Int? = null,
+    /**
+     * Con [malId] = 0: entrada de MyAnimeList que parece la obra, pero la coincidencia es dudosa
+     * (varias con el mismo título, o de otro tipo). No se envía nada hasta que el usuario la confirme.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val proposedMalId: Int = 0,
 )
 
 @Dao
@@ -394,8 +399,14 @@ class MalClient(
     }
 
     /** Cambia el estado y los capítulos leídos de una obra en la lista del usuario. */
-    suspend fun update(malId: Int, status: ReadingStatus, chaptersRead: Int?) {
-        val form = FormBody.Builder().add("status", MalStatus.toMal(status))
+    /**
+     * Cambia la entrada [malId] de la lista del usuario (la crea si no estaba). Solo se envían los campos
+     * dados: nunca se borra nada de la lista.
+     */
+    suspend fun update(malId: Int, status: ReadingStatus?, chaptersRead: Int?) {
+        if (status == null && chaptersRead == null) return
+        val form = FormBody.Builder()
+        if (status != null) form.add("status", MalStatus.toMal(status))
         if (chaptersRead != null) form.add("num_chapters_read", chaptersRead.toString())
         send { token ->
             Request.Builder().url("$API/manga/$malId/my_list_status")

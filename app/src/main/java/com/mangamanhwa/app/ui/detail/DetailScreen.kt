@@ -253,9 +253,19 @@ fun DetailScreen(
                 }
                 if (state.malConnected && state.status != null) {
                     item {
-                        MalRow(state.malLink) {
-                            malDialog = true
-                            viewModel.malSearch(manga.title)
+                        val link = state.malLink
+                        if (link != null && link.malId == 0 && link.proposedMalId > 0) {
+                            MalProposal(
+                                link,
+                                onConfirm = viewModel::confirmMalProposal,
+                                onReject = viewModel::rejectMalProposal,
+                                onChoose = { malDialog = true; viewModel.malSearch(manga.title) },
+                            )
+                        } else {
+                            MalRow(link, showScore = state.showMalScore) {
+                                malDialog = true
+                                viewModel.malSearch(manga.title)
+                            }
                         }
                     }
                 }

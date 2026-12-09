@@ -543,6 +543,8 @@ internal fun mergeMalLink(current: MalLinkEntity?, backup: MalLinkEntity): MalLi
         appliedRead = maxOf(current.appliedRead, backup.appliedRead),
         syncedStatus = newer.syncedStatus ?: current.syncedStatus ?: backup.syncedStatus,
         malScore = if (newer.malScore > 0) newer.malScore else maxOf(current.malScore, backup.malScore),
+        // Una propuesta pendiente solo tiene sentido mientras no esté vinculada.
+        proposedMalId = if (found.malId > 0) 0 else found.proposedMalId,
     )
     return merged.takeIf { it != current }
 }

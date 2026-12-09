@@ -294,7 +294,7 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.SourceCheckEntity::class,
         com.mangamanhwa.app.data.FormatOverrideEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -312,6 +312,16 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun formatDao(): com.mangamanhwa.app.data.FormatDao
 
     companion object {
+        /**
+         * v13 (solo añade): en los vínculos con MyAnimeList, la entrada propuesta cuando la coincidencia
+         * es dudosa (no se envía nada hasta que el usuario la confirme).
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE mal_links ADD COLUMN `proposedMalId` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** v12 (solo añade): posición dentro de la página en el progreso de cada capítulo. */
         val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {

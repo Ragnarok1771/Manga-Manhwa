@@ -40,7 +40,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 12
+private const val DB_VERSION = 13
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -78,6 +78,7 @@ class AppContainer(context: Context) {
             AppDatabase.MIGRATION_9_10,
             AppDatabase.MIGRATION_10_11,
             AppDatabase.MIGRATION_11_12,
+            AppDatabase.MIGRATION_12_13,
         )
         .build()
 
@@ -93,7 +94,12 @@ class AppContainer(context: Context) {
         backups.afterRestore = { repository.formats.load() }
     }
     val mal = MalClient(context, httpClient)
-    val malSync = MalSync(context, mal, database, repository, ProcessScope, priorityOf = { settings.current().sourcePriority }).also { sync ->
+    val malSync = MalSync(
+        context, mal, database, repository, ProcessScope,
+        priorityOf = { settings.current().sourcePriority },
+        optionsOf = { settings.current().mal },
+        onPending = { runCatching { com.mangamanhwa.app.data.mal.MalPushWorker.enqueue(context) } },
+    ).also { sync ->
         // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
         repository.onLibraryChanged = { ids -> sync.schedulePush(ids) }
     }
@@ -148,6 +154,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         ProcessScope.launch {
             kotlinx.coroutines.delay(20_000)
             if (container.malSync.autoSync) container.malSync.syncIfDue()
+            // Lo que quedó sin enviar la última vez (y no se envió solo) se manda al volver la conexión.
+            if (container.malSync.refreshQueue() > 0 && container.settings.current().mal.pushOnReconnect) {
+                runCatching { com.mangamanhwa.app.data.mal.MalPushWorker.enqueue(this@MangaApp) }
+            }
         }
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
