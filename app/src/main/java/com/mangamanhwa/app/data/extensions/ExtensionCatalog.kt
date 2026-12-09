@@ -411,7 +411,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
             val page = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { search(sourceId, query, 1) }
             if (page == null) {
                 timedOut(sourceId, ExtOp.SEARCH, timeoutMs)
-                Result.failure(IOException("no respondió en ${timeoutMs / 1000} s"))
+                Result.failure(SearchTimeoutException("no respondió en ${timeoutMs / 1000} s"))
             } else {
                 Result.success(page.items)
             }
@@ -684,3 +684,6 @@ data class ChapterReport(
         }
     }
 }
+
+/** La búsqueda no respondió a tiempo: no se sabe si la fuente tiene la obra (no es "0 resultados"). */
+class SearchTimeoutException(message: String) : IOException(message)

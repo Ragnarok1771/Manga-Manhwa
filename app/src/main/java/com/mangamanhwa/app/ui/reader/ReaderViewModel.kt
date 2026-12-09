@@ -50,6 +50,11 @@ data class ReaderState(
     val chapters: List<Chapter> = emptyList(),
     /** Se llegó al final sin que el capítulo se diera por leído solo: se ofrece marcarlo. */
     val endOffer: EndOffer? = null,
+    /** El capítulo abierto viene de otra fuente vinculada (alternativa): su nombre, para decirlo. */
+    val origin: String? = null,
+    /** "Buscar alternativa": null = no se ha buscado; vacío = no hay. */
+    val alternatives: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
+    val searchingAlternative: Boolean = false,
 )
 
 /**
@@ -104,6 +109,9 @@ class ReaderViewModel(
     private var freshPages: Pair<Long, List<String>>? = null
 
     private var chapters: List<Chapter> = emptyList()
+
+    /** Capítulos abiertos desde otra fuente vinculada ("Buscar alternativa") y el nombre de esa fuente. */
+    private val alternativeChapters = HashMap<String, com.mangamanhwa.app.data.works.AlternativeChapter>()
     private var manga: Manga? = null
     private var originalLanguage: String? = null
     private var firstOpen = true
@@ -143,22 +151,30 @@ class ReaderViewModel(
         flushProgress()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
+            _state.update { it.copy(loading = true, error = null, pages = emptyList(), alternatives = null, searchingAlternative = false) }
             pageInfo.clear()
             pageRetry.clear()
             freshPages = null
             try {
                 if (chapters.isEmpty()) {
-                    // La fuente de ese capítulo (la obra pudo pasarse a otra fuente después de leerlo).
-                    val source = repository.readingRefFor(mangaId, chapterId)
-                        ?: error("Esta obra no tiene fuente de lectura.")
-                    val loaded = repository.manga(source)
-                    manga = loaded
-                    originalLanguage = loaded.originalLanguage
-                    _state.update { it.copy(mangaTitle = loaded.title, sourceName = loaded.sourceName ?: "MangaDex") }
-                    chapters = repository.chapters(source)
+                    try {
+                        // La fuente de ese capítulo (la obra pudo pasarse a otra fuente después de leerlo).
+                        val source = repository.readingRefFor(mangaId, chapterId)
+                            ?: error("Esta obra no tiene fuente de lectura.")
+                        val loaded = repository.manga(source)
+                        manga = loaded
+                        originalLanguage = loaded.originalLanguage
+                        _state.update { it.copy(mangaTitle = loaded.title, sourceName = loaded.sourceName ?: "MangaDex") }
+                        chapters = repository.chapters(source)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Si su fuente no responde, una alternativa elegida se puede leer igualmente.
+                        if (chapterId !in alternativeChapters) throw e
+                    }
                 }
                 var chapter = chapters.firstOrNull { it.id == chapterId }
+                    ?: alternativeChapters[chapterId]?.chapter
                     ?: error("No se encontró el capítulo.")
                 val before = repository.progress(chapter.id)
                 // Ya leído y no se estaba releyendo: "Continuar" abre el siguiente.
@@ -204,6 +220,7 @@ class ReaderViewModel(
                         next = Chapters.next(chapters, chapter),
                         loading = false,
                         endOffer = null,
+                        origin = alternativeChapters[chapter.id]?.sourceName,
                     )
                 }
                 markActive()
@@ -218,6 +235,48 @@ class ReaderViewModel(
     }
 
     fun retry() = openChapter(requestedChapterId)
+
+    /**
+     * El capítulo no cargó: se busca el mismo en las otras fuentes vinculadas a la obra (mismo número,
+     * de la historia, misma estructura). No cambia la fuente activa ni las descargas.
+     */
+    fun findAlternatives() {
+        if (_state.value.searchingAlternative) return
+        viewModelScope.launch {
+            _state.update { it.copy(searchingAlternative = true, alternatives = null) }
+            val failed = failedChapter()
+            val found = if (failed == null) {
+                emptyList()
+            } else {
+                try {
+                    repository.alternativesFor(failed)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            _state.update { it.copy(searchingAlternative = false, alternatives = found) }
+        }
+    }
+
+    /**
+     * El capítulo que no cargó. Si no se pudo leer ni la lista de la fuente, se reconstruye con lo
+     * guardado de él (número y fuente) para poder buscarlo en otra.
+     */
+    private suspend fun failedChapter(): Chapter? {
+        chapters.firstOrNull { it.id == requestedChapterId }?.let { return it }
+        alternativeChapters[requestedChapterId]?.let { return it.chapter }
+        val p = repository.progress(requestedChapterId) ?: return null
+        val source = p.sourceId ?: return null
+        return Chapter(requestedChapterId, source, p.chapterNumber, null, null, "es", emptyList(), p.totalPages, null)
+    }
+
+    /** Lee el capítulo en la fuente alternativa elegida (entero, con su origen a la vista). */
+    fun openAlternative(alternative: com.mangamanhwa.app.data.works.AlternativeChapter) {
+        alternativeChapters[alternative.chapter.id] = alternative
+        openChapter(alternative.chapter.id)
+    }
 
     /** La página [index] no cargó ([error]: el motivo que dio la carga de la imagen). */
     fun onPageFailed(index: Int, error: Throwable?) {

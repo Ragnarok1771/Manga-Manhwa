@@ -374,9 +374,12 @@ class BackupManager(
         val progressTally = Tally(backup.progress.size)
         val historyTally = Tally(backup.history.size)
         val linksTally = Tally(backup.malLinks.size)
+        var separated = 0
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
-            val ids = BackupIdentity(db).map(backup)
+            val identity = BackupIdentity(db)
+            val ids = identity.map(backup)
+            separated = identity.separated
             fun work(id: String) = ids.getValue(id)
             // Copias de antes de la identidad propia: la fuente de cada fila es su id antiguo.
             fun source(id: String, given: String?) = given ?: id.takeIf { backup.format < 3 && hasReadingSource(it) }
@@ -443,7 +446,7 @@ class BackupManager(
         }
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -485,15 +488,40 @@ internal class BackupIdentity(private val db: AppDatabase) {
     private val dao = db.workDao()
     private val works = WorkStore(db)
 
+    /**
+     * Obras de la copia que no se pudieron relacionar sin dudas (una referencia de dos obras de la
+     * copia, o referencias que en el móvil son de obras distintas): se mantuvieron separadas.
+     */
+    var separated = 0
+        private set
+
     suspend fun map(backup: ShioriBackup): Map<String, String> {
         val result = HashMap<String, String>()
         val refsByWork = backup.workRefs.groupBy { it.workId }
+        // Una referencia que en la copia es de dos obras distintas no sirve para relacionarlas: se queda
+        // con la primera que la tenga y no se usa para juntar ninguna (nunca se unen dos obras por ella).
+        val owners = backup.workRefs.groupBy { it.ref }.mapValues { (_, list) -> list.map { it.workId }.distinct() }
+        val contested = owners.filterValues { it.size > 1 }.keys
+        // Cada obra del móvil la reclama como mucho una obra de la copia (si no, se unirían dos obras).
+        val claimed = HashMap<String, String>()
         for (w in backup.works) {
             val refs = refsByWork[w.id].orEmpty()
-            val target = dao.work(w.id)?.id
-                ?: refs.firstNotNullOfOrNull { dao.ref(it.ref)?.workId }
-                ?: w.id.also { dao.insertWork(w) }
-            refs.filter { dao.ref(it.ref) == null }.forEach { dao.insertRef(it.copy(workId = target)) }
+            val usable = refs.filter { it.ref !in contested }
+            val byIdentity = dao.work(w.id)?.id
+            val byRefs = usable.mapNotNull { dao.ref(it.ref)?.workId }.distinct()
+            var doubtful = refs.size != usable.size || byRefs.size > 1 || (byIdentity != null && byRefs.any { it != byIdentity })
+            var target = byIdentity
+                ?: byRefs.firstOrNull { it !in claimed || claimed[it] == w.id }
+            if (target != null && claimed[target].let { it != null && it != w.id }) target = null
+            if (target == null && byIdentity == null && byRefs.isNotEmpty()) doubtful = true
+            if (target == null) {
+                // Obra propia con su identidad: sin juntarla con otra de la que no se está seguro.
+                target = w.id.also { if (dao.work(it) == null) dao.insertWork(w) }
+            }
+            claimed[target] = w.id
+            if (doubtful) separated++
+            refs.filter { r -> dao.ref(r.ref) == null && (r.ref !in contested || owners.getValue(r.ref).first() == w.id) }
+                .forEach { dao.insertRef(it.copy(workId = target)) }
             // El formato de la copia (sobre todo si lo corrigió el usuario) se conserva en la obra de este móvil.
             if (target != w.id && w.format != null) {
                 val current = dao.work(target)
@@ -582,12 +610,16 @@ class Tally(val found: Int) {
 }
 
 /** Resultado de restaurar los datos de una copia (lo examinado no se presenta como restaurado). */
-data class RestoreReport(val library: Tally, val progress: Tally, val history: Tally, val malLinks: Tally) {
-    fun lines(): List<String> = listOf(
+data class RestoreReport(val library: Tally, val progress: Tally, val history: Tally, val malLinks: Tally, val separated: Int = 0) {
+    fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
         progress.line("Capítulos con progreso", feminine = false),
         history.line("Entradas del historial", feminine = true),
         malLinks.line("Vínculos con MyAnimeList", feminine = false),
+        separated.takeIf { it > 0 }?.let {
+            "$it ${if (it == 1) "obra de la copia tenía" else "obras de la copia tenían"} referencias que no encajaban con las de " +
+                "este móvil: se mantuvieron separadas, sin unir nada (revísalas en su ficha)"
+        },
     )
 }
 

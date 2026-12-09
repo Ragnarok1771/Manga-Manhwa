@@ -404,7 +404,10 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
     var backups by remember { mutableStateOf<List<BackupFile>?>(null) }
     var restoreTarget by remember { mutableStateOf<BackupFile?>(null) }
     var deleteTarget by remember { mutableStateOf<BackupFile?>(null) }
-    // Se vuelve a leer al cambiar de carpeta o al terminar una copia.
+    // Al volver a la app (p. ej. del gestor de archivos, donde se pudo borrar o copiar alguna), la
+    // lista se vuelve a leer: no se enseñan copias que ya no están.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { refresh++ }
+    // Se vuelve a leer al cambiar de carpeta, al terminar una copia o al volver a la app.
     LaunchedEffect(settings.backupFolder, refresh, status?.running) {
         folderName = manager.folderName()
         backups = manager.listBackups()

@@ -6,6 +6,7 @@ import com.mangamanhwa.app.data.Manga
 import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.extensions.ChapterReport
 import com.mangamanhwa.app.data.extensions.ExtIds
+import com.mangamanhwa.app.data.extensions.SearchTimeoutException
 import com.mangamanhwa.app.data.extensions.SourceInfo
 import com.mangamanhwa.app.ui.explore.normalizeTitle
 import kotlinx.coroutines.async
@@ -83,14 +84,12 @@ class SourceDiagnostics(private val repository: MangaRepository) {
                 }
             }.awaitAll()
         }
-        val matches = ArrayList<Pair<SourceInfo, Manga>>()
         for ((src, results) in searches) {
-            line("• ${src.name}${versionOf(ExtIds.of(src.id, ""))}")
+            line("• ${src.name}${versionOf(ExtIds.of(src.id, ""))}" + if (ExtIds.sourceId(ref ?: "") == src.id) " (tu fuente activa)" else "")
             for ((q, result) in results) {
                 result.fold(
                     onSuccess = { items ->
-                        val same = items.filter { m -> normalizeTitle(m.title) in names || m.altTitles.any { normalizeTitle(it) in names } }
-                        same.filter { it.id != ref && matches.none { (_, m) -> m.id == it.id } }.forEach { matches += src to it }
+                        val same = items.filter { sameTitle(it, names) }
                         line(
                             "  «$q»: " + when {
                                 items.isEmpty() -> "0 resultados"
@@ -100,21 +99,27 @@ class SourceDiagnostics(private val repository: MangaRepository) {
                             },
                         )
                     },
-                    onFailure = { line("  «$q»: error: ${it.message ?: it.javaClass.simpleName}") },
+                    onFailure = { e ->
+                        line(
+                            if (e is SearchTimeoutException) {
+                                "  «$q»: sin respuesta (${e.message}): no se sabe si la tiene"
+                            } else {
+                                "  «$q»: error: ${e.message ?: e.javaClass.simpleName}"
+                            },
+                        )
+                    },
                 )
             }
         }
         line("")
-        if (matches.isEmpty()) {
-            line(
-                "Ninguna extensión devolvió una obra con alguno de estos títulos. Si la obra aparece arriba con " +
-                    "otro nombre, búscala con ese nombre en «Buscar en otras fuentes».",
-            )
-        } else {
-            line("Obras con el mismo título en tus extensiones:")
-            for ((index, pair) in matches.take(MAX_MATCHES).withIndex()) {
+        val found = conclude(ref, searches, names, notConsulted = all.drop(sources.size).map { it.name })
+        found.summary().forEach(::line)
+        if (found.alternatives.isNotEmpty()) {
+            line("")
+            line("Obras con el mismo título en otras extensiones:")
+            for ((index, pair) in found.alternatives.take(MAX_MATCHES).withIndex()) {
                 val (src, manga) = pair
-                onProgress("Leyendo capítulos ${index + 1} de ${minOf(matches.size, MAX_MATCHES)}…")
+                onProgress("Leyendo capítulos ${index + 1} de ${minOf(found.alternatives.size, MAX_MATCHES)}…")
                 line("• ${src.name} · «${manga.title}» · referencia: ${manga.id}")
                 runCatching { repository.extensions.chapterReport(manga.id) }.fold(
                     onSuccess = { describe(it).forEach(::line) },
@@ -138,6 +143,7 @@ class SourceDiagnostics(private val repository: MangaRepository) {
                         "  MangaDex: ${list.size} capítulos en español que se pueden leer en Shiori " +
                             "(no cuenta los enlaces a webs externas ni los retirados)",
                         "  Números distintos: ${list.mapNotNull { it.numberValue }.distinct().size} · ${range(list)}",
+                        story(list),
                     )
                 },
                 onFailure = { listOf("  Error al leer los capítulos: ${it.message ?: it.javaClass.simpleName}") },
@@ -149,8 +155,20 @@ class SourceDiagnostics(private val repository: MangaRepository) {
             (if (report.repeated > 0) " · repetidos descartados: ${report.repeated}" else "") +
             (if (report.failed > 0) " · ilegibles descartados: ${report.failed}" else ""),
         "  Números distintos: ${report.distinctNumbers} · sin número: ${report.unnumbered} · ${range(report.chapters)}",
+        story(report.chapters),
         report.rawNames.takeIf { it.isNotEmpty() }?.let { "  Nombres en la fuente: ${it.joinToString { n -> "«$n»" }}" },
     )
+
+    /** Lo que cuenta como capítulos de la historia (ver docs/capitulos.md). */
+    private fun story(list: List<Chapter>): String {
+        val c = Coverage.of(list)
+        return "  De la historia: ${c.narrative}" + (c.last?.let { " · último ${number(it)}" } ?: "") +
+            (if (c.gaps.isNotEmpty()) " · faltan ${c.missing} (${c.gapsText()})" else "") +
+            (if (c.extras > 0) " · extras: ${c.extras}" else "") +
+            (if (c.excluded > 0) " · avisos/anuncios fuera: ${c.excluded}" else "") +
+            (if (c.duplicates > 0) " · repetidos: ${c.duplicates}" else "") +
+            (if (c.unknown > 0) " · sin clasificar: ${c.unknown}" else "")
+    }
 
     private fun range(list: List<Chapter>): String {
         val numbers = list.mapNotNull { it.numberValue }
@@ -167,7 +185,89 @@ class SourceDiagnostics(private val repository: MangaRepository) {
     private fun date(millis: Long) =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
 
-    private companion object {
+    /**
+     * Qué se averiguó buscando en las extensiones. [activeFound]: la fuente activa devolvió esta misma
+     * obra (no es una alternativa). [activeOther]: la fuente activa devolvió otra entrada con el mismo
+     * título (otra dirección de la misma fuente). [alternatives]: la obra en otras extensiones.
+     * [answered] / [empty] / [failed] / [timedOut] / [notConsulted]: nombres de las fuentes, para no
+     * confundir "no la tiene" con "no respondió" o "no se le preguntó".
+     */
+    data class Findings(
+        val activeFound: Boolean,
+        val activeOther: List<Manga>,
+        val alternatives: List<Pair<SourceInfo, Manga>>,
+        val withMatch: List<String>,
+        val empty: List<String>,
+        val failed: List<String>,
+        val timedOut: List<String>,
+        val notConsulted: List<String>,
+    ) {
+        fun summary(): List<String> = buildList {
+            add(
+                "Resumen: con la obra ${withMatch.size} · sin la obra ${empty.size} · con error ${failed.size} · " +
+                    "sin respuesta ${timedOut.size}" + if (notConsulted.isNotEmpty()) " · sin consultar ${notConsulted.size}" else "",
+            )
+            if (activeFound) add("Tu fuente activa también la encuentra con este título (es la que ya usas; no es una alternativa).")
+            if (activeOther.isNotEmpty()) {
+                add("Tu fuente activa tiene otra entrada con el mismo título (otra dirección): ${activeOther.joinToString { it.id }}")
+            }
+            when {
+                alternatives.isNotEmpty() -> {}
+                activeFound || activeOther.isNotEmpty() -> add("Ninguna otra extensión devolvió una obra con alguno de estos títulos.")
+                else -> add(
+                    "Ninguna extensión devolvió una obra con alguno de estos títulos. Si la obra aparece arriba con " +
+                        "otro nombre, búscala con ese nombre en «Buscar en otras fuentes».",
+                )
+            }
+            if (failed.isNotEmpty()) add("Con error (no se sabe si la tienen): ${failed.joinToString()}")
+            if (timedOut.isNotEmpty()) add("Sin respuesta a tiempo (no se sabe si la tienen): ${timedOut.joinToString()}")
+            if (notConsulted.isNotEmpty()) add("Sin consultar (para no hacer cientos de consultas): ${notConsulted.joinToString()}")
+        }
+    }
+
+    companion object {
+        private fun sameTitle(m: Manga, names: Set<String>) =
+            normalizeTitle(m.title) in names || m.altTitles.any { normalizeTitle(it) in names }
+
+        /**
+         * Junta lo averiguado de cada fuente. Una fuente que respondió a alguna consulta con la obra
+         * cuenta como "con la obra"; si todas sus consultas fallaron, como error o sin respuesta; si
+         * respondió sin la obra, como "sin la obra".
+         */
+        fun conclude(
+            activeRef: String?,
+            searches: List<Pair<SourceInfo, List<Pair<String, Result<List<Manga>>>>>>,
+            names: Set<String>,
+            notConsulted: List<String> = emptyList(),
+        ): Findings {
+            val activeSource = activeRef?.let(ExtIds::sourceId)
+            var activeFound = false
+            val activeOther = LinkedHashMap<String, Manga>()
+            val alternatives = ArrayList<Pair<SourceInfo, Manga>>()
+            val withMatch = ArrayList<String>()
+            val empty = ArrayList<String>()
+            val failed = ArrayList<String>()
+            val timedOut = ArrayList<String>()
+            for ((src, results) in searches) {
+                val same = results.flatMap { (_, r) -> r.getOrNull().orEmpty() }.filter { sameTitle(it, names) }.distinctBy { it.id }
+                val answered = results.any { (_, r) -> r.isSuccess }
+                when {
+                    same.isNotEmpty() -> withMatch += src.name
+                    answered -> empty += src.name
+                    results.any { (_, r) -> r.exceptionOrNull() is SearchTimeoutException } -> timedOut += src.name
+                    else -> failed += src.name
+                }
+                for (m in same) {
+                    when {
+                        m.id == activeRef -> activeFound = true
+                        src.id == activeSource -> activeOther[m.id] = m
+                        alternatives.none { (_, x) -> x.id == m.id } -> alternatives += src to m
+                    }
+                }
+            }
+            return Findings(activeFound, activeOther.values.toList(), alternatives, withMatch, empty, failed, timedOut, notConsulted)
+        }
+
         const val MAX_QUERIES = 4
         const val MAX_SOURCES = 30
         const val MAX_MATCHES = 6

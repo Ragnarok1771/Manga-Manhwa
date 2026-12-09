@@ -131,6 +131,42 @@ class MangaRepository(
         if (ExtIds.isExt(ref)) extensions.chapters(ref) else api.getChapters(ref)
     })
 
+    /**
+     * El capítulo [chapter] en las otras fuentes vinculadas a la misma obra (para leerlo si en su fuente
+     * no carga). Solo fuentes de lectura instaladas, como mucho [parallel] a la vez y [perSourceMs] cada
+     * una; no busca en fuentes nuevas ni cambia nada (ni la fuente activa ni las descargas).
+     */
+    suspend fun alternativesFor(
+        chapter: Chapter,
+        perSourceMs: Long = 20_000,
+        parallel: Int = 3,
+    ): List<com.mangamanhwa.app.data.works.AlternativeChapter> = kotlinx.coroutines.coroutineScope {
+        val workId = works.workIdOf(chapter.mangaId) ?: return@coroutineScope emptyList()
+        val refs = works.refs(workId).filter {
+            it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.ref != chapter.mangaId && hasReadingSource(it.ref)
+        }
+        val gate = Semaphore(parallel)
+        refs.map { r ->
+            async {
+                val name = if (ExtIds.isExt(r.ref)) ExtIds.sourceId(r.ref)?.let { extensions.sourceName(it) } else "MangaDex"
+                name ?: return@async null // extensión desinstalada
+                val list = gate.withPermit {
+                    kotlinx.coroutines.withTimeoutOrNull(perSourceMs) {
+                        try {
+                            if (ExtIds.isExt(r.ref)) extensions.chapters(r.ref) else api.getChapters(r.ref)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                } ?: return@async null
+                com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, list.filter { it.mangaId == r.ref })
+                    ?.let { com.mangamanhwa.app.data.works.AlternativeChapter(r.ref, name, it) }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
     /** Comprueba la fuente [manga] (una obra de un resultado de búsqueda o una fuente vinculada). */
     suspend fun checkCoverage(manga: Manga, force: Boolean = false): com.mangamanhwa.app.data.works.CoverageState {
         if (ExtIds.isExt(manga.id)) extensions.remember(manga)

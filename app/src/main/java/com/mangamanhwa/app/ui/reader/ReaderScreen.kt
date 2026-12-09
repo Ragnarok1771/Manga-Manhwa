@@ -185,6 +185,8 @@ fun ReaderScreen(
                 Text(state.error!!, color = Color.White, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = viewModel::retry) { Text("Reintentar") }
+                Spacer(Modifier.height(8.dp))
+                AlternativeBox(state, onFind = viewModel::findAlternatives, onOpen = viewModel::openAlternative)
             }
             state.loading || chapter == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             else -> key(chapter.id, state.mode) {
@@ -241,7 +243,7 @@ fun ReaderScreen(
             Box(Modifier.fillMaxSize()) {
                 TopOverlay(
                     title = state.mangaTitle,
-                    subtitle = chapter?.displayName.orEmpty(),
+                    subtitle = chapter?.displayName.orEmpty() + (state.origin?.let { " · desde $it (alternativa)" } ?: ""),
                     selectedMode = state.selectedMode,
                     atEnd = atEnd,
                     onBack = onBack,
@@ -612,3 +614,43 @@ internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier:
 }
 
 internal const val END_OFFER_TAG = "end-offer"
+
+const val ALTERNATIVE_TAG = "reader-alternative"
+
+/**
+ * "Buscar alternativa" cuando un capítulo no carga: el mismo capítulo en las otras fuentes vinculadas.
+ * Cada una dice de dónde es; se lee entera desde ahí (no se mezclan páginas de dos fuentes).
+ */
+@Composable
+internal fun AlternativeBox(
+    state: ReaderState,
+    onFind: () -> Unit,
+    onOpen: (com.mangamanhwa.app.data.works.AlternativeChapter) -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.testTag(ALTERNATIVE_TAG)) {
+        val found = state.alternatives
+        when {
+            state.searchingAlternative -> Text(
+                "Buscando este capítulo en tus otras fuentes de esta obra…",
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            found == null -> androidx.compose.material3.OutlinedButton(onClick = onFind) { Text("Buscar alternativa", color = Color.White) }
+            found.isEmpty() -> Text(
+                "No está en tus otras fuentes de esta obra con el mismo número y la misma estructura " +
+                    "(o no respondieron). Puedes vincular otra con «Buscar en otras fuentes» en la ficha.",
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            else -> {
+                Text("También está en:", color = Color.White)
+                found.forEach { alt ->
+                    androidx.compose.material3.TextButton(onClick = { onOpen(alt) }) {
+                        Text("Leer en ${alt.sourceName} · ${alt.chapter.displayName} (${alt.chapter.languageLabel})", textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
