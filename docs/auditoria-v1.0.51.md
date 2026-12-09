@@ -881,9 +881,11 @@ por partes de una tira de 300×20 000 con los colores en su sitio, archivo que n
 | B1-10 | Etiquetas | Implementado. Probado (simulado): Robolectric con capturas. **Pendiente de comprobación** |
 | B1-11 | Imágenes largas | Implementado. Probado automáticamente (decodificación real en Robolectric). **Pendiente de comprobación** con una tira muy larga |
 
-Regresiones: la batería completa, Lint sin errores y la compilación release con R8 (con la
-comprobación del ABI de extensiones) pasan en local. El resultado de la CI (compilación y sonda en el
-emulador) se anota abajo al publicar.
+Regresiones: la batería completa (250 pruebas; 1 omitida, la que usa la API real de MangaDex), Lint
+sin errores y la compilación release con R8 (con la comprobación del ABI de extensiones) pasan en
+local. En la CI (ejecución 60), la v1.0.60 compiló y la sonda pasó en el emulador (Android 14, APK
+release): **Probado en emulador** (arranque y navegación básica). Ninguno de los puntos está todavía
+**Verificado en dispositivo**.
 
 ## Riesgos y limitaciones de la etapa B.1
 
