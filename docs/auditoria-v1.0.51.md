@@ -485,7 +485,7 @@ sonda pasó en el emulador (Android 14, APK release): **Probado en emulador**.
 - La clasificación +18 y de formato depende de los datos de las fuentes y de MangaDex; sin datos queda
   «desconocida» / «Sin clasificar».
 - Las correcciones manuales de formato de obras que no están en la biblioteca no iban en las copias de
-  seguridad (las de la biblioteca sí, en su identidad). **Corregido en la v1.0.57** (BC4).
+  seguridad (las de la biblioteca sí, en su identidad). **Corregido en la v1.0.58** (BC4).
 - La exhaustiva puede tardar con muchas fuentes lentas; se puede cancelar escribiendo otra búsqueda.
 - La medición es simulada; falta medir en el móvil.
 
@@ -504,7 +504,7 @@ sonda pasó en el emulador (Android 14, APK release): **Probado en emulador**.
 7. Biblioteca: cambiar entre 2, 3, 4 columnas y lista con el botón rápido; cerrar y abrir la app.
 8. Uso normal (lector, MyAnimeList, copias, descargas) sin cambios.
 
-# Correcciones de cierre de la etapa B (v1.0.57)
+# Correcciones de cierre de la etapa B (v1.0.58)
 
 Evaluación de la v1.0.56 en el móvil (9-12-2026): se aprueban provisionalmente el arranque, Explorar
 instantáneo, los resultados progresivos, las modalidades, las prioridades de fuentes, el buscador y
@@ -658,11 +658,16 @@ que «Continuar» no se corta. Capturas comparativas antes/después adjuntas en 
 | BC7 | Posición y portadas de Explorar | Implementado. Probado automáticamente (orden estable, estados de portada). **Pendiente de comprobación** |
 | BC8 | Tarjetas de Biblioteca | Implementado. Probado (simulado): Robolectric con capturas. **Pendiente de comprobación** en el móvil |
 
+Regresiones: la batería completa (189 pruebas), Lint sin errores, la compilación release con R8 y la
+comprobación del ABI pasan en local. En la CI (ejecución 58), la v1.0.58 compiló y la sonda pasó en el
+emulador (Android 14, APK release): **Probado en emulador** (arranque y navegación básica; las
+correcciones concretas siguen **pendientes de comprobación** en el móvil).
+
 Rendimiento: no se ha vuelto a medir; la prueba `StageBPerformanceTest` sigue pasando con las mismas
 condiciones. Comparar tiempos de búsqueda solo tiene sentido con escenarios equivalentes (mismo número
 de fuentes consultadas): pasar de consultar 168 a 20 fuentes no es una mejora del motor.
 
-## Qué comprobar en el móvil (v1.0.57)
+## Qué comprobar en el móvil (v1.0.58)
 
 1. Leer Capítulo: abrir varias fichas desde Explorar; no debe aparecer «no pudo leer los capítulos»
    seguido de un «Reintentar» que funciona. Las tarjetas dicen «N caps.», «Comprobando…», «Error al

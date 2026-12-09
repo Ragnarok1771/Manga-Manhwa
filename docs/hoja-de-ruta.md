@@ -12,7 +12,7 @@ aún no se ha empezado.
 2. **Etapa B** (rendimiento, búsqueda, formatos, +18, calidad y Biblioteca): entregada en la v1.0.56 y
    aprobada provisionalmente; las **correcciones de cierre** (falsos 0 capítulos, estados y recuentos
    de extensiones, comprobación colectiva, formatos y +18, lector, Explorar y tarjetas de Biblioteca)
-   van en la v1.0.57. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en el
+   van en la v1.0.58. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en el
    móvil y de la aprobación del cierre.**
 3. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
 
@@ -41,7 +41,7 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   Visualización y botón rápido; se guarda y va en las copias. (Cumple, para la Biblioteca, el punto
   «Cuadrículas» de «Biblioteca y vistas»; Explorar y Descubrir siguen pendientes.)
 - **B9.** Pruebas de rendimiento simuladas con 5, 10, 25, 50, 100 y 210 extensiones (antes y después).
-- **Correcciones de cierre (v1.0.57).** BC1 falsos «0 capítulos» (consultas solapadas de ficha y
+- **Correcciones de cierre (v1.0.58).** BC1 falsos «0 capítulos» (consultas solapadas de ficha y
   capítulos); BC2 «Operativa con fallos», recuento de fuentes explicado («¿Qué fuentes?») y las que se
   recuperan vuelven a las búsquedas; BC3 comprobación colectiva; BC4 fuentes de formato incompatible o
   mixtas (propuestas, confirma el usuario), correcciones de formato en las copias y portadas difuminadas
