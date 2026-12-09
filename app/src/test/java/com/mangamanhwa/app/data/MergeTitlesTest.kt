@@ -31,6 +31,7 @@ class MergeTitlesTest {
         assertEquals(2, result.items.size)
         // La que coincide con lo buscado va primero aunque se muestre con el título en español.
         assertEquals("ext:1:a", result.items.first().first.id)
-        assertEquals("MangasIn +1", result.captions["ext:1:a"])
+        // Etapa C.1: la tarjeta dice en cuántas fuentes está.
+        assertEquals("2 fuentes", result.captions["ext:1:a"])
     }
 }

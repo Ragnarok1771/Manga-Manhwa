@@ -348,12 +348,16 @@ class StageBTest {
 
     @Test fun newResultsAreAppendedWithoutMovingWhatIsShown() {
         fun m(id: String, title: String = id): Pair<Manga, Readability?> = Manga(id, title, null, "", null, null, null, emptyList(), emptyList()) to null
-        val items = mutableListOf(m("x1"), m("x2"))
+        val long = "Una obra con un titulo largo"
+        val items = mutableListOf(m("x1", long), m("x2"))
         val captions = HashMap<String, String>()
-        val seen = hashSetOf("x1", "x1", "x2", "x2")
-        interleaveInto(listOf("A" to listOf(m("a1"), m("a2")), "B" to listOf(m("b1"), m("x1dup", "x1"))), items, captions, seen)
+        val grouper = com.mangamanhwa.app.data.works.WorkGrouper()
+        items.forEach { grouper.add(it.first, "A") }
+        interleaveInto(listOf("A" to listOf(m("a1"), m("a2")), "B" to listOf(m("b1"), m("x1dup", long))), items, captions, grouper)
         assertEquals(listOf("x1", "x2", "a1", "b1", "a2"), items.map { it.first.id })
         assertEquals("A", captions["a1"])
+        // La misma obra en otra fuente suma una fuente a la tarjeta que ya se veía.
+        assertEquals("2 fuentes", captions["x1"])
     }
 
     @Test fun countDescriptionNeverCallsATimeoutAnEmptyResult() {

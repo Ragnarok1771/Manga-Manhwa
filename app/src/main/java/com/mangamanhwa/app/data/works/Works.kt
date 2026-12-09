@@ -133,6 +133,9 @@ class WorkStore(private val db: AppDatabase) {
     /** La obra de Shiori de [id] (una identidad o una referencia); null si aún no existe. */
     suspend fun workIdOf(id: String): String? = if (WorkIds.isWork(id)) id else dao.ref(id)?.workId
 
+    /** Todas las referencias ya vinculadas y su obra (para agrupar resultados de búsqueda sin consultar una a una). */
+    suspend fun refIndex(): Map<String, String> = dao.allRefs().associate { it.ref to it.workId }
+
     fun observeWorkId(id: String): Flow<String?> = if (WorkIds.isWork(id)) flowOf(id) else dao.observeWorkIdOf(id)
 
     /**

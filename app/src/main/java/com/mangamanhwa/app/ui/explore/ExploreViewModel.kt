@@ -14,6 +14,9 @@ import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.SortOrder
 import com.mangamanhwa.app.data.extensions.ExtPage
 import com.mangamanhwa.app.data.extensions.SourceInfo
+import com.mangamanhwa.app.data.works.ResultGroups
+import com.mangamanhwa.app.data.works.WorkGrouper
+import com.mangamanhwa.app.data.works.groupCaption
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.joinAll
@@ -215,6 +218,13 @@ class ExploreViewModel(
 
     /** Fuentes de "Todas las fuentes" sin búsqueda, en el orden en que se van consultando. */
     private var browseOrder: List<SourceInfo> = emptyList()
+
+    /** Referencias ya vinculadas a una obra de Shiori (se lee al empezar cada búsqueda). */
+    @Volatile private var refIndex: Map<String, String> = emptyMap()
+    private val identityOf: (String) -> String? = { refIndex[it] }
+
+    /** Agrupa lo que se va cargando al explorar sin búsqueda (se reinicia en cada carga nueva). */
+    private var browseGrouper = WorkGrouper(identityOf)
 
     /** Cambia con cada búsqueda nueva, para no mezclar resultados parciales de una anterior. */
     private var generation = 0
@@ -733,6 +743,7 @@ class ExploreViewModel(
      */
     private suspend fun fetchAll(s: ExploreState, publish: (Batch, FanoutCount) -> Unit): Batch = coroutineScope {
         val query = s.query.trim()
+        refIndex = runCatching { repository.works.refIndex() }.getOrDefault(emptyMap())
         val targets = plan(s, s.mode)
         val byId = targets.associateBy { it.id }
         var md: Result<Batch>? = null
@@ -754,7 +765,7 @@ class ExploreViewModel(
                 lastPublish = System.currentTimeMillis()
                 val snapshotMd = md
                 val snapshotExt = ext.toList()
-                publish(withContext(Dispatchers.Default) { mergeAll(query, snapshotMd, snapshotExt) }, counted())
+                publish(withContext(Dispatchers.Default) { mergeAll(query, snapshotMd, snapshotExt, identityOf) }, counted())
             }
         }
         val mangaDex = launch {
@@ -795,7 +806,7 @@ class ExploreViewModel(
         mangaDex.join()
         noteOutcomes(outcomes)
 
-        val result = withContext(Dispatchers.Default) { mergeAll(query, md, ext) }
+        val result = withContext(Dispatchers.Default) { mergeAll(query, md, ext, identityOf) }
         if (result.items.isEmpty() && md?.isSuccess != true && ext.none { it.second.isSuccess }) {
             throw md?.exceptionOrNull() ?: ext.firstNotNullOfOrNull { it.second.exceptionOrNull() }
                 ?: java.io.IOException("Ninguna fuente respondió a tiempo.")
@@ -811,6 +822,7 @@ class ExploreViewModel(
      */
     private suspend fun fetchAllBrowse(s: ExploreState, offset: Int, publish: (Batch, FanoutCount) -> Unit): Batch = coroutineScope {
         if (offset == 0) {
+            refIndex = runCatching { repository.works.refIndex() }.getOrDefault(emptyMap())
             allMangaDexOffset = 0
             allMangaDexDone = false
             exhaustedSources.clear()
@@ -819,9 +831,8 @@ class ExploreViewModel(
         }
         val groups = browseOrder.chunked(BROWSE_GROUP)
         val slots = groups.size.coerceAtLeast(1)
-        // Lo ya mostrado no se repite (ni por id ni por título).
-        val seen = HashSet<String>()
-        s.items.takeIf { offset > 0 }?.forEach { seen += it.id; seen += normalizeTitle(it.title).ifEmpty { it.id } }
+        // Lo ya mostrado no se repite: la misma obra en otra fuente suma una fuente a su tarjeta.
+        if (offset == 0) browseGrouper = WorkGrouper(identityOf)
         val items = mutableListOf<Pair<Manga, Readability?>>()
         val captions = HashMap<String, String>()
         val arrived = ArrayList<Pair<String, List<Pair<Manga, Readability?>>>>()
@@ -837,7 +848,7 @@ class ExploreViewModel(
         fun counted() = done + extCount + mdCount
         fun flush() {
             if (arrived.isNotEmpty()) {
-                interleaveInto(arrived, items, captions, seen)
+                interleaveInto(arrived, items, captions, browseGrouper)
                 arrived.clear()
             }
             lastPublish = System.currentTimeMillis()
@@ -1048,76 +1059,42 @@ internal fun interleaveInto(
     lanes: List<Pair<String, List<Pair<Manga, Readability?>>>>,
     items: MutableList<Pair<Manga, Readability?>>,
     captions: MutableMap<String, String>,
-    seen: MutableSet<String>,
+    grouper: WorkGrouper,
 ) {
     val longest = lanes.maxOfOrNull { it.second.size } ?: 0
     for (i in 0 until longest) {
         lanes.forEach { (name, list) ->
             val pair = list.getOrNull(i) ?: return@forEach
-            val key = normalizeTitle(pair.first.title).ifEmpty { pair.first.id }
-            if (pair.first.id !in seen && seen.add(key)) {
-                seen += pair.first.id
-                items += pair
-                if (name != "MangaDex") captions[pair.first.id] = name
-            }
+            val placed = grouper.add(pair.first, name) ?: return@forEach
+            // La misma obra en otra fuente no se repite: su tarjeta cuenta una fuente más.
+            if (placed.isNew) items += pair
+            groupCaption(grouper.group(placed.groupId)?.sources.orEmpty())?.let { captions[placed.groupId] = it }
         }
     }
+    ResultGroups.remember(grouper.groups())
 }
 
-/** Junta los resultados de MangaDex y de las extensiones, sin repetir obras (aunque tengan el título en otro idioma). */
+/**
+ * Junta los resultados de MangaDex y de las extensiones: una tarjeta por obra equivalente (ver
+ * [WorkGrouper]), con el número de fuentes que la tienen. Ninguna entrada se pierde: los grupos quedan en
+ * [ResultGroups] para la ficha.
+ */
 internal fun mergeAll(
     query: String,
     md: Result<Batch>?,
     ext: List<Pair<SourceInfo, Result<ExtPage>>>,
+    identityOf: (String) -> String? = { null },
 ): Batch {
-    val merged = LinkedHashMap<String, Pair<Manga, Readability?>>()
-    val foundIn = HashMap<String, MutableList<String>>()
-    val ids = HashSet<String>()
-    // Cada título conocido (en cualquier idioma) apunta a su grupo: así "Mi bias toma el último tren"
-    // y "My bias gets on the last train" se juntan aunque vengan de extensiones distintas.
-    val groupOf = HashMap<String, String>()
-    md?.getOrNull()?.aliases?.forEach { names ->
-        val keys = names.map(::normalizeTitle).filter { it.isNotEmpty() }
-        val group = keys.firstNotNullOfOrNull { groupOf[it] } ?: keys.firstOrNull() ?: return@forEach
-        keys.forEach { groupOf.putIfAbsent(it, group) }
-    }
-    fun add(manga: Manga, readability: Readability?, sourceName: String) {
-        val keys = (listOf(manga.title) + manga.altTitles).map(::normalizeTitle).filter { it.isNotEmpty() }
-            .ifEmpty { listOf(manga.id) }
-        val key = keys.firstNotNullOfOrNull { groupOf[it] } ?: keys.first()
-        keys.forEach { groupOf.putIfAbsent(it, key) }
-        val existing = merged[key]
-        if (existing == null) {
-            if (!ids.add(manga.id)) return
-            merged[key] = manga to readability
-            foundIn[key] = mutableListOf(sourceName)
-        } else {
-            // El otro nombre también cuenta para ordenar por lo buscado.
-            var shown = existing.first
-            if (manga.title != shown.title && manga.title !in shown.altTitles) {
-                shown = shown.copy(altTitles = shown.altTitles + manga.title)
-            }
-            // Si una fuente no sabía si es manga, manhwa o manhua, vale lo que diga la otra.
-            if (shown.originalLanguage == null && manga.originalLanguage != null) {
-                shown = shown.copy(originalLanguage = manga.originalLanguage)
-            }
-            if (shown !== existing.first) merged[key] = shown to existing.second
-            if (sourceName !in foundIn.getValue(key)) foundIn.getValue(key) += sourceName
-        }
-    }
-    md?.getOrNull()?.items?.forEach { (m, r) -> add(m, r, "MangaDex") }
-    ext.forEach { (src, result) -> result.getOrNull()?.items?.forEach { add(it, null, src.name) } }
-    val captions = merged.mapNotNull { (key, pair) ->
-        val names = foundIn[key].orEmpty()
-        val caption = when {
-            names.size > 1 -> "${names.first()} +${names.size - 1}"
-            names.firstOrNull() != "MangaDex" -> names.firstOrNull()
-            else -> null
-        }
-        caption?.let { pair.first.id to it }
-    }.toMap()
+    val grouper = WorkGrouper(identityOf, md?.getOrNull()?.aliases.orEmpty())
+    val readability = HashMap<String, Readability?>()
+    md?.getOrNull()?.items?.forEach { (m, r) -> if (grouper.add(m, "MangaDex")?.isNew == true) readability[m.id] = r }
+    ext.forEach { (src, result) -> result.getOrNull()?.items?.forEach { grouper.add(it, src.name) } }
+    val groups = grouper.groups()
+    ResultGroups.remember(groups)
+    val captions = groups.mapNotNull { g -> groupCaption(g.sources)?.let { g.members.first().manga.id to it } }.toMap()
+    val items = groups.map { g -> g.shown to readability[g.shown.id] }
     // Lo que mejor coincide con lo escrito va primero, venga de la fuente que venga.
-    return Batch(merged.values.toList().rankedFor(query) { it.first }, 0, hasMore = false, captions = captions)
+    return Batch(items.rankedFor(query) { it.first }, 0, hasMore = false, captions = captions)
 }
 
 /** Sin marca, incompatible o mixta (cambiar entre ellas no cambia qué fuentes son principales o secundarias). */
