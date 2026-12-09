@@ -93,7 +93,7 @@ import java.util.Date
 /** Secciones de Ajustes (cada una es una pantalla propia, para encontrar todo más fácil). */
 private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
     APPEARANCE("Apariencia", "Colores de toda la app, con rueda de color", Icons.Outlined.Palette),
-    READER("Lector", "Modo de lectura y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
+    READER("Lector", "Modo de lectura, capítulos leídos y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
     LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
     DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
     MAL("MyAnimeList", "Sincroniza tu lista de lectura", Icons.Outlined.Sync),
@@ -199,6 +199,23 @@ private fun ReaderPage(settings: Settings, repo: SettingsRepository) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Section("Marcar capítulos como leídos")
+    com.mangamanhwa.app.data.CompletionMode.entries.forEach { mode ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { scope.launch { repo.setCompletion(mode) } }
+                .padding(horizontal = 8.dp),
+        ) {
+            RadioButton(selected = settings.completion == mode, onClick = null, modifier = Modifier.padding(8.dp))
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Text(mode.label)
+                Text(mode.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

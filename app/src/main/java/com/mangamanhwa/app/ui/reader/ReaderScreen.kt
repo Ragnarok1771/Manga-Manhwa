@@ -65,6 +65,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.filled.Close
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -216,6 +218,25 @@ fun ReaderScreen(
             }
         }
 
+        state.endOffer?.let { offer ->
+            if (offer.ask) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = viewModel::dismissOffer,
+                    title = { Text("¿Marcar como leído?") },
+                    text = { Text("${offer.reason} ¿Das por leído ${state.chapter?.displayName ?: "este capítulo"}?") },
+                    confirmButton = { TextButton(onClick = viewModel::markOfferedRead) { Text("Marcar como leído") } },
+                    dismissButton = { TextButton(onClick = viewModel::dismissOffer) { Text("No") } },
+                )
+            } else {
+                EndOfferBanner(
+                    onMark = viewModel::markOfferedRead,
+                    onDismiss = viewModel::dismissOffer,
+                    // Por encima de la barra inferior cuando se ve.
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (overlay) 132.dp else 24.dp),
+                )
+            }
+        }
+
         AnimatedVisibility(visible = overlay, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 TopOverlay(
@@ -234,7 +255,7 @@ fun ReaderScreen(
                     BottomOverlay(
                         state = state,
                         atEnd = atEnd,
-                        onSeek = { jumpRequest = it },
+                        onSeek = { viewModel.onSeek(it); jumpRequest = it },
                         onOpenChapter = viewModel::openChapter,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
@@ -570,3 +591,24 @@ private const val RESTORE_WAIT_MS = 15_000L
 
 /** Páginas que se descargan por adelantado mientras se lee. */
 private const val PREFETCH_AHEAD = 6
+
+/** Aviso discreto al final de un capítulo que no se ha dado por leído solo. */
+@Composable
+internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+        modifier = modifier.padding(horizontal = 16.dp).testTag(END_OFFER_TAG),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
+            Text("¿Lo das por leído?", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onMark) { Text("Marcar como leído") }
+            androidx.compose.material3.IconButton(onClick = onDismiss) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Close, contentDescription = "Cerrar")
+            }
+        }
+    }
+}
+
+internal const val END_OFFER_TAG = "end-offer"

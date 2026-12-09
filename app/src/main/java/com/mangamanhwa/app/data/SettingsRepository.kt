@@ -55,7 +55,30 @@ data class Settings(
     val libraryLayout: LibraryLayout = LibraryLayout.GRID3,
     /** Visualización de Descargas (independiente de la Biblioteca; por defecto, lista). */
     val downloadsLayout: LibraryLayout = LibraryLayout.LIST,
+    /** Cuándo se da un capítulo por leído (sin tiempo mínimo en ningún caso). */
+    val completion: CompletionMode = CompletionMode.AUTO,
 )
+
+/** Cuándo se marca un capítulo como leído al llegar a su final. */
+enum class CompletionMode(val label: String, val description: String) {
+    AUTO(
+        "Automático",
+        "Al llegar al final leyendo, sea a la velocidad que sea. Si saltas al final de golpe, no se marca solo: el lector ofrece marcarlo.",
+    ),
+    CONFIRM(
+        "Preguntar si salto al final",
+        "Igual que el automático, pero si llegas al final de un salto (barra de páginas o capítulo abierto en su última página) te pregunta si lo marcas.",
+    ),
+    MANUAL(
+        "Manual",
+        "Nunca se marca solo: al final del capítulo aparece «Marcar como leído» (y se puede marcar en la ficha).",
+    ),
+    ;
+
+    companion object {
+        fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: AUTO
+    }
+}
 
 /** Modalidad de búsqueda en muchas fuentes. */
 enum class SearchMode(val label: String, val description: String) {
@@ -169,6 +192,7 @@ class SettingsRepository(private val context: Context) {
         val hideUnknownFormat = booleanPreferencesKey("hide_unknown_format")
         val libraryLayout = stringPreferencesKey("library_layout")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
+        val completion = stringPreferencesKey("chapter_completion")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
         fun chapterOrder(workId: String) = androidx.datastore.preferences.core.booleanPreferencesKey("chapters_asc_$workId")
     }
@@ -209,6 +233,7 @@ class SettingsRepository(private val context: Context) {
         ),
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
         downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
+        completion = CompletionMode.from(this[Keys.completion]),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -265,6 +290,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLibraryLayout(layout: LibraryLayout) = edit { it[Keys.libraryLayout] = layout.name }
 
     suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }
+    suspend fun setCompletion(mode: CompletionMode) = edit { it[Keys.completion] = mode.name }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

@@ -8,6 +8,7 @@ import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.ExtensionRepoClient
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.remote.MangaDexApi
+import com.mangamanhwa.app.ui.reader.EndOfChapter
 import com.mangamanhwa.app.ui.reader.PageErrors
 import com.mangamanhwa.app.ui.reader.PageFailureKind
 import com.mangamanhwa.app.ui.reader.PageRetry
@@ -36,6 +37,7 @@ import org.robolectric.Shadows.shadowOf
  * Etapa B.1 §2: el lector vuelve al capítulo y la posición por los que se iba aunque Android cierre la
  * app en segundo plano (se simula reconstruyendo el ViewModel con el estado que Android guarda), no al
  * capítulo con el que se abrió; abrir un capítulo o saltar a su final no lo da por leído.
+ * Etapa C.0 §2: sin tiempo mínimo; tres modos (automático, preguntar tras un salto, manual).
  */
 @RunWith(RobolectricTestRunner::class)
 class ReaderRestoreTest {
@@ -78,6 +80,7 @@ class ReaderRestoreTest {
         runBlocking { withTimeout(20_000) { manager.ready.first { it } } }
         repository = MangaRepository(MangaDexApi(client, json), db, ExtensionCatalog(manager))
         settings = SettingsRepository(context)
+        runBlocking { settings.setCompletion(CompletionMode.AUTO) }
     }
 
     @After fun tearDown() {
@@ -160,21 +163,94 @@ class ReaderRestoreTest {
         assertEquals(300, again.state.value.startOffset)
     }
 
+    private fun completed(id: String) = runBlocking { repository.progress(id) }?.completed == true
+
     @Test fun jumpingStraightToTheEndDoesNotMarkTheChapterRead() {
         val r = reader("c4")
         r.awaitChapter("c4")
         r.onPageChanged(3)
-        waitFor("posición guardada") { runBlocking { repository.progress("c4") }?.lastPage == 3 }
-        Thread.sleep(300)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(runBlocking { repository.progress("c4") }!!.completed)
+        waitFor("aviso al final") { r.state.value.endOffer != null }
+        // Modo automático: un salto no lo marca; se ofrece marcarlo sin interrumpir.
+        assertFalse(r.state.value.endOffer!!.ask)
+        assertEquals(3, runBlocking { repository.progress("c4") }!!.lastPage)
+        assertFalse(completed("c4"))
         assertEquals(0, runBlocking { db.statsDao().observeCompletedChapters().first() })
+        // El usuario acepta: queda leído.
+        r.markOfferedRead()
+        waitFor("marcado a mano") { completed("c4") }
+        assertEquals(null, r.state.value.endOffer)
     }
 
-    @Test fun minimumReadingTimeDependsOnPages() {
-        assertEquals(5_000L, ReaderViewModel.minReadMillis(1))
-        assertEquals(14_000L, ReaderViewModel.minReadMillis(20))
-        assertEquals(30_000L, ReaderViewModel.minReadMillis(200))
+    /** Sin tiempo mínimo: pasar las páginas hasta el final, aunque sea deprisa, lo da por leído. */
+    @Test fun readingPageByPageCompletesWithoutWaiting() {
+        val r = reader("c4")
+        r.awaitChapter("c4")
+        (1..3).forEach { r.onPageChanged(it) }
+        waitFor("leído") { completed("c4") }
+        assertEquals(null, r.state.value.endOffer)
+    }
+
+    @Test fun usingThePageBarToReachTheEndIsAJump() {
+        val r = reader("c4")
+        r.awaitChapter("c4")
+        r.onPageChanged(1)
+        r.onPageChanged(2)
+        // Desde la penúltima página, pero con la barra de páginas.
+        r.onSeek(3)
+        r.onPageChanged(3)
+        waitFor("aviso al final") { r.state.value.endOffer != null }
+        assertFalse(completed("c4"))
+    }
+
+    @Test fun confirmModeAsksOnlyAfterAJump() {
+        runBlocking { settings.setCompletion(CompletionMode.CONFIRM) }
+        val jump = reader("c4")
+        jump.awaitChapter("c4")
+        jump.onPageChanged(3)
+        waitFor("pregunta") { jump.state.value.endOffer != null }
+        assertTrue(jump.state.value.endOffer!!.ask)
+        jump.dismissOffer()
+        assertFalse(completed("c4"))
+        // Pasando páginas no pregunta nada.
+        val normal = reader("c3")
+        normal.awaitChapter("c3")
+        (1..3).forEach { normal.onPageChanged(it) }
+        waitFor("leído") { completed("c3") }
+        assertEquals(null, normal.state.value.endOffer)
+    }
+
+    @Test fun manualModeNeverMarksOnItsOwn() {
+        runBlocking { settings.setCompletion(CompletionMode.MANUAL) }
+        val r = reader("c4")
+        r.awaitChapter("c4")
+        (1..3).forEach { r.onPageChanged(it) }
+        waitFor("oferta") { r.state.value.endOffer != null }
+        assertFalse(r.state.value.endOffer!!.ask)
+        assertFalse(completed("c4"))
+        // Volver atrás quita el aviso.
+        r.onPageChanged(2)
+        assertEquals(null, r.state.value.endOffer)
+    }
+
+    @Test fun endOfChapterRules() {
+        // En capítulos cortos solo cuenta pasar de una en una; en largos, hasta 3 de golpe.
+        assertTrue(EndOfChapter.natural(from = 2, to = 3, total = 4))
+        assertFalse(EndOfChapter.natural(from = 0, to = 3, total = 4))
+        assertTrue(EndOfChapter.natural(from = 37, to = 40, total = 41))
+        assertFalse(EndOfChapter.natural(from = 30, to = 40, total = 41))
+        assertFalse(EndOfChapter.natural(from = 5, to = 3, total = 41))
+        assertTrue(EndOfChapter.natural(from = 0, to = 1, total = 2))
+        val d = EndOfChapter::decide
+        assertEquals(EndOfChapter.Decision.COMPLETE, d(CompletionMode.AUTO, true, false))
+        assertEquals(EndOfChapter.Decision.OFFER, d(CompletionMode.AUTO, false, false))
+        assertEquals(EndOfChapter.Decision.COMPLETE, d(CompletionMode.CONFIRM, true, false))
+        assertEquals(EndOfChapter.Decision.ASK, d(CompletionMode.CONFIRM, false, false))
+        assertEquals(EndOfChapter.Decision.OFFER, d(CompletionMode.MANUAL, true, false))
+        // Releer uno ya leído no vuelve a preguntar ni lo toca.
+        CompletionMode.entries.forEach { assertEquals(EndOfChapter.Decision.NOTHING, d(it, false, true)) }
+        assertEquals(CompletionMode.AUTO, CompletionMode.from(null))
+        assertEquals(CompletionMode.AUTO, CompletionMode.from("raro"))
+        assertEquals(CompletionMode.MANUAL, CompletionMode.from("MANUAL"))
     }
 
     @Test fun completedChapterStaysCompletedWhenReread() = runBlocking {
