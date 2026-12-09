@@ -33,7 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -42,7 +44,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import coil3.compose.AsyncImage
 import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.WorkFormat
+import com.mangamanhwa.app.data.works.CandidateFacts
 import com.mangamanhwa.app.data.works.CoverageState
+import com.mangamanhwa.app.data.works.Eligibility
+import com.mangamanhwa.app.data.works.MatchLevel
+import com.mangamanhwa.app.data.works.ProviderEligibility
 import com.mangamanhwa.app.data.works.Editions
 import com.mangamanhwa.app.data.works.ProviderCandidate
 import com.mangamanhwa.app.data.works.ProviderRanking
@@ -71,9 +78,15 @@ internal fun OtherSourcesDialog(
     activeRef: String? = null,
     activeName: String? = null,
     onCheck: (Manga) -> Unit = {},
+    /** Lo comprobado de cada candidata para saber si es la misma obra (formato, MyAnimeList…). */
+    facts: Map<String, CandidateFacts> = emptyMap(),
+    /** El título, formato y número de MyAnimeList de la obra que se lee. */
+    workTitle: String = initialQuery,
+    workFormat: WorkFormat? = null,
+    workMalId: Int? = null,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
-    val ranked = rankHits(results, coverage, next, activeRef, initialQuery)
+    val ranked = rankHits(results, coverage, next, activeRef, workTitle, facts, workFormat, workMalId)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Buscar en otras fuentes") },
@@ -162,12 +175,16 @@ internal fun CandidateList(
             modifier = Modifier.heightIn(max = 380.dp),
         ) {
             items(visible, key = { it.manga.id }) { hit ->
+                val eligibility = ranked.eligibility[hit.manga.id]
+                val usable = eligibility?.usable != false
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onPick(hit) }
+                        // Una novela o una obra distinta no se puede elegir como fuente de esta obra.
+                        .clickable(enabled = usable) { onPick(hit) }
+                        .alpha(if (usable) 1f else 0.55f)
                         .padding(4.dp),
                 ) {
                     AsyncImage(
@@ -182,7 +199,11 @@ internal fun CandidateList(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         if (hit.manga.id == ranked.recommendation.best) {
-                            Badge(CoverageText.badge(ranked.recommendation), Color(0xFFDCEFD9), Color(0xFF1B5E20), RECOMMENDED_TAG)
+                            if (ranked.recommendation.confirmed) {
+                                Badge(CoverageText.badge(ranked.recommendation), Color(0xFFDCEFD9), Color(0xFF1B5E20), RECOMMENDED_TAG)
+                            } else {
+                                Badge(CoverageText.badge(ranked.recommendation), Color(0xFFFFF1D6), Color(0xFF7A4B00), RECOMMENDED_TAG)
+                            }
                         }
                         Text(
                             hit.manga.title,
@@ -198,7 +219,19 @@ internal fun CandidateList(
                             color = if (hit.exact) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                         )
-                        CoverageLines(hit.manga.id, coverage[hit.manga.id], next, onCheck = { onCheck(hit.manga) })
+                        eligibility?.takeIf { it.level != MatchLevel.CONFIRMED || hit.manga.id == ranked.recommendation.best }?.let { e ->
+                            Text(
+                                when (e.level) {
+                                    MatchLevel.CONFIRMED -> "Misma obra: ${e.reason.replaceFirstChar { it.lowercase() }}"
+                                    MatchLevel.UNCERTAIN -> e.reason
+                                    MatchLevel.INCOMPATIBLE -> "${e.reason}: no se puede usar"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (e.level == MatchLevel.CONFIRMED) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag(eligibilityTag(hit.manga.id)),
+                            )
+                        }
+                        if (usable) CoverageLines(hit.manga.id, coverage[hit.manga.id], next, onCheck = { onCheck(hit.manga) })
                     }
                 }
             }
@@ -207,13 +240,22 @@ internal fun CandidateList(
 }
 
 /** Las candidatas en orden y la recomendada (sin Android, para las pruebas). */
-internal data class RankedHits(val hits: List<SourceHit>, val recommendation: Recommendation, val otherEdition: Set<String>)
+internal fun eligibilityTag(id: String) = "eligibility:$id"
+
+internal data class RankedHits(
+    val hits: List<SourceHit>,
+    val recommendation: Recommendation,
+    val otherEdition: Set<String>,
+    /** Si cada candidata es la misma obra (confirmada, pendiente de confirmar o incompatible). */
+    val eligibility: Map<String, Eligibility> = emptyMap(),
+)
 
 /**
- * Orden de "Buscar en otras fuentes": primero las del mismo título y, dentro, por lo comprobado
- * (la que tiene el capítulo que toca y más capítulos de la historia primero; luego las que se están
- * comprobando, las que no se sabe y las que tienen 0). La recomendada se elige entre las del mismo
- * título (o entre todas si no hay ninguna), comparando también con la fuente activa.
+ * Orden de "Buscar en otras fuentes": primero las confirmadas como la misma obra, luego las pendientes
+ * de confirmar y al final las incompatibles; dentro, por lo comprobado (la que tiene el capítulo que toca
+ * y más capítulos de la historia primero). Antes de comparar capítulos se mira si es la misma obra
+ * ([ProviderEligibility]): formato, edición, MyAnimeList y título. La recomendada sale solo de las
+ * confirmadas (y la fuente activa), tengan el título que tengan; una novela nunca se recomienda.
  */
 internal fun rankHits(
     hits: List<SourceHit>,
@@ -221,13 +263,28 @@ internal fun rankHits(
     next: Double?,
     activeRef: String?,
     currentTitle: String,
+    facts: Map<String, CandidateFacts> = emptyMap(),
+    workFormat: WorkFormat? = null,
+    workMalId: Int? = null,
 ): RankedHits {
     val otherEdition = hits.filter { Editions.differ(it.manga.title, currentTitle) }.mapTo(HashSet()) { it.manga.id }
-    fun candidate(id: String) = ProviderCandidate(id, coverage[id] ?: CoverageState.Unknown, otherEdition = id in otherEdition)
+    val eligibility = hits.associate { hit ->
+        val exact = hit.exact && !Editions.differ(hit.manga.title, currentTitle)
+        hit.manga.id to ProviderEligibility.judge(hit.manga.title, exact, facts[hit.manga.id], currentTitle, workFormat, workMalId)
+    }
+    fun candidate(id: String) = ProviderCandidate(
+        id, coverage[id] ?: CoverageState.Unknown,
+        otherEdition = id in otherEdition,
+        level = eligibility[id]?.level ?: MatchLevel.UNCERTAIN,
+    )
     val order = ProviderRanking.sorted(hits.map { candidate(it.manga.id) }, next, activeRef).map { it.ref }
     val index = order.withIndex().associate { (i, id) -> id to i }
-    val sorted = hits.sortedWith(compareByDescending<SourceHit> { it.exact }.thenBy { index[it.manga.id] ?: Int.MAX_VALUE })
-    val pool = hits.filter { it.exact }.ifEmpty { hits }.map { candidate(it.manga.id) } +
-        listOfNotNull(activeRef?.let { ref -> coverage[ref]?.let { ProviderCandidate(ref, it) } })
-    return RankedHits(sorted, ProviderRanking.recommend(pool, next, activeRef), otherEdition)
+    val sorted = hits.sortedWith(
+        compareBy<SourceHit> { eligibility[it.manga.id]?.level?.ordinal ?: 1 }
+            .thenByDescending { it.exact }
+            .thenBy { index[it.manga.id] ?: Int.MAX_VALUE },
+    )
+    val pool = hits.map { candidate(it.manga.id) } +
+        listOfNotNull(activeRef?.takeIf { ref -> hits.none { it.manga.id == ref } }?.let { ref -> coverage[ref]?.let { ProviderCandidate(ref, it) } })
+    return RankedHits(sorted, ProviderRanking.recommend(pool, next, activeRef), otherEdition, eligibility)
 }

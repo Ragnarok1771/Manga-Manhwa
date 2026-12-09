@@ -14,7 +14,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.WorkFormat
+import com.mangamanhwa.app.data.works.CandidateFacts
 import com.mangamanhwa.app.data.works.Coverage
+import com.mangamanhwa.app.ui.detail.detachTag
+import com.mangamanhwa.app.ui.detail.eligibilityTag
+import com.mangamanhwa.app.ui.detail.COMPARATOR_NOTICE_TAG
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import com.mangamanhwa.app.data.works.CoverageState
 import com.mangamanhwa.app.ui.detail.ComparatorDialog
 import com.mangamanhwa.app.ui.detail.CandidateList
@@ -77,7 +85,8 @@ class C2ScreensTest {
             MaterialTheme {
                 Surface {
                     // El contenido del diálogo (el campo de texto del diálogo no se deja probar aquí).
-                    val ranked = rankHits(hits, coverage, next = 101.0, activeRef = "md-active", currentTitle = "Latna Saga: Return of the Sword")
+                    val facts = hits.associate { it.manga.id to CandidateFacts(WorkFormat.MANHWA) }
+                    val ranked = rankHits(hits, coverage, next = 101.0, activeRef = "md-active", currentTitle = "Latna Saga: Return of the Sword", facts = facts)
                     CandidateList(ranked, coverage, 101.0, "md-active", "MangaDex", searching = false, progress = null, failed = emptyList(), onPick = { picked = it }, onCheck = {})
                 }
             }
@@ -132,5 +141,72 @@ class C2ScreensTest {
         rule.onNodeWithText("Leer en esta fuente").performClick()
         assertEquals("ext:2:b", used?.ref)
         assertTrue(rule.onAllNodesWithTag(coverageTag("md-1")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /**
+     * Auditoría v1.0.62 (P0): «El mejor de la academia» como novela de 211 capítulos salió recomendada
+     * para el manhwa. La novela se ve descartada (no se puede elegir) y la recomendada es la confirmada.
+     */
+    @Test fun novelWithMoreChaptersIsNeverRecommended() {
+        val hits = listOf(
+            hit("ext:1:novel", "Fuente N", "El mejor de la academia"),
+            hit("ext:2:manhwa", "Fuente M", "El mejor de la academia"),
+            hit("ext:3:otro", "Fuente O", "El mejor de la academia"),
+        )
+        val coverage = mapOf(
+            "ext:1:novel" to counted(story(1..211)),
+            "ext:2:manhwa" to counted(story(1..70)),
+            "ext:3:otro" to counted(story(1..90)),
+        )
+        val facts = mapOf(
+            "ext:1:novel" to CandidateFacts(WorkFormat.INCOMPATIBLE),
+            "ext:2:manhwa" to CandidateFacts(WorkFormat.MANHWA),
+            // Sin comprobar el formato: pendiente de confirmar, aunque tenga más que la confirmada.
+            "ext:3:otro" to CandidateFacts(null),
+        )
+        var picked: SourceHit? = null
+        val ranked = rankHits(hits, coverage, next = 71.0, activeRef = null, currentTitle = "El mejor de la academia", facts = facts, workFormat = WorkFormat.MANHWA)
+        assertEquals("ext:2:manhwa", ranked.recommendation.best)
+        assertEquals(listOf("ext:2:manhwa", "ext:3:otro", "ext:1:novel"), ranked.hits.map { it.manga.id })
+        rule.setContent {
+            MaterialTheme { Surface { CandidateList(ranked, coverage, 71.0, null, null, searching = false, progress = null, failed = emptyList(), onPick = { picked = it }, onCheck = {}) } }
+        }
+        rule.onNodeWithTag(eligibilityTag("ext:1:novel"), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Formato incompatible (novela o cómic occidental): no se puede usar").assertIsDisplayed()
+        rule.onNodeWithText("Formato sin comprobar: pendiente de confirmar").assertIsDisplayed()
+        // La novela no muestra su recuento como opción, y tocarla no hace nada.
+        rule.onAllNodesWithText("211 capítulos de la historia", substring = true).assertCountEquals(0)
+        rule.onNodeWithText("Formato incompatible (novela o cómic occidental): no se puede usar").performClick()
+        assertEquals(null, picked)
+        shot("cc1_novela_descartada")
+    }
+
+    /** Una fuente vinculada por error (formato incompatible) se marca y se puede separar sin borrar nada. */
+    @Test fun comparatorFlagsIncompatibleLinkedSourceAndOffersToDetach() {
+        val refs = listOf(
+            WorkRef("MangaDex", "md-1", active = true),
+            WorkRef("Novelas X", "ext:5:n", active = false),
+        )
+        val coverage = mapOf("md-1" to counted(story(1..60)), "ext:5:n" to counted(story(1..211)))
+        var detached: WorkRef? = null
+        rule.setContent {
+            MaterialTheme {
+                ComparatorDialog(
+                    refs = refs, coverage = coverage, next = 61.0,
+                    onCheck = {}, onUse = {}, onRefresh = {}, onSearchOthers = {}, onDismiss = {},
+                    facts = mapOf("ext:5:n" to CandidateFacts(WorkFormat.INCOMPATIBLE)),
+                    workTitle = "Latna Saga", workFormat = WorkFormat.MANHWA,
+                    onDetach = { detached = it },
+                )
+            }
+        }
+        rule.onNodeWithTag(eligibilityTag("ext:5:n"), useUnmergedTree = true).assertIsDisplayed()
+        // La novela tiene 211 pero no es la recomendada: la activa sigue siendo la mejor confirmada.
+        rule.onNodeWithText("Tu fuente actual es la mejor de las confirmadas.", substring = true).assertIsDisplayed()
+        shot("cc1_fuente_mal_vinculada")
+        rule.onNodeWithTag(detachTag("ext:5:n"), useUnmergedTree = true).performClick()
+        assertEquals("se pide confirmación antes", null, detached)
+        rule.onNodeWithText("Separar").performClick()
+        assertEquals("ext:5:n", detached?.ref)
     }
 }

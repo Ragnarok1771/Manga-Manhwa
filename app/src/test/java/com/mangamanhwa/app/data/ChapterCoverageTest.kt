@@ -259,7 +259,9 @@ class ChapterCoverageTest {
             "ext:2:b" to counted(story(1..120)),
             "ext:3:c" to CoverageState.Checking,
         )
-        val ranked = rankHits(hits, coverage, next = 101.0, activeRef = null, currentTitle = "Latna Saga")
+        // Formato comprobado (manhwa) en las tres: son la misma obra confirmada (auditoría v1.0.62, P0).
+        val facts = hits.associate { it.manga.id to com.mangamanhwa.app.data.works.CandidateFacts(com.mangamanhwa.app.data.WorkFormat.MANHWA) }
+        val ranked = rankHits(hits, coverage, next = 101.0, activeRef = null, currentTitle = "Latna Saga", facts = facts)
         assertEquals(listOf("ext:2:b", "ext:1:a", "ext:3:c"), ranked.hits.map { it.manga.id })
         assertEquals("ext:2:b", ranked.recommendation.best)
         assertFalse(ranked.recommendation.complete)
@@ -270,7 +272,7 @@ class ChapterCoverageTest {
         assertTrue(CoverageText.details(coverage["ext:1:a"])!!.contains("5 avisos fuera"))
         // Si la fuente activa cubre más que todas, no se recomienda cambiar.
         val active = "md-1" to counted(story(1..130))
-        val withActive = rankHits(hits, coverage + active, next = null, activeRef = "md-1", currentTitle = "Latna Saga")
+        val withActive = rankHits(hits, coverage + active, next = null, activeRef = "md-1", currentTitle = "Latna Saga", facts = facts)
         assertEquals("md-1", withActive.recommendation.best)
     }
 }

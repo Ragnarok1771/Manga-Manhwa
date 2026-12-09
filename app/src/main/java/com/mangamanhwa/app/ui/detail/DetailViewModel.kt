@@ -76,6 +76,8 @@ data class DetailState(
     val diagnosing: String? = null,
     /** La obra ya se pasó a otra fuente: se abre esa ficha. */
     val movedTo: String? = null,
+    /** Resultado de la última acción en el comparador (p. ej. separar una fuente). */
+    val comparatorNotice: String? = null,
     /** Identidad de la obra en Shiori y sus referencias (para comprobar que no cambia). */
     val identity: WorkIdentity? = null,
     /** Su entrada en la biblioteca (null si no está). */
@@ -86,6 +88,8 @@ data class DetailState(
     val ascending: Boolean = false,
     /** Lo comprobado de cada fuente candidata o vinculada (por referencia): nunca 0 si no se sabe. */
     val coverage: Map<String, CoverageState> = emptyMap(),
+    /** Lo comprobado de cada candidata para saber si es la misma obra (formato, MyAnimeList, si ya es suya). */
+    val candidateFacts: Map<String, com.mangamanhwa.app.data.works.CandidateFacts> = emptyMap(),
     /** "Fuentes de esta obra" (comparador de las fuentes vinculadas) abierto. */
     val comparing: Boolean = false,
     /** Mostrar solo los capítulos descargados (al entrar desde Descargas, o a mano). */
@@ -427,6 +431,7 @@ class DetailViewModel(
                     if (!hit.exact && looseChecks >= AUTO_COVERAGE_LOOSE) continue
                     if (!hit.exact) looseChecks++
                     requested += hit.manga.id
+                    launch { learnFacts(hit.manga) }
                     launch { cover(hit.manga, force = false) }
                 }
             }
@@ -526,13 +531,44 @@ class DetailViewModel(
         otherJob?.cancel()
         // Las comprobaciones a medias se cancelan con la búsqueda: no se quedan en "Comprobando".
         remote.update { s ->
-            s.copy(otherSources = null, otherSearching = false, otherProgress = null, coverage = s.coverage.filterValues { it !is CoverageState.Checking })
+            s.copy(
+                otherSources = null, otherSearching = false, otherProgress = null,
+                coverage = s.coverage.filterValues { it !is CoverageState.Checking },
+                candidateFacts = s.candidateFacts.filterValues { !it.checking },
+            )
         }
     }
 
     /** Comprueba (otra vez) los capítulos de una fuente candidata o vinculada. */
     fun checkCoverage(manga: Manga) {
         viewModelScope.launch { cover(manga, force = true) }
+        if (state.value.candidateFacts[manga.id]?.format?.known != true) viewModelScope.launch { learnFacts(manga) }
+    }
+
+    /**
+     * Si la candidata puede ser la misma obra (auditoría v1.0.62, P0): su formato comprobado (con las
+     * correcciones del usuario), su número de MyAnimeList si la fuente lo da y si ya es de esta obra.
+     * Se pide una sola vez su ficha (como en Explorar); sin respuesta queda «sin comprobar», no compatible.
+     */
+    private suspend fun learnFacts(manga: Manga) {
+        val id = manga.id
+        val linked = state.value.identity?.refs?.any { it.ref == id } == true
+        fun put(f: com.mangamanhwa.app.data.works.CandidateFacts) = remote.update { it.copy(candidateFacts = it.candidateFacts + (id to f)) }
+        put(com.mangamanhwa.app.data.works.CandidateFacts(linked = linked, checking = true))
+        val facts = try {
+            if (ExtIds.isExt(id)) {
+                val meta = runCatching { repository.extMeta.check(manga) }.getOrNull()
+                val auto = meta?.format ?: com.mangamanhwa.app.data.FormatClassifier.classify(null, manga.genres)
+                com.mangamanhwa.app.data.works.CandidateFacts(repository.formats.resolve(id, auto), meta?.malId ?: manga.malId, linked)
+            } else {
+                val auto = com.mangamanhwa.app.data.WorkFormat.ofOrigin(manga.originalLanguage)
+                com.mangamanhwa.app.data.works.CandidateFacts(repository.formats.resolve(id, auto), manga.malId, linked)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            remote.update { s -> s.copy(candidateFacts = s.candidateFacts - id) }
+            throw e
+        }
+        put(facts)
     }
 
     private fun setCoverage(ref: String, state: CoverageState) = remote.update { it.copy(coverage = it.coverage + (ref to state)) }
@@ -580,7 +616,7 @@ class DetailViewModel(
 
     fun closeComparator() {
         compareJob?.cancel()
-        remote.update { s -> s.copy(comparing = false, coverage = s.coverage.filterValues { it !is CoverageState.Checking }) }
+        remote.update { s -> s.copy(comparing = false, comparatorNotice = null, coverage = s.coverage.filterValues { it !is CoverageState.Checking }) }
     }
 
     private var compareJob: kotlinx.coroutines.Job? = null
@@ -592,6 +628,42 @@ class DetailViewModel(
         remote.update { it.copy(coverage = it.coverage + cached) }
         // Una extensión desinstalada no se puede consultar: se queda con lo último que se supo.
         refs.filter { it.installed && (force || cached[it.ref] == null) }.forEach { r -> launch { cover(linkedManga(r), force) } }
+        // Formato ya comprobado de cada vinculada (sin preguntar a la red): una mal asociada se marca.
+        val known = refs.associate { r ->
+            val meta = if (ExtIds.isExt(r.ref)) runCatching { repository.extMeta.saved(r.ref) }.getOrNull() else null
+            r.ref to com.mangamanhwa.app.data.works.CandidateFacts(
+                format = repository.formats.resolve(r.ref, meta?.format),
+                malId = meta?.malId,
+                linked = true,
+            )
+        }
+        remote.update { it.copy(candidateFacts = it.candidateFacts + known) }
+    }
+
+    /**
+     * Separa de esta obra una fuente vinculada por error (p. ej. una novela), solo si el usuario lo
+     * pide. Nunca la activa: primero hay que leer en otra. No se borra ningún dato personal.
+     */
+    fun detachLinked(ref: WorkRef) {
+        if (ref.active) return
+        val identity = state.value.identity ?: return
+        viewModelScope.launch {
+            val moved = repository.works.detach(ref.ref, state.value.manga?.title.orEmpty())
+            if (moved == null) {
+                remote.update { it.copy(comparatorNotice = "No se pudo separar: es la única fuente de lectura de la obra.") }
+                return@launch
+            }
+            val active = identity.refs.firstOrNull { it.active }?.ref
+            val refreshed = identityOf(identity.workId, active)
+            remote.update { s ->
+                s.copy(
+                    identity = refreshed,
+                    coverage = s.coverage - ref.ref,
+                    candidateFacts = s.candidateFacts - ref.ref,
+                    comparatorNotice = "«${ref.label}» ya no es una fuente de esta obra. Tus datos (estado, leídos, historial, descargas) siguen aquí.",
+                )
+            }
+        }
     }
 
     /** Las fuentes de lectura vinculadas a la obra (sin MyAnimeList). */

@@ -132,10 +132,16 @@ data class ProviderCandidate(
     val failures: Int = 0,
     /** Otra edición que la actual (no se compara de igual a igual). */
     val otherEdition: Boolean = false,
+    /** Si es la misma obra con pruebas (ver [ProviderEligibility]). Las incompatibles nunca se recomiendan. */
+    val level: MatchLevel = MatchLevel.CONFIRMED,
 )
 
-/** La recomendación: la mejor de las comprobadas y si la comparación está completa. */
-data class Recommendation(val best: String?, val complete: Boolean, val text: String)
+/**
+ * La recomendación: la mejor de las comprobadas y si la comparación está completa. [confirmed] = false:
+ * ninguna candidata está confirmada como la misma obra y [best] es solo la que más cubre de las pendientes
+ * de confirmar (no se presenta como equivalente).
+ */
+data class Recommendation(val best: String?, val complete: Boolean, val text: String, val confirmed: Boolean = true)
 
 /**
  * Qué fuente es mejor para leer una obra (reglas en docs/capitulos.md). En orden:
@@ -151,7 +157,8 @@ data class Recommendation(val best: String?, val complete: Boolean, val text: St
  */
 object ProviderRanking {
     fun comparator(next: Double?, active: String?): Comparator<ProviderCandidate> =
-        compareByDescending<ProviderCandidate> { c -> next != null && c.coverage()?.has(next) == true }
+        compareBy<ProviderCandidate> { it.level.ordinal }
+            .thenByDescending { c -> next != null && c.coverage()?.has(next) == true }
             .thenBy { it.otherEdition }
             .thenByDescending { it.coverage()?.narrative ?: -1 }
             .thenByDescending { it.coverage()?.last ?: -1.0 }
@@ -165,23 +172,47 @@ object ProviderRanking {
     fun sorted(candidates: List<ProviderCandidate>, next: Double?, active: String?): List<ProviderCandidate> =
         candidates.sortedWith(compareBy<ProviderCandidate> { rank(it) }.then(comparator(next, active)))
 
+    /**
+     * La mejor entre las confirmadas como la misma obra (y la fuente activa). Las incompatibles (novelas,
+     * cómics occidentales, otra obra en MyAnimeList) nunca se recomiendan, tengan los capítulos que tengan.
+     * Si ninguna candidata está confirmada, se dice cuál cubre más de las pendientes de confirmar, sin
+     * presentarla como la misma obra ([Recommendation.confirmed] = false).
+     */
     fun recommend(candidates: List<ProviderCandidate>, next: Double?, active: String?): Recommendation {
-        val checked = candidates.filter { (it.state as? CoverageState.Counted)?.isZero == false }
-        val open = candidates.count { it.state is CoverageState.Checking || it.state is CoverageState.Unknown }
-        val failed = candidates.count { it.state is CoverageState.Failed || it.state is CoverageState.TimedOut }
+        val usable = candidates.filter { it.level != MatchLevel.INCOMPATIBLE }
+        val confirmed = usable.filter { it.level == MatchLevel.CONFIRMED }
+        val uncertain = usable.size - confirmed.size
+        val excluded = candidates.size - usable.size
+        fun checked(list: List<ProviderCandidate>) = list.filter { (it.state as? CoverageState.Counted)?.isZero == false }
+        val open = confirmed.count { it.state is CoverageState.Checking || it.state is CoverageState.Unknown }
+        val failed = confirmed.count { it.state is CoverageState.Failed || it.state is CoverageState.TimedOut }
         val complete = open == 0 && failed == 0
-        val best = checked.sortedWith(comparator(next, active)).firstOrNull()
+        val best = checked(confirmed).sortedWith(comparator(next, active)).firstOrNull()
         val pendingText = buildList {
             if (open > 0) add("faltan $open por comprobar")
             if (failed > 0) add("$failed no ${if (failed == 1) "respondió" else "respondieron"}")
         }.joinToString(" y ")
+        val notes = buildList {
+            if (uncertain > 0) add("$uncertain pendiente${if (uncertain == 1) "" else "s"} de confirmar que ${if (uncertain == 1) "es" else "son"} la misma obra")
+            if (excluded > 0) add("$excluded descartada${if (excluded == 1) "" else "s"} por formato u obra distinta")
+        }.joinToString("; ").let { if (it.isEmpty()) "" else " ($it)." }
+        if (best == null && open == 0) {
+            // Ninguna confirmada con capítulos: se dice cuál cubre más de las dudosas, sin recomendarla.
+            val loose = checked(usable).sortedWith(comparator(next, active)).firstOrNull()
+            if (loose != null) {
+                return Recommendation(
+                    loose.ref, complete = false, confirmed = false,
+                    text = "Ninguna está confirmada como la misma obra: la que más cubre está pendiente de confirmar. Revísala antes de usarla$notes",
+                )
+            }
+        }
         val text = when {
             best == null && open > 0 -> "Comprobando fuentes…"
-            best == null -> "Ninguna de las comprobadas tiene capítulos de la historia."
-            best.ref == active && complete -> "Tu fuente actual es la mejor de todas."
-            best.ref == active -> "Tu fuente actual es la mejor de las comprobadas (comparación incompleta: $pendingText)."
-            complete -> "Recomendada: la que más cubre de todas las comprobadas."
-            else -> "Mejor de las comprobadas (comparación incompleta: $pendingText)."
+            best == null -> "Ninguna de las comprobadas tiene capítulos de la historia.$notes"
+            best.ref == active && complete -> "Tu fuente actual es la mejor de las confirmadas.$notes"
+            best.ref == active -> "Tu fuente actual es la mejor de las comprobadas (comparación incompleta: $pendingText).$notes"
+            complete -> "Recomendada: la que más cubre de las confirmadas como la misma obra.$notes"
+            else -> "Mejor de las comprobadas (comparación incompleta: $pendingText).$notes"
         }
         return Recommendation(best?.ref, complete, text)
     }
@@ -268,4 +299,13 @@ object Editions {
     fun of(title: String): String? = TAGS.firstOrNull { (_, r) -> r.containsMatchIn(title) }?.first
 
     fun differ(a: String, b: String): Boolean = of(a) != of(b)
+
+    /**
+     * El título dice que es la novela: «(Novela)», «[Novel]», «Light Novel», «Web novel», «LN», o
+     * «Título - Novela» al final. No cuenta «Novela gráfica» ni «Adaptación de la novela».
+     */
+    fun isNovel(title: String): Boolean =
+        TAGS.first { it.first == "novela" }.second.containsMatchIn(title) || NOVEL_SUFFIX.containsMatchIn(title)
+
+    private val NOVEL_SUFFIX = Regex("(?:[-–—|:]\\s*|[\\[(]\\s*)novel(?:a)?\\s*[\\])]?\\s*$", RegexOption.IGNORE_CASE)
 }

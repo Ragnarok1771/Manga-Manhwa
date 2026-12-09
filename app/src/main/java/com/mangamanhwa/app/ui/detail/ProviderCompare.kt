@@ -24,7 +24,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.mangamanhwa.app.data.WorkFormat
+import com.mangamanhwa.app.data.works.CandidateFacts
 import com.mangamanhwa.app.data.works.CoverageState
+import com.mangamanhwa.app.data.works.MatchLevel
+import com.mangamanhwa.app.data.works.ProviderEligibility
 import com.mangamanhwa.app.data.works.ProviderCandidate
 import com.mangamanhwa.app.data.works.ProviderRanking
 import com.mangamanhwa.app.data.works.Recommendation
@@ -111,7 +119,11 @@ object CoverageText {
     }
 
     /** "Recomendada" si se comprobó todo; si no, "Mejor comprobada" (no se presume que lo tenga todo). */
-    fun badge(r: Recommendation): String = if (r.complete) "Recomendada" else "Mejor comprobada"
+    fun badge(r: Recommendation): String = when {
+        !r.confirmed -> "Más capítulos · sin confirmar"
+        r.complete -> "Recomendada"
+        else -> "Mejor comprobada"
+    }
 
     fun retryable(state: CoverageState?): Boolean =
         state == null || state == CoverageState.Unknown || state is CoverageState.Failed || state is CoverageState.TimedOut
@@ -170,6 +182,10 @@ internal fun Badge(text: String, container: Color, content: Color, tag: String? 
  * recomendada; se cambia sin volver a buscar. Lo guardado se ve al momento; "Actualizar" vuelve a
  * preguntar a todas.
  */
+internal const val COMPARATOR_NOTICE_TAG = "comparator-notice"
+
+internal fun detachTag(ref: String) = "detach:$ref"
+
 @Composable
 internal fun ComparatorDialog(
     refs: List<WorkRef>,
@@ -180,11 +196,23 @@ internal fun ComparatorDialog(
     onRefresh: () -> Unit,
     onSearchOthers: () -> Unit,
     onDismiss: () -> Unit,
+    facts: Map<String, CandidateFacts> = emptyMap(),
+    workTitle: String = "",
+    workFormat: WorkFormat? = null,
+    workMalId: Int? = null,
+    notice: String? = null,
+    onDetach: (WorkRef) -> Unit = {},
 ) {
     val active = refs.firstOrNull { it.active }?.ref
-    val candidates = refs.map { r ->
-        ProviderCandidate(r.ref, coverage[r.ref] ?: CoverageState.Unknown)
+    // Una fuente vinculada es de la obra salvo prueba en contra (formato incompatible u otra obra en
+    // MyAnimeList): esas no se recomiendan y se ofrece separarlas, sin borrar nada.
+    val eligibility = refs.associate { r ->
+        r.ref to ProviderEligibility.judge(workTitle, true, (facts[r.ref] ?: CandidateFacts()).copy(linked = true), workTitle, workFormat, workMalId)
     }
+    val candidates = refs.map { r ->
+        ProviderCandidate(r.ref, coverage[r.ref] ?: CoverageState.Unknown, level = eligibility[r.ref]?.level ?: MatchLevel.CONFIRMED)
+    }
+    var confirmDetach by remember { mutableStateOf<WorkRef?>(null) }
     val recommendation = ProviderRanking.recommend(candidates, next, active)
     val order = ProviderRanking.sorted(candidates, next, active).map { it.ref }
     val sorted = refs.sortedBy { order.indexOf(it.ref) }
@@ -202,6 +230,10 @@ internal fun ComparatorDialog(
                 )
                 Spacer(Modifier.size(6.dp))
                 Text(recommendation.text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                notice?.let {
+                    Spacer(Modifier.size(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag(COMPARATOR_NOTICE_TAG))
+                }
                 Spacer(Modifier.size(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 420.dp)) {
                     items(sorted, key = { it.ref }) { r ->
@@ -213,8 +245,27 @@ internal fun ComparatorDialog(
                                     Badge(CoverageText.badge(recommendation), Color(0xFFDCEFD9), Color(0xFF1B5E20), RECOMMENDED_TAG)
                                 }
                             }
-                            CoverageLines(r.ref, coverage[r.ref], next, onCheck = if (r.installed) ({ onCheck(r) }) else null)
-                            if (!r.installed) {
+                            val judged = eligibility[r.ref]
+                            if (judged?.usable != false) CoverageLines(r.ref, coverage[r.ref], next, onCheck = if (r.installed) ({ onCheck(r) }) else null)
+                            if (judged != null && !judged.usable) {
+                                Text(
+                                    "${judged.reason}: revisa esta asociación. No se recomienda.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag(eligibilityTag(r.ref)),
+                                )
+                                if (r.active) {
+                                    Text(
+                                        "Para separarla, lee antes en otra fuente.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    TextButton(onClick = { confirmDetach = r }, modifier = Modifier.testTag(detachTag(r.ref))) {
+                                        Text("Separar de esta obra")
+                                    }
+                                }
+                            } else if (!r.installed) {
                                 Text("Extensión no instalada: se muestra lo último que se supo.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                             } else if (!r.active) {
                                 TextButton(onClick = { onUse(r) }) { Text("Leer en esta fuente") }
@@ -232,4 +283,18 @@ internal fun ComparatorDialog(
             }
         },
     )
+    confirmDetach?.let { r ->
+        AlertDialog(
+            onDismissRequest = { confirmDetach = null },
+            title = { Text("Separar «${r.label}»") },
+            text = {
+                Text(
+                    "Dejará de ser una fuente de esta obra y pasará a ser una obra aparte. No se borra nada: el estado, " +
+                        "los capítulos leídos, el historial, las descargas y los vínculos siguen en esta obra.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmDetach = null; onDetach(r) }) { Text("Separar") } },
+            dismissButton = { TextButton(onClick = { confirmDetach = null }) { Text("Cancelar") } },
+        )
+    }
 }

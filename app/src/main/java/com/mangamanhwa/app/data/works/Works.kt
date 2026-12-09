@@ -181,6 +181,22 @@ class WorkStore(private val db: AppDatabase) {
         dao.upsertRef(existing.copy(workId = workId, priority = dao.maxPriority(workId) + 1))
     }
 
+    /**
+     * Separa [ref] de su obra a una obra nueva (solo cuando el usuario lo pide: una asociación
+     * equivocada, como una novela). No borra nada: la obra original conserva estado, capítulos
+     * leídos, historial, descargas y vínculos; la referencia separada empieza sin datos propios.
+     * No separa la única fuente de lectura de la obra. Devuelve la obra nueva o null si no se pudo.
+     */
+    suspend fun detach(ref: String, title: String): String? = db.withTransaction {
+        val existing = dao.ref(ref) ?: return@withTransaction null
+        val reading = dao.refsOf(existing.workId).count { it.kind == RefKind.READ }
+        if (existing.kind == RefKind.READ && reading <= 1) return@withTransaction null
+        val workId = WorkIds.new()
+        dao.insertWork(WorkEntity(workId, title.ifBlank { ref }, createdAt = System.currentTimeMillis()))
+        dao.upsertRef(existing.copy(workId = workId, priority = 0, confirmed = true))
+        workId
+    }
+
     suspend fun refs(workId: String): List<WorkRefEntity> = dao.refsOf(workId)
 
     /** La fuente de lectura preferida de la obra (null = sin fuente). */

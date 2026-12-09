@@ -849,6 +849,10 @@ class MalSync(
     /** Comprueba una obra de extensión con el mismo título: mismos autores, mismo país y con capítulos. */
     private suspend fun verify(candidate: Manga, entry: MalEntry, authors: List<String>): Hit? {
         val details = providers.details(candidate) ?: candidate
+        // Auditoría v1.0.62 (P0): una novela o un cómic occidental no es fuente de esta obra, aunque
+        // tenga el mismo título y más capítulos (la novela de un manhwa suele tener más).
+        if (!entry.isNovel && com.mangamanhwa.app.data.works.Editions.isNovel(details.title)) return null
+        if (com.mangamanhwa.app.data.FormatClassifier.classify(null, details.genres) == com.mangamanhwa.app.data.WorkFormat.INCOMPATIBLE) return null
         if (!WorkMatcher.sameAuthors(details.authors, authors)) return null
         if (!sameOrigin(details.originalLanguage, entry.originalLanguage)) return null
         val chapters = providers.chapters(details)

@@ -371,10 +371,25 @@ fun DetailScreen(
             activeRef = state.activeRef,
             activeName = state.identity?.refs?.firstOrNull { it.active }?.label ?: state.manga?.sourceName ?: "MangaDex",
             onCheck = viewModel::checkCoverage,
+            facts = state.candidateFacts,
+            workTitle = state.manga?.title.orEmpty(),
+            workFormat = state.manga?.let { m ->
+                val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
+                val manual by viewModel.formats.manual.collectAsStateWithLifecycle()
+                val saved by viewModel.formats.saved.collectAsStateWithLifecycle()
+                com.mangamanhwa.app.data.FormatStore.resolve(m.id, com.mangamanhwa.app.ui.explore.LocalFilters.autoFormat(m, metas[m.id]), manual, saved)
+            },
+            workMalId = state.identity?.malId ?: state.malLink?.malId,
         )
     }
 
     if (state.comparing) {
+        val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
+        val manual by viewModel.formats.manual.collectAsStateWithLifecycle()
+        val saved by viewModel.formats.saved.collectAsStateWithLifecycle()
+        val workFormat = state.manga?.let { m ->
+            com.mangamanhwa.app.data.FormatStore.resolve(m.id, com.mangamanhwa.app.ui.explore.LocalFilters.autoFormat(m, metas[m.id]), manual, saved)
+        }
         ComparatorDialog(
             refs = state.identity?.refs.orEmpty().filter { hasReadingSource(it.ref) },
             coverage = state.coverage,
@@ -384,6 +399,12 @@ fun DetailScreen(
             onRefresh = viewModel::refreshComparator,
             onSearchOthers = { viewModel.closeComparator(); otherDialog = true; viewModel.searchOtherSources() },
             onDismiss = viewModel::closeComparator,
+            facts = state.candidateFacts,
+            workTitle = state.manga?.title.orEmpty(),
+            workFormat = workFormat,
+            workMalId = state.identity?.malId ?: state.malLink?.malId,
+            notice = state.comparatorNotice,
+            onDetach = viewModel::detachLinked,
         )
     }
 
