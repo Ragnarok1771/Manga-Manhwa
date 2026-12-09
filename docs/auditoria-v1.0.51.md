@@ -484,8 +484,8 @@ sonda pasó en el emulador (Android 14, APK release): **Probado en emulador**.
   etapa C los separará).
 - La clasificación +18 y de formato depende de los datos de las fuentes y de MangaDex; sin datos queda
   «desconocida» / «Sin clasificar».
-- Las correcciones manuales de formato de obras que no están en la biblioteca no van en las copias de
-  seguridad (las de la biblioteca sí, en su identidad).
+- Las correcciones manuales de formato de obras que no están en la biblioteca no iban en las copias de
+  seguridad (las de la biblioteca sí, en su identidad). **Corregido en la v1.0.57** (BC4).
 - La exhaustiva puede tardar con muchas fuentes lentas; se puede cancelar escribiendo otra búsqueda.
 - La medición es simulada; falta medir en el móvil.
 
@@ -503,3 +503,176 @@ sonda pasó en el emulador (Android 14, APK release): **Probado en emulador**.
 6. Con el botón +18 apagado, probar Equilibrado y Estricto (Ajustes → Explorar y fuentes).
 7. Biblioteca: cambiar entre 2, 3, 4 columnas y lista con el botón rápido; cerrar y abrir la app.
 8. Uso normal (lector, MyAnimeList, copias, descargas) sin cambios.
+
+# Correcciones de cierre de la etapa B (v1.0.57)
+
+Evaluación de la v1.0.56 en el móvil (9-12-2026): se aprueban provisionalmente el arranque, Explorar
+instantáneo, los resultados progresivos, las modalidades, las prioridades de fuentes, el buscador y
+los filtros de Extensiones, las columnas de Biblioteca y su guardado. Proveedores principales del
+usuario: Leer Capítulo, ManhwaWeb y Mangas.in. Esta versión corrige lo que falló, en el orden pedido
+(punto 11), sin empezar la etapa C ni el documento maestro.
+
+## BC1. Falsos «0 capítulos» (Leer Capítulo) — crítico
+
+**Causa real.** Shiori pedía a la vez la ficha y los capítulos de la misma obra (la tarjeta de
+Explorar comprobaba sus datos y contaba sus capítulos; la ficha leía los detalles y los capítulos en
+paralelo). Las extensiones nuevas (base `KeiSource` de keiyoushi) no admiten dos consultas a la vez de
+la misma obra: la segunda falla con *«getMangaUpdate must not be called concurrently for same manga»*.
+Leer Capítulo además solo admite una petición cada 3 s, así que la coincidencia era casi segura. El
+fallo se mostraba como «La fuente no pudo leer los capítulos…» y al pulsar «Reintentar» (ya sin la
+otra consulta) cargaba todo al momento. Ese mismo error se anotaba en el estado de la extensión
+(«Error de la fuente» / «Error de capítulos»): es una de las causas de los «135 con errores».
+
+**Corrección** (`ExtensionCatalog`): la ficha y los capítulos de una obra se piden de uno en uno (un
+candado por obra, repartido en 64); si la fuente trae los capítulos con la ficha (misma página), se
+guardan 2 minutos y no se vuelve a pedir; si la primera consulta falla (sin ser un tiempo agotado) o
+llega vacía sin haber leído la ficha, se lee la ficha y se repite **una sola vez**. Un error o un
+tiempo agotado nunca se guarda como «0» (`ChapterProbe`: Comprobando… / Error al consultar / Sin
+respuesta); «0 capítulos» solo se confirma si una segunda consulta, 2 s después, también da 0. El
+filtro «ocultar 0 capítulos» solo actúa con ceros confirmados. Además, la lista vacía de capítulos de
+una extensión ya no se guarda en caché.
+
+Pruebas (`StageBFixesTest`): ficha y capítulos a la vez con una fuente que falla si se solapan
+(1 llamada, sin error); la primera consulta falla y la segunda va bien (30 capítulos, no 0); llega
+vacía antes de leer la ficha y se repite (7); un tiempo agotado no se repite y es error, no 0; los
+reintentos están limitados (≤ 3 llamadas).
+
+## BC2. Estados de las extensiones y recuentos (207 frente a 68)
+
+**Por qué 135 «con errores».** Se mezclaban: (1) los fallos del punto anterior (consultas solapadas);
+(2) fallos de **una** operación (p. ej. buscar bien pero no leer una ficha) que marcaban toda la
+extensión; (3) tiempos agotados de las búsquedas en muchas fuentes; (4) estados heredados de versiones
+anteriores (al cambiar de versión ya se ponen en «Sin comprobar» con su nota). Ahora una extensión que
+falla en una operación pero en otra respondió bien en los últimos 3 días queda **«Operativa con
+fallos»** (dice en qué falla), cuenta como operativa y no se excluye. Nunca se borra ni se desactiva
+sola ninguna extensión (solo una incompatibilidad binaria real la bloquea, como en la etapa A).
+
+**Por qué 68 fuentes y no 207.** Son cosas distintas: 207 son **extensiones** instaladas y 68 eran
+**fuentes** consultables. Se descontaban: las desactivadas, las incompatibles o que no cargan, las que
+no traen fuentes en español, las de la otra variante de español, las +18 sin confirmar la edad, las
+ocultas por el botón +18, las excluidas por el usuario, las suspendidas y —el error— las que habían
+fallado dos veces en la sesión, que no volvían aunque se recuperaran. Ahora solo se saltan las
+**suspendidas**; las que fallan van al final de la cola y vuelven en cuanto responden (o se vuelven a
+comprobar), sin reiniciar la app. Explorar tiene «¿Qué fuentes?»: explica el recuento con los mismos
+números (extensiones, utilizables, desactivadas, incompatibles, sin español, +18, por idioma, ocultas
+por +18, excluidas, marcadas como de formato incompatible, suspendidas, elegibles y cuántas de ellas aún
+sin cargar —que sí se consultan—). MangaDex se consulta aparte y no está en esos números. El recuento
+durante una búsqueda dice «N fuentes (N−1 de extensiones + MangaDex)».
+
+## BC3. Comprobación colectiva de extensiones
+
+Extensiones → Instaladas: «Comprobar las que se ven (n)» y «Comprobar todas (n)». Cola de 4 a la vez,
+en segundo plano (se puede seguir usando la app), con progreso: comprobadas, recuperadas, operativas y
+las que siguen fallando; se puede cancelar. Nunca toca ni reactiva las desactivadas por el usuario ni levanta un
+bloqueo por incompatibilidad sin comprobarla. Las recuperadas vuelven a las modalidades de búsqueda al
+momento, respetando suspensiones, prioridades y exclusiones.
+
+## BC4. Formatos incompatibles y filtro +18
+
+**Por qué seguían saliendo cómics.** Tras desinstalar Comics Kingdom y Comics Fury, sus obras ya no
+salen (se comprobó que la desinstalación limpia el índice). Los que siguen vienen de otras fuentes que
+no etiquetan el formato: esas obras quedan «Sin clasificar» y el modo por defecto las muestra.
+Shiori no excluye una fuente solo por su nombre. Ahora:
+
+- Fuentes de búsqueda tiene dos marcas nuevas: **Formato incompatible** (la fuente solo publica cómics
+  occidentales o novelas: no se consulta) y **Mixta** (mezcla formatos: se consulta y sus obras se
+  filtran una a una).
+- Explorar **propone** marcarlas (nunca lo hace solo) cuando una fuente no tiene ninguna obra compatible
+  entre los resultados y, o su nombre lo sugiere (cómic, novela), o tiene al menos 5 obras clasificadas
+  como incompatibles. Botones: «Formato incompatible», «Son mixtas», «Ahora no». Al marcarla, sus
+  obras desaparecen sin repetir la búsqueda.
+- Las correcciones manuales de formato van ahora **en las copias de seguridad** (también las de obras
+  que no están en la biblioteca); al restaurar, las del móvil mandan. Las copias antiguas se siguen
+  leyendo. No se borra ningún dato personal ni referencia histórica.
+- «Ocultar formato desconocido» (filtro de calidad) sigue disponible para quien no quiera ver nada sin
+  clasificar.
+
+**+18.** Lo que se veía un instante: con el modo Equilibrado, una obra de extensión aún sin comprobar se
+mostraba y desaparecía al llegar su clasificación. Ahora su portada sale **difuminada** mientras se
+comprueba (en Android 11 o anterior, sin portada) y, al llegar la clasificación, se oculta (+18) o se
+muestra con normalidad; si la comprobación no se puede hacer, queda como desconocida. El modo Estricto
+ya ocultaba las no clasificadas. Se añaden las etiquetas coreanas «19+», «+19» y «R-19». Romance,
+ecchi, violencia o gore no son +18 por sí solos; la ausencia de etiquetas no prueba que no lo sea.
+Biblioteca, Historial, Descargas y el lector no se filtran. El +18 nunca deja pasar formatos
+incompatibles.
+
+## BC5. Lector vertical: saltos y zonas negras
+
+**Causa.** Cada página reservaba 520 dp mientras cargaba y luego tomaba su alto real; al subir rápido,
+las páginas liberadas volvían a cargar con 520 dp y el contenido saltaba («teletransporte»), con zonas
+negras mientras tanto. Además había fundido (crossfade) en cada imagen.
+
+**Corrección** (`ui/reader/VerticalPage.kt`): el alto de cada página se mide al cargarla y se guarda
+(por capítulo); aunque su imagen se libere al salir de la pantalla, su hueco conserva el alto exacto,
+así la posición no cambia al volver. Sin fundido. No se guardan todas las imágenes en memoria (solo las
+que se ven y las cercanas; las demás, en la caché de disco, también sin conexión).
+
+## BC6. Calidad de las primeras imágenes
+
+**Causa probable.** Coil limita las imágenes a 4096 px por lado: una tira larga (p. ej. 720 × 10 000)
+se reducía a ~295 px de ancho y se veía borrosa a pantalla completa; las páginas normales no se
+reducían (por eso unas se veían mal y otras en HD). **Corrección:** se decodifica al ancho de la
+pantalla (sin ampliar nunca) y hasta 16 384 px de alto; las tiras más altas que 4096 px se dibujan en
+trozos (caben como textura en cualquier móvil). Lector → menú → **«Calidad de esta página»**: fuente
+(y su web), capítulo, página, tamaño original, tamaño mostrado, trozos y de dónde se cargó (red,
+disco, memoria), y si la limitación es de la fuente («la entrega con poca resolución») o de Shiori
+(«la redujo por memoria»). Sin direcciones completas ni datos personales. Si la fuente entrega poca
+resolución, no se puede mejorar sin inventar detalle.
+
+## BC7. Explorar: posición y portadas
+
+- La posición de la lista vive en el ViewModel: al volver de una ficha se sigue en el mismo sitio, con
+  la misma búsqueda, filtros, modalidad, resultados, portadas y clasificaciones (no se repite la
+  búsqueda). Una búsqueda o un filtro nuevos empiezan arriba.
+- Si el usuario ya bajó, lo que llega después no reordena lo que ve: lo nuevo se añade al final
+  (arriba del todo se sigue ordenando por relevancia).
+- Portadas: si el listado de la fuente no trae portada, se pide la ficha de las tarjetas que se quedan
+  a la vista (2 a la vez, una vez por obra y sesión); también se aprovecha la ficha leída al comprobar
+  la obra. Se distingue «buscando portada» (indicador de carga) de «sin portada» (marcador). El filtro
+  «ocultar sin portada» no oculta una obra mientras su portada se está buscando.
+
+## BC8. Tarjetas de Biblioteca (punto 13)
+
+Todas las tarjetas tienen la misma estructura: portada con el mismo alto en todas las columnas (antes,
+si el ancho no se repartía exacto, una columna tenía un píxel más), título siempre en dos líneas de
+alto, progreso siempre en las mismas líneas (1 con 2 columnas, 2 con 3 y 4), y el botón y el selector
+de estado debajo. Así «Continuar / Empezar» y los selectores quedan a la misma altura en cada fila,
+con títulos cortos o largos, sin empezar, a medias o leídas, y con letra grande; los datos que llegan
+tarde no cambian el tamaño. Con 4 columnas el botón va sin la flecha y un punto más pequeño para que
+«Continuar» se lea entero. La vista de lista no cambia (no tenía el problema).
+
+Prueba `LibraryCardsLayoutTest` (Robolectric, gráficos nativos): 2, 3 y 4 columnas con letra 100 % y
+130 % y pantalla estrecha; comprueba que botones y selectores están a la misma altura en cada fila y
+que «Continuar» no se corta. Capturas comparativas antes/después adjuntas en la entrega.
+
+## Estado de las correcciones de cierre
+
+| # | Corrección | Estado |
+|---|---|---|
+| BC1 | Falsos 0 capítulos | Implementado. Probado automáticamente (fuente simulada que no admite consultas solapadas). **Pendiente de comprobación** con Leer Capítulo |
+| BC2 | Estados y recuentos | Implementado. Probado automáticamente (desglose de fuentes, «con fallos»). **Pendiente de comprobación** |
+| BC3 | Comprobación colectiva | Implementado. **Pendiente de comprobación** |
+| BC4 | Formatos y +18 | Implementado. Probado automáticamente (marcas de fuente, propuestas, copias, +18 antes y después de clasificar). **Pendiente de comprobación** |
+| BC5 | Saltos del lector | Implementado. Probado automáticamente (alto reservado, trozos). **Pendiente de comprobación** en el móvil (scroll rápido) |
+| BC6 | Calidad de imagen | Implementado. Probado automáticamente (diagnóstico). **Pendiente de comprobación** con las páginas afectadas |
+| BC7 | Posición y portadas de Explorar | Implementado. Probado automáticamente (orden estable, estados de portada). **Pendiente de comprobación** |
+| BC8 | Tarjetas de Biblioteca | Implementado. Probado (simulado): Robolectric con capturas. **Pendiente de comprobación** en el móvil |
+
+Rendimiento: no se ha vuelto a medir; la prueba `StageBPerformanceTest` sigue pasando con las mismas
+condiciones. Comparar tiempos de búsqueda solo tiene sentido con escenarios equivalentes (mismo número
+de fuentes consultadas): pasar de consultar 168 a 20 fuentes no es una mejora del motor.
+
+## Qué comprobar en el móvil (v1.0.57)
+
+1. Leer Capítulo: abrir varias fichas desde Explorar; no debe aparecer «no pudo leer los capítulos»
+   seguido de un «Reintentar» que funciona. Las tarjetas dicen «N caps.», «Comprobando…», «Error al
+   consultar» o «Sin respuesta», nunca «0» por un error.
+2. Extensiones → «Comprobar todas»: ver el progreso y cuántas se recuperan; las que buscan pero fallan
+   en algo salen como «Operativa con fallos».
+3. Explorar → «¿Qué fuentes?»: los números deben cuadrar con Extensiones.
+4. Cómics: si Explorar propone marcar alguna fuente, revisar y elegir; comprobar que sus obras salen.
+5. +18 apagado: no debe verse ninguna portada adulta, ni un instante (las pendientes salen difuminadas).
+6. Lector vertical: subir y bajar rápido en un capítulo largo; no debe saltar ni quedar en negro.
+   En una página borrosa, menú → «Calidad de esta página».
+7. Explorar: bajar, abrir una ficha y volver: mismo sitio. Las portadas que faltaban deben aparecer.
+8. Biblioteca en 2, 3 y 4 columnas: botones y selectores alineados.

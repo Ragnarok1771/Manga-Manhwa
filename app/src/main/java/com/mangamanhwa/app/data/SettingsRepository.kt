@@ -76,7 +76,17 @@ enum class SourceTier(val code: Char, val label: String) {
     NORMAL('N', "Normal"),
     /** No se consulta en Explorar ni en Descubrir (sigue instalada; la biblioteca no cambia). */
     EXCLUDED('X', "Excluido"),
+    /**
+     * Confirmado por el usuario: la fuente solo publica cómics occidentales o novelas. No se consulta
+     * en ninguna búsqueda (nunca se decide solo por el nombre de la extensión).
+     */
+    INCOMPATIBLE('I', "Formato incompatible"),
+    /** Revisada por el usuario: mezcla formatos; se consulta como normal y se filtra obra a obra. */
+    MIXED('M', "Mixta"),
     ;
+
+    /** No se consulta en Explorar ni en Descubrir. */
+    val skipped: Boolean get() = this == EXCLUDED || this == INCOMPATIBLE
 
     companion object {
         fun parse(raw: String?): Map<Long, SourceTier> = raw.orEmpty().split(';').mapNotNull { item ->

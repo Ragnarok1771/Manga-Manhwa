@@ -66,6 +66,11 @@ data class ShioriBackup(
      * versiones que no lo conocen lo ignoran al restaurar).
      */
     val workTitles: List<WorkTitleEntity> = emptyList(),
+    /**
+     * Formatos corregidos a mano (también de obras que no están en la biblioteca). Añadido sin cambiar
+     * el número de formato: las versiones que no lo conocen lo ignoran.
+     */
+    val formatOverrides: List<com.mangamanhwa.app.data.FormatOverrideEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -147,6 +152,7 @@ class BackupManager(
             works = db.workDao().allWorks(),
             workRefs = db.workDao().allRefs(),
             workTitles = db.workTitleDao().all(),
+            formatOverrides = db.formatDao().overrides(),
         )
     }
 
@@ -430,6 +436,10 @@ class BackupManager(
                 val target = ids[t.workId] ?: return@forEach
                 if (titles.of(target).none { it.norm == t.norm }) titles.upsert(t.copy(workId = target))
             }
+            // Correcciones manuales de formato: se añaden las que falten (las del móvil mandan).
+            val formatDao = db.formatDao()
+            val currentFormats = formatDao.overrides().mapTo(HashSet()) { it.mangaId }
+            formatDao.upsert(backup.formatOverrides.map { it.copy(mangaId = ids[it.mangaId] ?: it.mangaId) }.filter { it.mangaId !in currentFormats })
         }
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }

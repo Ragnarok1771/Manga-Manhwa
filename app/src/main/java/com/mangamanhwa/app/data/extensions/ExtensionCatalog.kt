@@ -14,13 +14,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
 import com.mangamanhwa.app.data.boundedCache
+import com.mangamanhwa.app.data.SourceSummary
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Identificadores de obras y capítulos de extensiones: "ext:<idDeFuente>:<url en la fuente>".
@@ -67,6 +72,21 @@ object ExtImages {
     }
 }
 
+/** Progreso de una comprobación colectiva de extensiones. */
+data class BulkCheck(
+    val total: Int,
+    val done: Int = 0,
+    /** Tenían un problema (o no se habían comprobado) y ahora funcionan. */
+    val recovered: Int = 0,
+    /** Funcionan ahora (también "con fallos" en alguna operación concreta). */
+    val ok: Int = 0,
+    val failed: Int = 0,
+    val running: Boolean = false,
+    val cancelled: Boolean = false,
+    /** Las que se están comprobando ahora mismo. */
+    val current: Set<String> = emptySet(),
+)
+
 /** Una página de resultados de una fuente de extensión. */
 data class ExtPage(val items: List<Manga>, val hasNextPage: Boolean)
 
@@ -94,10 +114,14 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     val initializedCount: StateFlow<Int> get() = manager.initializedCount
 
     suspend fun source(id: Long): CatalogueSource {
+        testSources?.invoke(id)?.let { return it }
         manager.ready.first { it }
         return manager.source(id)
             ?: throw IOException("La extensión de esta obra no está instalada o está desactivada.")
     }
+
+    /** Solo para las pruebas: fuentes falsas en lugar de las de las extensiones. */
+    internal var testSources: ((Long) -> CatalogueSource?)? = null
 
     fun cached(id: String): Manga? = mangaCache[id]
 
@@ -145,9 +169,101 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     /** Suspendida por fallos temporales seguidos (no se usa en las búsquedas en muchas fuentes). */
     fun isSuspended(sourceId: Long): Boolean = manager.isSuspended(sourceId)
 
+    /** Cuándo respondió bien por última vez la extensión de la fuente (0 si nunca en lo anotado). */
+    fun lastOkAt(sourceId: Long): Long = manager.extensionOf(sourceId)?.let { manager.health.record(it.pkg)?.lastOkAt } ?: 0L
+
+    /**
+     * De dónde salen las fuentes que se pueden consultar: extensiones instaladas, desactivadas,
+     * incompatibles o sin poder cargarse, sin fuentes en español, de otra variante de idioma, +18 sin
+     * confirmar la edad, y las que aún no se han cargado en esta sesión (sí se consultan).
+     */
+    fun summary(): SourceSummary {
+        val list = manager.installed.value
+        val adultAllowed = ContentPrefs.adult.value
+        val usable = list.filter { manager.usable(it) && it.error == null }
+        val withSources = usable.filter { it.sources.isNotEmpty() }
+        val byAge = withSources.filter { !adultAllowed && manager.isAdult(it.pkg) }
+        val counted = withSources - byAge.toSet()
+        val all = counted.flatMap { it.sources }
+        return SourceSummary(
+            extensions = list.size,
+            disabled = list.count { !it.enabled },
+            unavailable = list.count { it.enabled && (!manager.usable(it) || it.error != null) },
+            noSpanish = usable.size - withSources.size,
+            adultExtensions = byAge.size,
+            spanishSources = all.size,
+            otherVariant = all.count { !manager.allowsLang(it.lang) },
+            notLoaded = counted.filterNot { manager.isInitialized(it.pkg) }.flatMap { e -> e.sources.map { it.id } }.toSet(),
+        )
+    }
+
     /** Anota que la fuente no respondió a tiempo (medido fuera de ella). */
     fun timedOut(sourceId: Long, op: ExtOp, millis: Long) {
         manager.identityOf(sourceId)?.let { manager.health.timeout(it, sourceId, op, millis) }
+    }
+
+    // ---- Comprobación de muchas a la vez ----
+
+    private val bulkScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var bulkJob: kotlinx.coroutines.Job? = null
+    private val _bulk = kotlinx.coroutines.flow.MutableStateFlow<BulkCheck?>(null)
+
+    /** La comprobación colectiva en curso o la última (null si no se ha hecho ninguna). */
+    val bulk: StateFlow<BulkCheck?> = _bulk
+
+    /**
+     * Vuelve a comprobar varias extensiones, como mucho [BULK_PARALLEL] a la vez (cada una es una web
+     * distinta). Sigue aunque se salga de la pantalla y se puede cancelar. Las desactivadas por el usuario
+     * nunca se tocan (ni se reactivan).
+     */
+    fun checkMany(pkgs: List<String>) {
+        if (_bulk.value?.running == true) return
+        val targets = pkgs.distinct().filter { pkg -> manager.installed.value.firstOrNull { it.pkg == pkg }?.enabled == true }
+        if (targets.isEmpty()) return
+        _bulk.value = BulkCheck(total = targets.size, running = true)
+        bulkJob = bulkScope.launch {
+            val gate = Semaphore(BULK_PARALLEL)
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    targets.forEach { pkg ->
+                        launch {
+                            gate.withPermit {
+                                val before = manager.health.record(pkg)
+                                val wasProblem = before != null && (before.blocked || before.state.problem)
+                                _bulk.update { it?.copy(current = it.current + pkg) }
+                                val after = try {
+                                    check(pkg)
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    manager.health.record(pkg)
+                                }
+                                val works = after != null && !after.blocked && (after.state == ExtState.OK || after.state == ExtState.PARTIAL)
+                                _bulk.update { b ->
+                                    b?.copy(
+                                        done = b.done + 1,
+                                        ok = b.ok + if (works) 1 else 0,
+                                        recovered = b.recovered + if (works && wasProblem) 1 else 0,
+                                        failed = b.failed + if (works) 0 else 1,
+                                        current = b.current - pkg,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _bulk.update { it?.copy(running = false, current = emptySet(), cancelled = it.done < it.total) }
+            }
+        }
+    }
+
+    fun cancelBulk() {
+        bulkJob?.cancel()
+    }
+
+    fun clearBulk() {
+        if (_bulk.value?.running != true) _bulk.value = null
     }
 
     /**
@@ -190,39 +306,98 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         if (!refresh && detailsLoaded.containsKey(id)) mangaCache[id]?.let { return it }
         val (sourceId, url) = ExtIds.parse(id) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
-        val known = mangaCache[id] ?: hint
-        val fresh = guarded(sourceId, ExtOp.DETAILS, "La fuente no pudo leer la ficha de esta obra") {
-            withContext(Dispatchers.IO) {
-                val update = src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
-                attempt { update.manga.toManga(src, fallbackUrl = url, fallback = known) }
-            }
-        } ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
-        // El identificador no cambia aunque la fuente devuelva otra dirección.
-        val manga = fresh.copy(id = id)
-        mangaCache[id] = manga
-        detailsLoaded[id] = true
-        return manga
+        return lockFor(id).withLock {
+            // Otra consulta de la misma obra pudo traer la ficha mientras se esperaba.
+            if (!refresh && detailsLoaded.containsKey(id)) mangaCache[id]?.let { return@withLock it }
+            val known = mangaCache[id] ?: hint
+            val fresh = guarded(sourceId, ExtOp.DETAILS, "La fuente no pudo leer la ficha de esta obra") {
+                withContext(Dispatchers.IO) {
+                    val update = src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+                    // Hay fuentes que traen los capítulos en la misma página: se guardan un momento para no
+                    // volver a pedirla (algunas solo admiten una petición cada pocos segundos).
+                    attempt { update.chapters }?.takeIf { it.isNotEmpty() }?.let { recentChapters[id] = System.currentTimeMillis() to it }
+                    attempt { update.manga.toManga(src, fallbackUrl = url, fallback = known) }
+                }
+            } ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
+            // El identificador no cambia aunque la fuente devuelva otra dirección.
+            val manga = fresh.copy(id = id)
+            mangaCache[id] = manga
+            detailsLoaded[id] = true
+            manga
+        }
     }
 
     suspend fun chapters(mangaId: String): List<Chapter> = chapterReport(mangaId).chapters
 
-    /** Los capítulos de la obra tal como los devuelve la fuente y cómo quedan en Shiori (ver [ChapterReport]). */
+    /**
+     * Los capítulos de la obra tal como los devuelve la fuente y cómo quedan en Shiori (ver [ChapterReport]).
+     *
+     * Si la primera consulta falla (sin ser un tiempo agotado) o llega vacía sin haber leído antes la ficha,
+     * se lee la ficha y se repite **una sola vez**: hay fuentes que lo necesitan. Así un fallo pasajero no
+     * se toma por "0 capítulos".
+     */
     suspend fun chapterReport(mangaId: String): ChapterReport {
+        val first = try {
+            fetchChapters(mangaId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            if (!retriable(e)) throw e
+            null
+        }
+        if (first != null && (first.raw > 0 || detailsLoaded.containsKey(mangaId))) return first
+        try {
+            details(mangaId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            // Se intenta igualmente leer los capítulos.
+        }
+        return fetchChapters(mangaId)
+    }
+
+    /** Un tiempo agotado no se repite enseguida (la fuente está lenta); otros fallos, una vez. */
+    private fun retriable(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(10).none { it is java.io.InterruptedIOException }
+
+    private suspend fun fetchChapters(mangaId: String): ChapterReport {
         val (sourceId, url) = ExtIds.parse(mangaId) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
-        val known = mangaCache[mangaId]
-        return guarded(
-            sourceId,
-            ExtOp.CHAPTERS,
-            "La fuente no pudo leer los capítulos de esta obra (puede ser una novela o que la web haya cambiado)",
-        ) {
-            withContext(Dispatchers.IO) {
-                val update = src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
-                val language = if (src.lang.lowercase() == "es") "es" else "es-la"
-                ChapterReport.of(update.chapters, src.id, mangaId, language, known?.title)
+        // Las extensiones no admiten dos consultas a la vez de la misma obra (las nuevas fallan con
+        // "must not be called concurrently"): la ficha y los capítulos se piden de una en una.
+        return lockFor(mangaId).withLock {
+            val known = mangaCache[mangaId]
+            val language = if (src.lang.lowercase() == "es") "es" else "es-la"
+            recentChapters.remove(mangaId)?.takeIf { System.currentTimeMillis() - it.first < RECENT_CHAPTERS_MS }?.let { (_, list) ->
+                return@withLock ChapterReport.of(list, src.id, mangaId, language, known?.title)
+            }
+            guarded(
+                sourceId,
+                ExtOp.CHAPTERS,
+                "La fuente no pudo leer los capítulos de esta obra (puede ser una novela o que la web haya cambiado)",
+            ) {
+                withContext(Dispatchers.IO) {
+                    val input = known.toSManga(url)
+                    val update = src.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true)
+                    // Si la fuente trajo también la ficha completa (misma página), se aprovecha.
+                    if (!detailsLoaded.containsKey(mangaId)) {
+                        attempt { update.manga.takeIf { it !== input && it.initialized } }
+                            ?.let { attempt { it.toManga(src, fallbackUrl = url, fallback = known) } }
+                            ?.let { m -> mangaCache[mangaId] = m.copy(id = mangaId); detailsLoaded[mangaId] = true }
+                    }
+                    ChapterReport.of(update.chapters, src.id, mangaId, language, known?.title)
+                }
             }
         }
     }
+
+    /** Candados por obra (repartidos en unos pocos: no crecen con el número de obras). */
+    private val updateLocks = Array(UPDATE_LOCKS) { Mutex() }
+
+    private fun lockFor(mangaId: String): Mutex = updateLocks[(mangaId.hashCode() and Int.MAX_VALUE) % UPDATE_LOCKS]
+
+    /** Capítulos que llegaron junto con la ficha (se usan una vez, poco después). */
+    private val recentChapters = boundedCache<String, Pair<Long, List<SChapter>>>(200)
 
     /** Versión de la extensión de la fuente [sourceId] (para el diagnóstico). */
     fun versionOf(sourceId: Long): String? = manager.extensionOf(sourceId)?.versionName
@@ -304,7 +479,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
             if (binary) throw incompatibleMessage(what).apply { initCause(e) }
             throw friendlyError(what, e)
         }
-        if (op != ExtOp.IMAGE) manager.succeeded(sourceId)
+        if (op != ExtOp.IMAGE) manager.succeeded(sourceId, op)
         return result
     }
 
@@ -314,11 +489,14 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         rt.maxMemory() - (rt.totalMemory() - rt.freeMemory()) > rt.maxMemory() / 4
     }
 
-    private companion object {
-        const val MAX_PARALLEL = 8
+    companion object {
+        private const val MAX_PARALLEL = 8
         /** Obras recordadas en memoria (antes sin límite). */
-        const val MANGA_CACHE = 3000
-        const val CHECK_MS = 20_000L
+        private const val MANGA_CACHE = 3000
+        private const val CHECK_MS = 20_000L
+        private const val UPDATE_LOCKS = 64
+        const val BULK_PARALLEL = 4
+        private const val RECENT_CHAPTERS_MS = 2 * 60_000L
     }
 }
 

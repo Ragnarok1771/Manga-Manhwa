@@ -244,8 +244,8 @@ class ExtensionManager(
         return record
     }
 
-    fun succeeded(sourceId: Long) {
-        extensionOf(sourceId)?.let { health.success(it.identity(), sourceId) }
+    fun succeeded(sourceId: Long, op: ExtOp? = null) {
+        extensionOf(sourceId)?.let { health.success(it.identity(), sourceId, op) }
     }
 
     /** Suspendida por fallos temporales: no se consulta en las búsquedas en muchas fuentes. */

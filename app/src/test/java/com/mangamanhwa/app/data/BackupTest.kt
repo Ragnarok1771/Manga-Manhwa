@@ -158,6 +158,29 @@ class BackupTest {
         assertEquals(5_000L, db.statsDao().getAllReadingTime().single().millis)
     }
 
+    /** Las correcciones manuales de formato van en la copia (también de obras fuera de la biblioteca). */
+    @Test fun formatCorrectionsTravelInTheBackup() = runBlocking {
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        db.formatDao().upsert(listOf(
+            FormatOverrideEntity("ext:1:/comic", "INCOMPATIBLE", 10),
+            FormatOverrideEntity("ext:1:/obra", "MANHWA", 10),
+        ))
+        val copy = backups.decode(backups.encode(backups.build(full = true)))
+        assertEquals(2, copy.formatOverrides.size)
+
+        // En el móvil, la corrección que ya había manda; la que falta se añade.
+        db.clearAllTables()
+        db.formatDao().upsert(listOf(FormatOverrideEntity("ext:1:/obra", "MANGA", 50)))
+        backups.restoreData(copy)
+        val now = db.formatDao().overrides().associate { it.mangaId to it.format }
+        assertEquals(mapOf("ext:1:/comic" to "INCOMPATIBLE", "ext:1:/obra" to "MANGA"), now)
+
+        // Una copia de antes (sin el campo) se sigue leyendo.
+        val tree = kotlinx.serialization.json.JsonObject(json.parseToJsonElement(backups.encode(copy)).let { it as kotlinx.serialization.json.JsonObject } - "formatOverrides")
+        val old = backups.decode(tree.toString())
+        assertTrue(old.formatOverrides.isEmpty())
+    }
+
     /**
      * Prueba 14: una copia nueva (formato 3, con identidades) en un móvil donde la obra ya existe con
      * otra identidad: se reconoce por sus referencias, sin duplicar; restaurarla dos veces no cambia

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.core.net.toUri
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -47,7 +48,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,7 +71,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
-import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import com.mangamanhwa.app.data.Chapter
 import com.mangamanhwa.app.data.ReaderMode
@@ -91,6 +90,26 @@ fun ReaderScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.onPause() }
     // Peticiones de salto a una página concreta (desde la barra inferior).
     var jumpRequest by remember { mutableStateOf<Int?>(null) }
+    var diagnose by remember { mutableStateOf(false) }
+    if (diagnose) {
+        val page = state.currentPage
+        val url = state.pages.getOrNull(page)
+        val screenWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+        val text = PageLayout.diagnosis(
+            state.sourceName, state.chapter?.displayName, page, state.pages.size, url?.let { viewModel.pageInfo[it] },
+            url?.takeIf { it.startsWith("http") }?.toUri()?.host, screenWidth,
+        )
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { diagnose = false },
+            title = { Text("Calidad de la página") },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { diagnose = false }) { Text("Cerrar") } },
+            dismissButton = {
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { Text("Copiar") }
+            },
+        )
+    }
 
     ImmersiveMode(showSystemBars = overlay)
 
@@ -150,6 +169,7 @@ fun ReaderScreen(
                 when (state.mode) {
                     ReaderMode.VERTICAL -> VerticalReader(
                         state = state,
+                        pageInfo = viewModel.pageInfo,
                         jumpRequest = jumpRequest,
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = viewModel::onPageChanged,
@@ -178,6 +198,7 @@ fun ReaderScreen(
                     onBack = onBack,
                     onHide = { overlay = false },
                     onModeChange = viewModel::setMode,
+                    onDiagnose = { diagnose = true },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
                 if (!state.loading && state.pages.isNotEmpty()) {
@@ -259,8 +280,10 @@ private fun VerticalReader(
     onJumpHandled: () -> Unit,
     onPageChanged: (Int) -> Unit,
     onTap: () -> Unit,
+    pageInfo: MutableMap<String, PageInfo>,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.startPage)
+    val widthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
 
     LaunchedEffect(listState) {
         snapshotFlow {
@@ -283,33 +306,10 @@ private fun VerticalReader(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap() },
     ) {
         itemsIndexed(state.pages, key = { index, url -> "$index-$url" }) { index, url ->
-            VerticalPage(url, index)
+            VerticalPage(url, index, widthPx, pageInfo[url]) { pageInfo[url] = it }
         }
         // Hueco final para que la última página no quede tapada por la barra inferior.
         item { Spacer(Modifier.height(160.dp)) }
-    }
-}
-
-@Composable
-private fun VerticalPage(url: String, index: Int) {
-    var attempt by remember { mutableIntStateOf(0) }
-    key(attempt) {
-        SubcomposeAsyncImage(
-            model = url,
-            contentDescription = "Página ${index + 1}",
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth(),
-            loading = {
-                Box(Modifier.fillMaxWidth().height(520.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            },
-            error = {
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { attempt++ }) { Text("No cargó la página ${index + 1}. Reintentar") }
-                }
-            },
-        )
     }
 }
 
@@ -322,6 +322,7 @@ private fun TopOverlay(
     onBack: () -> Unit,
     onHide: () -> Unit,
     onModeChange: (ReaderMode) -> Unit,
+    onDiagnose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -361,6 +362,10 @@ private fun TopOverlay(
                         onClick = { menu = false; onModeChange(mode) },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("Calidad de esta página") },
+                    onClick = { menu = false; onDiagnose() },
+                )
             }
         }
     }

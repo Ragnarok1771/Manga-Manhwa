@@ -9,9 +9,11 @@ aún no se ha empezado.
 
 1. **Etapa A** (estabilidad de extensiones): entregada en la v1.0.54, comprobada en el móvil y
    **aprobada**, con sus limitaciones documentadas.
-2. **Etapa B** (rendimiento, búsqueda, formatos, +18, calidad y Biblioteca): entregada en la v1.0.56.
-   Detalle, verificación y medición en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en
-   el móvil y de la aprobación.**
+2. **Etapa B** (rendimiento, búsqueda, formatos, +18, calidad y Biblioteca): entregada en la v1.0.56 y
+   aprobada provisionalmente; las **correcciones de cierre** (falsos 0 capítulos, estados y recuentos
+   de extensiones, comprobación colectiva, formatos y +18, lector, Explorar y tarjetas de Biblioteca)
+   van en la v1.0.57. Detalle en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en el
+   móvil y de la aprobación del cierre.**
 3. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
@@ -39,6 +41,13 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   Visualización y botón rápido; se guarda y va en las copias. (Cumple, para la Biblioteca, el punto
   «Cuadrículas» de «Biblioteca y vistas»; Explorar y Descubrir siguen pendientes.)
 - **B9.** Pruebas de rendimiento simuladas con 5, 10, 25, 50, 100 y 210 extensiones (antes y después).
+- **Correcciones de cierre (v1.0.57).** BC1 falsos «0 capítulos» (consultas solapadas de ficha y
+  capítulos); BC2 «Operativa con fallos», recuento de fuentes explicado («¿Qué fuentes?») y las que se
+  recuperan vuelven a las búsquedas; BC3 comprobación colectiva; BC4 fuentes de formato incompatible o
+  mixtas (propuestas, confirma el usuario), correcciones de formato en las copias y portadas difuminadas
+  mientras se comprueba el +18; BC5–BC6 lector vertical sin saltos y sin reducir tiras largas, con
+  diagnóstico de calidad; BC7 Explorar conserva la posición y busca las portadas que faltan; BC8
+  tarjetas de Biblioteca alineadas en 2/3/4 columnas.
 
 ## Etapa C: búsqueda, cobertura y proveedores por obra (pendiente de autorización)
 
@@ -101,6 +110,13 @@ modalidades y gestión de fuentes → formatos incompatibles → clasificación 
   capítulos (p. ej. I Killed the Main Player en Mangas.in: «Capítulo 141: Reseña»). Etapa C (C1).
 - «Fuente activa: ?» en el diagnóstico de capítulos de algunas fichas. Etapa C (C5).
 - Una copia protegida que no se podía restaurar (informe sobre la v1.0.51). Etapa C (C6).
+- Obras de cómic occidental en fuentes que no indican el formato: quedan «Sin clasificar» y se ven en
+  el modo por defecto hasta que el usuario marca la fuente o corrige la obra (o activa «Ocultar formato
+  desconocido»). Shiori lo propone, pero no lo decide solo.
+- Con 4 columnas, las etiquetas largas de la portada («SIN FUENTE», «NUEVO · 3») se cortan (ya pasaba;
+  no cambia el tamaño de la tarjeta).
+- Páginas de más de 16 384 px de alto (raras) se reducen para no agotar la memoria; el diagnóstico de
+  calidad lo indica.
 - Carga lenta de algunos capítulos: falta reproducirla.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
 - Algunas extensiones fallan por la web (caída, Cloudflare, cambios): se ven en Extensiones con su

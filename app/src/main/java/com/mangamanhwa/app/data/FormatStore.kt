@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Formato elegido a mano por el usuario para una obra (por su identificador o el de una de sus fuentes). */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "format_overrides")
 data class FormatOverrideEntity(
     @PrimaryKey val mangaId: String,

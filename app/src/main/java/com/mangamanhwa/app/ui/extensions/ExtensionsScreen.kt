@@ -117,7 +117,8 @@ enum class InstalledFilter(val label: String) {
     ;
 
     fun matches(ext: InstalledExtension, state: ExtState): Boolean = when (this) {
-        OK -> state == ExtState.OK && ext.error == null
+        // Operativas también si falla solo una operación concreta (p. ej. busca bien pero no lee alguna ficha).
+        OK -> (state == ExtState.OK || state == ExtState.PARTIAL) && ext.error == null
         SUSPENDED -> state == ExtState.SUSPENDED
         ERRORS -> ext.enabled && ext.error == null &&
             state in setOf(ExtState.CONNECTION, ExtState.TIMEOUT, ExtState.SEARCH_ERROR, ExtState.CHAPTERS_ERROR, ExtState.SOURCE_ERROR)
@@ -153,7 +154,16 @@ data class ExtensionsUiState(
     val installedFilter: InstalledFilter? = null,
     /** Extensiones que ya ejecutaron su código en esta sesión (las demás solo están listadas). */
     val initialized: Int = 0,
+    /** Comprobación colectiva en curso o la última. */
+    val bulk: com.mangamanhwa.app.data.extensions.BulkCheck? = null,
 ) {
+    /** Las que se ven y se pueden comprobar (activadas: las desactivadas por el usuario no se tocan). */
+    val checkableShown: List<InstalledExtension> get() = shownInstalled.filter { it.enabled }
+
+    /** Todas las elegibles: activadas y sin una incompatibilidad confirmada. */
+    val checkableAll: List<InstalledExtension>
+        get() = installed.filter { it.enabled && displayState[it.pkg] != ExtState.BINARY }
+
     /** Estado que se enseña de cada instalada. */
     val displayState: Map<String, ExtState> by lazy {
         installed.associate { it.pkg to ExtensionHealth.display(it, health[it.pkg], safeMode) }
@@ -241,6 +251,9 @@ class ExtensionsViewModel(
             )
         }.combine(status) { ui, (health, safe) -> ui.copy(health = health, safeMode = safe) }
             .combine(manager.initializedCount) { ui, count -> ui.copy(initialized = count) }
+            .combine(catalog?.bulk ?: kotlinx.coroutines.flow.flowOf(null)) { ui, bulk ->
+                ui.copy(bulk = bulk, checking = ui.checking + bulk?.current.orEmpty())
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
 
     /** Vuelve a comprobar una extensión (quita el bloqueo o la pausa del modo seguro y la prueba). */
@@ -377,6 +390,20 @@ class ExtensionsViewModel(
         val pkgs = state.value.shownInstalled.filter { it.enabled != enabled }.map { it.pkg }
         manager.setEnabled(pkgs, enabled)
         say(if (enabled) "${pkgs.size} extensiones activadas." else "${pkgs.size} extensiones desactivadas.")
+    }
+
+    /** Vuelve a comprobar las que se ven (o todas las elegibles), pocas a la vez. */
+    fun checkMany(all: Boolean) {
+        val pkgs = (if (all) state.value.checkableAll else state.value.checkableShown).map { it.pkg }
+        catalog?.checkMany(pkgs)
+    }
+
+    fun cancelBulk() {
+        catalog?.cancelBulk()
+    }
+
+    fun clearBulk() {
+        catalog?.clearBulk()
     }
 
     fun setInstalledQuery(text: String) = local.update { it.copy(installedQuery = text) }
@@ -964,11 +991,15 @@ private fun HealthLine(state: ExtState, record: ExtHealthRecord?, checking: Bool
         Text("Comprobando…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         return
     }
-    if (state == ExtState.OK || state == ExtState.UNCHECKED || state == ExtState.USER_DISABLED) return
+    if (state == ExtState.OK || state == ExtState.USER_DISABLED) return
+    // "Sin comprobar" solo se explica si viene de antes (cambió su versión o la de Shiori).
+    if (state == ExtState.UNCHECKED && record?.note == null) return
     val reason = when (state) {
         ExtState.BINARY -> "se desactivó sola; se volverá a probar si se actualiza ella o Shiori"
         ExtState.SAFE_MODE -> "no se ejecuta hasta que la reactives"
         ExtState.SUSPENDED -> "no se usa en las búsquedas en todas las fuentes durante un rato"
+        ExtState.PARTIAL -> record?.operation?.let { "falla al ${it.label}; lo demás funciona" }
+        ExtState.UNCHECKED -> record?.note?.substringBefore(':')?.lowercase()
         else -> record?.operation?.let { "al ${it.label}" }
     }
     Text(
@@ -1110,9 +1141,54 @@ private fun InstalledTools(state: ExtensionsUiState, viewModel: ExtensionsViewMo
             )
         }
         if (shown.size > 1) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 if (shown.any { !it.enabled }) TextButton(onClick = { onBulk(true) }) { Text("Activar las que se ven") }
                 if (shown.any { it.enabled }) TextButton(onClick = { onBulk(false) }) { Text("Desactivar las que se ven") }
+            }
+        }
+        BulkCheckPanel(state, viewModel)
+    }
+}
+
+/** Volver a comprobar muchas de una vez: progreso, recuperadas, operativas, fallidas y cancelar. */
+@Composable
+private fun BulkCheckPanel(state: ExtensionsUiState, viewModel: ExtensionsViewModel) {
+    val bulk = state.bulk
+    if (bulk == null || (!bulk.running && bulk.done == 0)) {
+        val shown = state.checkableShown.size
+        val all = state.checkableAll.size
+        if (all == 0) return
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            if (shown in 1 until all) TextButton(onClick = { viewModel.checkMany(all = false) }) { Text("Comprobar las que se ven ($shown)") }
+            TextButton(onClick = { viewModel.checkMany(all = true) }) { Text("Comprobar todas ($all)") }
+        }
+        return
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val title = when {
+                bulk.running -> "Comprobando ${bulk.done} de ${bulk.total}…"
+                bulk.cancelled -> "Comprobación cancelada: ${bulk.done} de ${bulk.total}"
+                else -> "Comprobación terminada: ${bulk.total}"
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(progress = { bulk.done.toFloat() / bulk.total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "Recuperadas: ${bulk.recovered} · Operativas: ${bulk.ok} · Siguen fallando: ${bulk.failed}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Se comprueban ${com.mangamanhwa.app.data.extensions.ExtensionCatalog.BULK_PARALLEL} a la vez; puedes seguir usando Shiori. " +
+                    "Las desactivadas por ti no se tocan. Las que vuelven a funcionar se usan enseguida en las búsquedas.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bulk.running) {
+                    TextButton(onClick = viewModel::cancelBulk) { Text("Cancelar") }
+                } else {
+                    TextButton(onClick = viewModel::clearBulk) { Text("Cerrar") }
+                }
             }
         }
     }

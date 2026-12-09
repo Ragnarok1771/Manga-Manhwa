@@ -1,5 +1,10 @@
 package com.mangamanhwa.app.ui.explore
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +72,10 @@ fun ExploreScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
-    val chapterErrors by viewModel.extMeta.chapterErrors.collectAsStateWithLifecycle()
+    val chapterStatus by viewModel.extMeta.chapterStatus.collectAsStateWithLifecycle()
+    val failedChecks by viewModel.extMeta.failed.collectAsStateWithLifecycle()
+    val foundCovers by viewModel.extMeta.covers.collectAsStateWithLifecycle()
+    val coverLookup by viewModel.extMeta.coverLookup.collectAsStateWithLifecycle()
     val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
     val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
     // Tipo, géneros, estado y +18 también valen para las obras de extensiones, con lo que se sabe de cada una.
@@ -75,14 +83,13 @@ fun ExploreScreen(
         state.genres.filter { it.id in state.selectedGenres }.map { it.name }
     }
     // Lo que muestra cada tarjeta (igual para todas las fuentes): formato, capítulos, portada y fuentes.
-    val cards = remember(state.items, metas, manualFormats, savedFormats, state.readable, state.brokenCovers) {
+    val cards = remember(state.items, metas, manualFormats, savedFormats, state.readable, state.brokenCovers, foundCovers, coverLookup) {
         state.items.associate { m ->
             val meta = metas[m.id]
             val format = com.mangamanhwa.app.data.FormatStore.resolve(m.id, LocalFilters.autoFormat(m, meta), manualFormats, savedFormats)
             val chapters = if (ExtIds.isExt(m.id)) meta?.chapters?.takeIf { it >= 0 } else state.readable[m.id]?.chapters
-            val broken = m.id in state.brokenCovers
-            val cover = if (m.coverUrl == null || broken) meta?.mdCover ?: m.coverUrl else m.coverUrl
-            m.id to CardInfo(format, chapters, cover, coverMissing = cover == null || (broken && meta?.mdCover == null))
+            val cover = LocalFilters.cardCover(m, meta, foundCovers[m.id], broken = m.id in state.brokenCovers, lookup = coverLookup[m.id])
+            m.id to CardInfo(format, chapters, cover.url, coverMissing = cover.missing, coverPending = cover.pending)
         }
     }
     val items = remember(state.items, cards, metas, state.kind, genreNames, state.status, state.adultNow, state.strict, state.quality) {
@@ -95,10 +102,15 @@ fun ExploreScreen(
             )
         }
     }
-    // Cada búsqueda o filtro nuevo empieza desde arriba.
-    val gridState = remember(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres, state.filtersApplied) {
-        LazyGridState()
+    // Fuentes que parecen solo de cómics occidentales o novelas: se pregunta (nunca se marcan solas).
+    val formatHints = remember(state.items, cards, state.sources, state.sourceTiers, state.formatHintsDismissed) {
+        FormatHints.suggest(state.items, { cards.getValue(it.id).format }, state.sources, state.sourceTiers, state.formatHintsDismissed)
     }
+    // Cada búsqueda o filtro nuevo empieza desde arriba.
+    // (La posición la guarda el ViewModel: al volver de una ficha se sigue en el mismo sitio.)
+    val gridState = viewModel.gridFor(
+        listOf(state.source, state.query, state.kind, state.order, state.status, state.selectedGenres, state.filtersApplied),
+    )
 
     // Carga más resultados al acercarse al final de la lista.
     val nearEnd by remember(gridState) {
@@ -251,13 +263,36 @@ fun ExploreScreen(
             )
         }
         if (state.source == SOURCE_ALL) {
-            SearchModeRow(state, onMode = viewModel::setSearchMode, onExhaustive = viewModel::searchExhaustive)
+            SearchModeRow(state, onMode = viewModel::setSearchMode, onExhaustive = viewModel::searchExhaustive, onExplain = viewModel::explainSources)
+            state.breakdown?.let { b ->
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissExplain,
+                    title = { Text("Fuentes de la búsqueda") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Ahora: ${state.mode.label.lowercase()} con ${state.targetTotal} fuentes; la exhaustiva usaría ${state.exhaustiveTotal}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            b.lines().forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = viewModel::dismissExplain) { Text("Cerrar") } },
+                )
+            }
         }
         if (state.source == SOURCE_ALL && state.count.total > 0) {
             // Lo encontrado ya se ve y el resto va llegando; cuántas fuentes respondieron y cómo.
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                // Buscando: cada fuente una vez (las de extensiones más MangaDex). Sin búsqueda se cuentan las
+                // consultas (cada página pedida a una fuente).
+                val head = if (state.query.isNotBlank()) {
+                    "${state.count.total} fuentes (${state.count.total - 1} de extensiones + MangaDex)"
+                } else {
+                    "${state.count.total} consultas"
+                }
                 Text(
-                    (if (state.searchingMore) "Buscando… " else "Fuentes: ") + state.count.describe(),
+                    (if (state.searchingMore) "Buscando en " else "") + head + ": " + state.count.describe(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -291,15 +326,33 @@ fun ExploreScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (formatHints.isNotEmpty()) item(key = "format-hints", span = { GridItemSpan(maxLineSpan) }) {
+                    FormatHintCard(
+                        formatHints,
+                        onIncompatible = { viewModel.markSources(formatHints.map { it.id }, com.mangamanhwa.app.data.SourceTier.INCOMPATIBLE) },
+                        onMixed = { viewModel.markSources(formatHints.map { it.id }, com.mangamanhwa.app.data.SourceTier.MIXED) },
+                        onDismiss = { viewModel.dismissFormatHints(formatHints.map { it.id }) },
+                    )
+                }
                 items(items, key = { it.id }) { manga ->
                     val isExt = ExtIds.isExt(manga.id)
                     val meta = metas[manga.id]
                     val card = cards.getValue(manga.id)
+                    if (isExt && card.cover == null && card.coverPending) {
+                        // Sin portada en el listado: se pide la ficha si la tarjeta se queda a la vista un momento.
+                        LaunchedEffect(manga.id) {
+                            kotlinx.coroutines.delay(COVER_LOOKUP_DELAY_MS)
+                            viewModel.extMeta.cover(manga)
+                        }
+                    }
                     if (isExt) {
                         // Cada obra de extensión que se ve se comprueba (país, formato, +18); al salir de la pantalla se deja.
                         if (meta == null || !meta.mdChecked) LaunchedEffect(manga.id) { viewModel.extMeta.check(manga) }
                         // Los capítulos, solo si la tarjeta se queda a la vista un momento (no al pasar rápido).
-                        if (card.chapters == null && manga.id !in chapterErrors) {
+                        // Tras un error o sin respuesta no se repite sola en esta sesión (se ve en la ficha).
+                        // (Mientras se consulta, el efecto sigue vivo: quitarlo cancelaría la consulta.)
+                        val probe = chapterStatus[manga.id]
+                        if (card.chapters == null && (probe == null || probe == com.mangamanhwa.app.data.extensions.ChapterProbe.CHECKING)) {
                             LaunchedEffect(manga.id) {
                                 kotlinx.coroutines.delay(CHAPTER_CHECK_DELAY_MS)
                                 viewModel.extMeta.checkChapters(manga)
@@ -311,10 +364,12 @@ fun ExploreScreen(
                         coverUrl = card.cover,
                         badge = card.format.label,
                         caption = listOfNotNull(
-                            chaptersLabel(card.chapters, state.readable[manga.id]),
+                            chaptersLabel(card.chapters, state.readable[manga.id], chapterStatus[manga.id]),
                             state.captions[manga.id] ?: if (!isExt) "MangaDex" else null,
                         ).joinToString(" · "),
                         onCoverError = { viewModel.onCoverError(manga.id) },
+                        obscured = LocalFilters.coverPending(manga, meta, state.adultNow, manga.id in failedChecks),
+                        coverLoading = card.cover == null && card.coverPending,
                         onClick = { onOpenManga(manga.id) },
                     )
                 }
@@ -331,6 +386,37 @@ fun ExploreScreen(
 
 }
 
+/** Propone marcar fuentes como de formato incompatible o mixtas (decide el usuario). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FormatHintCard(
+    sources: List<com.mangamanhwa.app.data.extensions.SourceInfo>,
+    onIncompatible: () -> Unit,
+    onMixed: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                (if (sources.size == 1) "Esta fuente parece" else "Estas fuentes parecen") +
+                    " publicar solo cómics occidentales o novelas: " + sources.joinToString(", ") { it.name } + ".",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Si lo marcas, no se consultarán al buscar (puedes cambiarlo en Ajustes → Fuentes de búsqueda). " +
+                    "Si mezclan formatos, sus obras se filtran una a una.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onIncompatible) { Text("Formato incompatible") }
+                TextButton(onClick = onMixed) { Text("Son mixtas") }
+                TextButton(onClick = onDismiss) { Text("Ahora no") }
+            }
+        }
+    }
+}
+
 /** Lo que se muestra en cada tarjeta de Explorar, igual para todas las fuentes. */
 private data class CardInfo(
     val format: com.mangamanhwa.app.data.WorkFormat,
@@ -338,21 +424,33 @@ private data class CardInfo(
     val chapters: Int?,
     val cover: String?,
     val coverMissing: Boolean,
+    /** Aún se está buscando su portada (no cuenta como "sin portada" para los filtros de calidad). */
+    val coverPending: Boolean = false,
 )
 
 /** Capítulos que informa el proveedor (las de MangaDex, ya comprobados como legibles en español). */
-private fun chaptersLabel(chapters: Int?, readable: com.mangamanhwa.app.data.Readability?): String = when {
+private fun chaptersLabel(
+    chapters: Int?,
+    readable: com.mangamanhwa.app.data.Readability?,
+    probe: com.mangamanhwa.app.data.extensions.ChapterProbe?,
+): String = when {
     readable != null -> if (readable.isIncomplete) "${readable.label} · incompleta" else readable.label
-    chapters == null -> "Sin comprobar"
+    chapters == null -> probe?.label ?: "Sin comprobar"
     chapters == 1 -> "1 cap."
     else -> "$chapters caps."
 }
 
 private const val CHAPTER_CHECK_DELAY_MS = 1_200L
+private const val COVER_LOOKUP_DELAY_MS = 600L
 
 /** Modalidad de búsqueda (rápida o ampliada) y, al buscar, la opción de ampliarla a todas las fuentes. */
 @Composable
-private fun SearchModeRow(state: ExploreState, onMode: (com.mangamanhwa.app.data.SearchMode) -> Unit, onExhaustive: () -> Unit) {
+private fun SearchModeRow(
+    state: ExploreState,
+    onMode: (com.mangamanhwa.app.data.SearchMode) -> Unit,
+    onExhaustive: () -> Unit,
+    onExplain: () -> Unit,
+) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -375,6 +473,10 @@ private fun SearchModeRow(state: ExploreState, onMode: (com.mangamanhwa.app.data
                 label = { Text("Buscar en todas (${state.exhaustiveTotal})") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             )
+        }
+        // Por qué esas fuentes y no todas las extensiones instaladas.
+        item {
+            TextButton(onClick = onExplain) { Text("¿Qué fuentes?") }
         }
         if (!state.tiersConfigured) item {
             Text(

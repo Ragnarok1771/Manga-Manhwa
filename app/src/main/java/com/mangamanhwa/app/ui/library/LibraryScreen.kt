@@ -153,93 +153,99 @@ private fun LibraryTab(
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(layout.columns),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (selecting) 96.dp else 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
-                    SearchField(state.filters.query, viewModel::setQuery)
-                }
-                item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
-                    LibraryFilterBar(
-                        filters = state.filters,
-                        statusOrder = state.order,
-                        onStatus = viewModel::setStatusFilter,
-                        onKind = viewModel::setKind,
-                        onSort = viewModel::setSort,
-                    )
-                }
-                item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            when (state.resultCount) {
-                                1 -> "1 resultado"
-                                else -> "${state.resultCount} resultados"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                // El mismo alto de portada para todas las columnas (si el ancho no se reparte exacto, una
+                // columna puede tener un píxel más: con la proporción, su tarjeta quedaría un píxel más baja).
+                val coverHeight = libraryCoverHeight(maxWidth, layout.columns)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(layout.columns),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (selecting) 96.dp else 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+                        SearchField(state.filters.query, viewModel::setQuery)
+                    }
+                    item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
+                        LibraryFilterBar(
+                            filters = state.filters,
+                            statusOrder = state.order,
+                            onStatus = viewModel::setStatusFilter,
+                            onKind = viewModel::setKind,
+                            onSort = viewModel::setSort,
                         )
-                        LayoutPicker(layout, viewModel::setLayout)
-                        if (!selecting && state.totalInLibrary > 0) {
-                            TextButton(onClick = { viewModel.startSelection() }) { Text("Gestionar lista") }
+                    }
+                    item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when (state.resultCount) {
+                                    1 -> "1 resultado"
+                                    else -> "${state.resultCount} resultados"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LayoutPicker(layout, viewModel::setLayout)
+                            if (!selecting && state.totalInLibrary > 0) {
+                                TextButton(onClick = { viewModel.startSelection() }) { Text("Gestionar lista") }
+                            }
                         }
                     }
-                }
 
-                if (state.loaded && state.sections.isEmpty()) {
-                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                        MessageBox(
-                            if (state.totalInLibrary == 0) {
-                                "Tu biblioteca está vacía.\nBusca algo en Explorar y añádelo."
-                            } else {
-                                "No hay obras con estos filtros."
-                            },
-                            icon = Icons.AutoMirrored.Outlined.LibraryBooks,
-                            modifier = Modifier.height(320.dp),
-                        )
-                    }
-                }
-
-                state.sections.forEach { section ->
-                    val isCollapsed = section.status in collapsed
-                    item(key = "header_${section.status.name}", span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeader(
-                            status = section.status,
-                            count = section.items.size,
-                            collapsed = isCollapsed,
-                            onToggle = {
-                                if (isCollapsed) collapsed.remove(section.status) else collapsed.add(section.status)
-                            },
-                        )
-                    }
-                    if (!isCollapsed) {
-                        items(section.items, key = { it.entry.mangaId }) { item ->
-                            val id = item.entry.mangaId
-                            LibraryCard(
-                                item = item,
-                                layout = layout,
-                                format = libraryFormat(id, item.entry.originalLanguage, manualFormats, savedFormats),
-                                order = state.order,
-                                selected = selection?.contains(id),
-                                onClick = {
-                                    if (selecting) viewModel.toggleSelected(id) else onOpenManga(id)
+                    if (state.loaded && state.sections.isEmpty()) {
+                        item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                            MessageBox(
+                                if (state.totalInLibrary == 0) {
+                                    "Tu biblioteca está vacía.\nBusca algo en Explorar y añádelo."
+                                } else {
+                                    "No hay obras con estos filtros."
                                 },
-                                onLongClick = {
-                                    if (selecting) viewModel.toggleSelected(id) else viewModel.startSelection(id)
-                                },
-                                onContinue = {
-                                    val progress = item.progress
-                                    if (progress != null) onRead(id, progress.chapterId, true) else onOpenManga(id)
-                                },
-                                onStatusChange = { viewModel.setStatus(id, it) },
+                                icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                                modifier = Modifier.height(320.dp),
                             )
                         }
                     }
-                }
+
+                    state.sections.forEach { section ->
+                        val isCollapsed = section.status in collapsed
+                        item(key = "header_${section.status.name}", span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(
+                                status = section.status,
+                                count = section.items.size,
+                                collapsed = isCollapsed,
+                                onToggle = {
+                                    if (isCollapsed) collapsed.remove(section.status) else collapsed.add(section.status)
+                                },
+                            )
+                        }
+                        if (!isCollapsed) {
+                            items(section.items, key = { it.entry.mangaId }) { item ->
+                                val id = item.entry.mangaId
+                                LibraryCard(
+                                    item = item,
+                                    layout = layout,
+                                    coverHeight = coverHeight,
+                                    format = libraryFormat(id, item.entry.originalLanguage, manualFormats, savedFormats),
+                                    order = state.order,
+                                    selected = selection?.contains(id),
+                                    onClick = {
+                                        if (selecting) viewModel.toggleSelected(id) else onOpenManga(id)
+                                    },
+                                    onLongClick = {
+                                        if (selecting) viewModel.toggleSelected(id) else viewModel.startSelection(id)
+                                    },
+                                    onContinue = {
+                                        val progress = item.progress
+                                        if (progress != null) onRead(id, progress.chapterId, true) else onOpenManga(id)
+                                    },
+                                    onStatusChange = { viewModel.setStatus(id, it) },
+                                )
+                            }
+                        }
+                    }
+            }
             }
         }
 
@@ -437,7 +443,7 @@ private fun SectionHeader(status: ReadingStatus, count: Int, collapsed: Boolean,
 }
 
 @Composable
-private fun LibraryCard(
+internal fun LibraryCard(
     item: LibraryItem,
     layout: com.mangamanhwa.app.data.LibraryLayout,
     /** Manga, Manhwa o Manhua (null si no se sabe). */
@@ -449,6 +455,8 @@ private fun LibraryCard(
     onLongClick: () -> Unit,
     onContinue: () -> Unit,
     onStatusChange: (ReadingStatus) -> Unit,
+    /** Alto común de las portadas de la cuadrícula (ver [libraryCoverHeight]); null = por proporción. */
+    coverHeight: androidx.compose.ui.unit.Dp? = null,
 ) {
     val entry = item.entry
     if (layout.isList) {
@@ -461,7 +469,7 @@ private fun LibraryCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.7f)
+                .then(if (coverHeight != null) Modifier.height(coverHeight) else Modifier.aspectRatio(COVER_RATIO))
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
@@ -499,36 +507,64 @@ private fun LibraryCard(
                 )
             }
         }
-        Text(
+        // Todas las tarjetas tienen la misma estructura: el título ocupa siempre dos líneas y el progreso
+        // siempre las mismas (aunque el texto sea corto o llegue más tarde), así los botones y los
+        // selectores de estado quedan a la misma altura en cada fila, con cualquier tamaño de letra.
+        FixedLinesText(
             entry.title,
             style = if (layout.columns >= 4) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            lines = TITLE_LINES,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Text(
+        FixedLinesText(
             item.progressText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (compact) 2 else 1,
-            overflow = TextOverflow.Ellipsis,
+            lines = if (compact) 2 else 1,
         )
         if (selected == null) {
             Text(
+                // Con 4 columnas, sin la flecha y un punto más pequeño: así "Continuar" cabe entero.
                 when {
-                    item.withoutSource -> if (compact) "Buscar ›" else "Buscar dónde leer ›"
-                    item.progress != null -> if (compact) "Continuar ›" else "Continuar leyendo ›"
-                    else -> if (compact) "Empezar ›" else "Empezar a leer ›"
-                },
-                style = MaterialTheme.typography.labelLarge,
+                    item.withoutSource -> if (compact) "Buscar" else "Buscar dónde leer"
+                    item.progress != null -> if (compact) "Continuar" else "Continuar leyendo"
+                    else -> if (compact) "Empezar" else "Empezar a leer"
+                } + if (layout.columns >= 4) "" else " ›",
+                style = if (layout.columns >= 4) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    .testTag(CARD_ACTION_TAG)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onContinue)
                     .padding(vertical = 6.dp),
             )
-            if (!compact) StatusDropdown(item.status, order, onStatusChange)
+            if (!compact) Box(Modifier.testTag(CARD_STATUS_TAG)) { StatusDropdown(item.status, order, onStatusChange) }
         }
+    }
+}
+
+/**
+ * Texto que ocupa siempre exactamente [lines] líneas de alto (medidas con el estilo y el tamaño de letra
+ * actuales), sea corto o largo: el resto de la tarjeta queda a la misma altura en todas.
+ */
+@Composable
+private fun FixedLinesText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    lines: Int,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val merged = androidx.compose.material3.LocalTextStyle.current.merge(style)
+    val height = remember(merged, lines, density) {
+        with(density) { measurer.measure(List(lines) { "Ág" }.joinToString("\n"), merged).size.height.toDp() }
+    }
+    Box(modifier.fillMaxWidth().height(height)) {
+        Text(text, style = merged, color = color, maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -762,4 +798,21 @@ internal fun Pill(text: String, background: Color, content: Color) {
     }
 }
 
+/** Proporción de las portadas (ancho / alto). */
+private const val COVER_RATIO = 0.7f
 
+/**
+ * Alto de las portadas de la biblioteca con [columns] columnas en un ancho [width] (con los márgenes de
+ * 12 dp de la cuadrícula), redondeado hacia abajo a dp enteros: igual para todas las tarjetas.
+ */
+internal fun libraryCoverHeight(width: androidx.compose.ui.unit.Dp, columns: Int): androidx.compose.ui.unit.Dp {
+    val cell = (width.value - 24f - 12f * (columns - 1)) / columns
+    return kotlin.math.floor(cell / COVER_RATIO).coerceAtLeast(40f).dp
+}
+
+/** Líneas que ocupa siempre el título en las tarjetas (aunque sea corto). */
+private const val TITLE_LINES = 2
+
+/** Para las pruebas de alineación de las tarjetas. */
+internal const val CARD_ACTION_TAG = "card-action"
+internal const val CARD_STATUS_TAG = "card-status"

@@ -12,6 +12,7 @@ import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.ui.explore.normalizeTitle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,8 @@ object AdultRating {
         "hentai", "porn", "porno", "pornographic", "pornografico", "pornografia", "smut",
         "erotica", "erotico", "erotic", "erotica explicita", "contenido sexual", "sexual",
         "adulto", "adultos", "adult", "+18", "18+", "r18", "r-18", "r 18",
+        // Clasificación coreana para adultos (19 años).
+        "+19", "19+", "r19", "r-19", "r 19",
     )
 
     fun of(mangaDexRating: String?, genres: List<String>): Int = when {
@@ -167,6 +170,23 @@ suspend fun MangaDexApi.findByTitle(titles: List<String>, maxQueries: Int = 2): 
  * Comprueba las obras de extensión que se ven en pantalla (pocas a la vez) y guarda el resultado,
  * así cada obra se comprueba una sola vez.
  */
+/** Búsqueda de la portada de una obra cuyo listado no la trae (la ficha sí suele traerla). */
+enum class CoverLookup {
+    /** Se está pidiendo la ficha. */
+    LOADING,
+    /** La fuente no tiene portada para esta obra. */
+    NONE,
+    /** La consulta falló o tardó demasiado (no se repite sola en esta sesión). */
+    FAILED,
+}
+
+/** Estado pasajero del recuento de capítulos de una obra (el resultado confirmado se guarda en [ExtMeta.chapters]). */
+enum class ChapterProbe(val label: String) {
+    CHECKING("Comprobando…"),
+    ERROR("Error al consultar"),
+    TIMEOUT("Sin respuesta"),
+}
+
 class ExtMetaStore(
     private val db: AppDatabase,
     private val catalog: ExtensionCatalog,
@@ -179,14 +199,65 @@ class ExtMetaStore(
     /** Obras ya comprobadas (las que se han pedido en esta sesión). */
     val known: StateFlow<Map<String, ExtMeta>> = _known.asStateFlow()
 
-    private val _chapterErrors = MutableStateFlow<Set<String>>(emptySet())
+    private val _chapterStatus = MutableStateFlow<Map<String, ChapterProbe>>(emptyMap())
 
-    /** Obras cuyos capítulos no se pudieron comprobar en esta sesión (error o tiempo agotado: no es "0 capítulos"). */
-    val chapterErrors: StateFlow<Set<String>> = _chapterErrors.asStateFlow()
+    /**
+     * Cómo va el recuento de capítulos de cada obra en esta sesión: consultando, con error o sin respuesta
+     * a tiempo. Ni el error ni el tiempo agotado son "0 capítulos" (eso solo se guarda si se confirma).
+     */
+    val chapterStatus: StateFlow<Map<String, ChapterProbe>> = _chapterStatus.asStateFlow()
+
+    private fun setProbe(id: String, probe: ChapterProbe?) =
+        _chapterStatus.update { if (probe == null) it - id else it + (id to probe) }
 
     private val gate = Semaphore(MAX_PARALLEL)
     private val chapterGate = Semaphore(CHAPTER_PARALLEL)
     private val running = ConcurrentHashMap.newKeySet<String>()
+    private val coverGate = Semaphore(COVER_PARALLEL)
+    private val _covers = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Portadas encontradas en la ficha de obras cuyo listado no las traía. */
+    val covers: StateFlow<Map<String, String>> = _covers.asStateFlow()
+    private val _coverLookup = MutableStateFlow<Map<String, CoverLookup>>(emptyMap())
+
+    /** Cómo va la búsqueda de portada de cada obra sin portada en su listado (ver [CoverLookup]). */
+    val coverLookup: StateFlow<Map<String, CoverLookup>> = _coverLookup.asStateFlow()
+
+    /**
+     * Busca la portada de una obra de extensión que no la trae en el listado, pidiendo su ficha (pocas a
+     * la vez y solo de las tarjetas que se quedan a la vista). Una sola vez por obra en esta sesión.
+     */
+    suspend fun cover(manga: Manga): String? {
+        if (!ExtIds.isExt(manga.id)) return manga.coverUrl
+        manga.coverUrl?.let { return it }
+        _covers.value[manga.id]?.let { return it }
+        if (_coverLookup.value[manga.id] != null) return null
+        _coverLookup.update { it + (manga.id to CoverLookup.LOADING) }
+        var outcome = CoverLookup.FAILED
+        try {
+            val details = coverGate.withPermit { withTimeoutOrNull(COVER_TIMEOUT_MS) { catalog.details(manga.id, hint = manga) } }
+            val url = details?.coverUrl ?: _known.value[manga.id]?.mdCover
+            if (url != null) {
+                _covers.update { it + (manga.id to url) }
+                _coverLookup.update { it - manga.id }
+                return url
+            }
+            if (details != null) outcome = CoverLookup.NONE
+            return null
+        } catch (e: CancellationException) {
+            // Se dejó de ver: se podrá volver a pedir.
+            _coverLookup.update { it - manga.id }
+            throw e
+        } catch (_: Exception) {
+            return null
+        } finally {
+            _coverLookup.update { if (it[manga.id] == CoverLookup.LOADING) it + (manga.id to outcome) else it }
+        }
+    }
+    private val _failed = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Obras cuya comprobación no se pudo hacer en esta sesión (sin internet, fuente caída…). */
+    val failed: StateFlow<Set<String>> = _failed.asStateFlow()
     private val countingChapters = ConcurrentHashMap.newKeySet<String>()
 
     /** Lo guardado de esta obra, sin internet (null si aún no se comprobó). */
@@ -205,6 +276,8 @@ class ExtMetaStore(
         return try {
             val meta = gate.withPermit { fetch(manga, previous) }
             if (meta != null) store(manga.id, meta)
+            // Sin respuesta de la fuente o de MangaDex: queda sin clasificar en esta sesión (no se espera más).
+            _failed.update { if (meta == null || needsMangaDex(meta)) it + manga.id else it - manga.id }
             meta ?: previous
         } finally {
             running.remove(manga.id)
@@ -212,7 +285,7 @@ class ExtMetaStore(
     }
 
     /** Falta saber si es para adultos o su formato, y aún no se preguntó a MangaDex. */
-    private fun needsMangaDex(meta: ExtMeta) =
+    fun needsMangaDex(meta: ExtMeta) =
         !meta.mdChecked && (meta.rating == AdultRating.UNKNOWN || !meta.format.known)
 
     /** Se abrió la ficha completa: se guarda lo que trae (sin pedir nada más). */
@@ -250,26 +323,38 @@ class ExtMetaStore(
             if (System.currentTimeMillis() - previous.chaptersAt < ttl) return previous.chapters
         }
         if (!countingChapters.add(manga.id)) return null
+        setProbe(manga.id, ChapterProbe.CHECKING)
         return try {
-            val count = chapterGate.withPermit {
-                withTimeoutOrNull(CHAPTERS_TIMEOUT_MS) { catalog.chapterReport(manga.id).chapters.size }
+            var count = countOnce(manga)
+            // Cero solo se da por confirmado si una segunda consulta, poco después, también da cero
+            // (la primera ya repite una vez si falla o llega vacía sin la ficha: ver ExtensionCatalog).
+            if (count == 0) {
+                delay(ZERO_RECHECK_DELAY_MS)
+                count = countOnce(manga)
             }
             if (count == null) {
-                _chapterErrors.update { it + manga.id }
+                setProbe(manga.id, ChapterProbe.TIMEOUT)
                 return null
             }
-            _chapterErrors.update { it - manga.id }
+            setProbe(manga.id, null)
             val base = saved(manga.id) ?: ExtMeta(false, manga.originalLanguage, manga.genres, manga.malId, AdultRating.of(null, manga.genres))
             store(manga.id, base.copy(chapters = count, chaptersAt = System.currentTimeMillis()))
             count
         } catch (e: CancellationException) {
+            // Se dejó de ver la tarjeta: queda "sin comprobar" (se volverá a intentar).
+            setProbe(manga.id, null)
             throw e
         } catch (_: Exception) {
-            _chapterErrors.update { it + manga.id }
+            setProbe(manga.id, ChapterProbe.ERROR)
             null
         } finally {
             countingChapters.remove(manga.id)
         }
+    }
+
+    /** Una consulta (con su repetición limitada dentro del catálogo). Null si se agotó el tiempo. */
+    private suspend fun countOnce(manga: Manga): Int? = chapterGate.withPermit {
+        withTimeoutOrNull(CHAPTERS_TIMEOUT_MS) { catalog.chapterReport(manga.id).chapters.size }
     }
 
     private suspend fun fetch(manga: Manga, previous: ExtMeta?): ExtMeta? {
@@ -280,6 +365,8 @@ class ExtMetaStore(
         } catch (_: Exception) {
             null
         }
+        // De paso, la portada que el listado no traía.
+        if (manga.coverUrl == null) details?.coverUrl?.let { url -> _covers.update { it + (manga.id to url) } }
         val genres = details?.genres.orEmpty().ifEmpty { previous?.genres.orEmpty() }
         val origin = details?.originalLanguage ?: manga.originalLanguage ?: previous?.originalLanguage
         // MangaDex sabe el país y la clasificación de casi cualquier obra, aunque no tenga capítulos en
@@ -336,8 +423,11 @@ class ExtMetaStore(
         const val MAX_PARALLEL = 3
         /** Recuentos de capítulos a la vez (en segundo plano: el lector y las búsquedas van primero). */
         const val CHAPTER_PARALLEL = 2
+        const val COVER_PARALLEL = 2
+        const val COVER_TIMEOUT_MS = 15_000L
         const val CHAPTERS_TIMEOUT_MS = 15_000L
         const val CHAPTERS_TTL_MS = 3 * 24 * 3600_000L
         const val ZERO_CHAPTERS_TTL_MS = 24 * 3600_000L
+        const val ZERO_RECHECK_DELAY_MS = 2_000L
     }
 }

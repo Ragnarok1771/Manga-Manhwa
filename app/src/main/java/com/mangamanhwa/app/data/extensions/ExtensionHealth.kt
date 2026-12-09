@@ -25,6 +25,10 @@ enum class ExtOp(val label: String) {
     IMAGE("cargar una imagen"),
     BACKGROUND("trabajo en segundo plano"),
     CHECK("la comprobación"),
+    ;
+
+    /** Clave para anotar la operación: la comprobación es cargar la lista. */
+    val key: String get() = if (this == CHECK) BROWSE.name else name
 }
 
 /**
@@ -33,6 +37,8 @@ enum class ExtOp(val label: String) {
  */
 enum class ExtState(val label: String, val problem: Boolean) {
     OK("Operativa", false),
+    /** Funciona (p. ej. busca bien) pero falla una operación concreta (p. ej. leer la ficha). */
+    PARTIAL("Operativa con fallos", false),
     UNCHECKED("Sin comprobar", false),
     CONNECTION("Error temporal de conexión", true),
     TIMEOUT("Tiempo de espera agotado", true),
@@ -73,6 +79,8 @@ data class ExtHealthRecord(
     val lastOkAt: Long = 0,
     /** Por qué se volvió a "sin comprobar" (p. ej. cambió la versión). */
     val note: String? = null,
+    /** Última vez que salió bien cada operación (nombre de [ExtOp] → fecha). */
+    val okOps: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -136,13 +144,24 @@ class ExtensionHealth(
         put(old.copy(state = ExtState.UNCHECKED, blocked = false, suspendedUntil = 0, failures = 0, at = now(), note = "Comprobación pedida por el usuario."))
     }
 
-    fun success(ext: ExtIdentity, sourceId: Long?) {
+    fun success(ext: ExtIdentity, sourceId: Long?, op: ExtOp? = null) {
         val old = _records.value[ext.pkg]
-        if (old != null && old.state == ExtState.OK && old.versionCode == ext.versionCode && now() - old.lastOkAt < OK_REFRESH_MS) return
+        val now = now()
+        val okOps = old?.okOps.orEmpty().let { if (op != null) it + (op.key to now) else it }
+        // Lo que falló era otra operación (y no un fallo de conexión): sigue "con fallos" en esa operación.
+        val stillPartial = old != null && op != null && old.versionCode == ext.versionCode && old.operation != null &&
+            old.operation.key != op.key && (old.state == ExtState.PARTIAL || old.state in OPERATION_ERRORS)
+        if (stillPartial) {
+            if (old.state == ExtState.PARTIAL && now - (old.okOps[op.key] ?: 0) < OK_REFRESH_MS) return
+            put(old.copy(state = ExtState.PARTIAL, lastOkAt = now, okOps = okOps, failures = 0, suspendedUntil = 0))
+            return
+        }
+        if (old != null && old.state == ExtState.OK && old.versionCode == ext.versionCode && now - old.lastOkAt < OK_REFRESH_MS) return
         put(
             ExtHealthRecord(
                 pkg = ext.pkg, name = ext.name, versionName = ext.versionName, versionCode = ext.versionCode,
-                shioriVersion = shioriVersion, state = ExtState.OK, sourceId = sourceId, at = now(), lastOkAt = now(),
+                shioriVersion = shioriVersion, state = ExtState.OK, sourceId = sourceId, at = now, lastOkAt = now,
+                okOps = okOps,
             ),
         )
     }
@@ -154,10 +173,20 @@ class ExtensionHealth(
         val temporary = kind == ExtState.TIMEOUT || kind == ExtState.CONNECTION
         val failures = if (temporary) (old?.failures ?: 0) + 1 else 0
         val suspend = temporary && failures >= SUSPEND_AFTER
+        // Falla una operación concreta pero otra salió bien hace poco (p. ej. busca pero no lee la ficha):
+        // no se da por inoperativa toda la extensión.
+        val okOps = old?.okOps.orEmpty().takeIf { old?.versionCode == ext.versionCode }.orEmpty()
+        val worksOtherwise = kind in OPERATION_ERRORS &&
+            okOps.any { (key, at) -> key != op.key && now() - at < PARTIAL_WINDOW_MS }
         val record = ExtHealthRecord(
             pkg = ext.pkg, name = ext.name, versionName = ext.versionName, versionCode = ext.versionCode,
             shioriVersion = shioriVersion,
-            state = if (suspend) ExtState.SUSPENDED else kind,
+            state = when {
+                suspend -> ExtState.SUSPENDED
+                worksOtherwise -> ExtState.PARTIAL
+                else -> kind
+            },
+            okOps = okOps,
             operation = op, sourceId = sourceId,
             error = describe(error), trace = traceOf(error), at = now(),
             failures = failures,
@@ -217,6 +246,10 @@ class ExtensionHealth(
         const val SUSPEND_AFTER = 4
         const val SUSPEND_MS = 30 * 60_000L
         private const val OK_REFRESH_MS = 6 * 60 * 60_000L
+        /** Una operación que salió bien en este plazo hace que un fallo de otra sea "con fallos", no un error. */
+        private const val PARTIAL_WINDOW_MS = 3 * 24 * 60 * 60_000L
+        /** Fallos de una operación concreta (no de conexión ni de compatibilidad). */
+        private val OPERATION_ERRORS = setOf(ExtState.SEARCH_ERROR, ExtState.CHAPTERS_ERROR, ExtState.SOURCE_ERROR)
         private val defaultWriter: (Runnable) -> Unit = Executors.newSingleThreadExecutor { r ->
             Thread(r, "shiori-ext-health").apply { isDaemon = true }
         }.let { pool -> { task -> pool.execute(task) } }

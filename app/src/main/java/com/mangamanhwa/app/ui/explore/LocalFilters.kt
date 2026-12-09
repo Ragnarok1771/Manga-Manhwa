@@ -67,6 +67,34 @@ object LocalFilters {
         return true
     }
 
+    /** Portada de una tarjeta: la dirección (si hay), si falta de verdad y si aún se está buscando. */
+    data class CardCover(val url: String?, val missing: Boolean, val pending: Boolean)
+
+    /**
+     * La portada que muestra una tarjeta. Por orden: la del listado (si cargó), la encontrada en la ficha
+     * ([found]) y la de MangaDex. Una obra de extensión sin portada en el listado no cuenta como "sin
+     * portada" (para el filtro de calidad) hasta que se ha buscado en su ficha ([lookup]) sin éxito.
+     */
+    fun cardCover(manga: Manga, meta: ExtMeta?, found: String?, broken: Boolean, lookup: com.mangamanhwa.app.data.extensions.CoverLookup?): CardCover {
+        val listed = manga.coverUrl?.takeUnless { broken }
+        val url = listed ?: found?.takeUnless { broken && it == manga.coverUrl } ?: meta?.mdCover
+        if (url != null) return CardCover(url, missing = false, pending = false)
+        // Del listado no vino (o no cargó) y no hay otra: en las de extensión se busca en la ficha.
+        val canLook = ExtIds.isExt(manga.id) && manga.coverUrl == null
+        val pending = canLook && (lookup == null || lookup == com.mangamanhwa.app.data.extensions.CoverLookup.LOADING)
+        return CardCover(null, missing = !pending, pending = pending)
+    }
+
+    /**
+     * La portada de una obra de extensión se difumina mientras se comprueba si es +18 (con el botón +18
+     * apagado, en el modo equilibrado; el estricto ya oculta las no clasificadas). Al llegar la
+     * clasificación se oculta (+18) o se muestra con normalidad, sin que se vea un instante una portada
+     * para adultos. Si la comprobación no se pudo hacer ([checkFailed]), se muestra como desconocida.
+     */
+    fun coverPending(manga: Manga, meta: ExtMeta?, adultNow: Boolean, checkFailed: Boolean = false): Boolean =
+        ExtIds.isExt(manga.id) && !adultNow && !checkFailed &&
+            (meta == null || (meta.rating == AdultRating.UNKNOWN && !meta.mdChecked))
+
     /**
      * Formato automático: el de MangaDex por su idioma original (fiable); el de las obras de extensiones
      * por lo comprobado ([ExtMeta]) o, mientras tanto, por las etiquetas de la fuente.

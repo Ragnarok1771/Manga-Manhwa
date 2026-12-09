@@ -95,6 +95,12 @@ data class ExploreState(
     val strict: Boolean = false,
     /** Obras cuya portada no cargó en esta sesión. */
     val brokenCovers: Set<String> = emptySet(),
+    /** Explicación de cuántas fuentes se consultan (al pedirla). */
+    val breakdown: com.mangamanhwa.app.data.SourceBreakdown? = null,
+    /** Prioridad o formato que el usuario dio a cada fuente (Ajustes → Fuentes de búsqueda). */
+    val sourceTiers: Map<Long, com.mangamanhwa.app.data.SourceTier> = emptyMap(),
+    /** Fuentes que el usuario no quiso marcar como de formato incompatible en esta sesión. */
+    val formatHintsDismissed: Set<Long> = emptySet(),
 ) {
     /** Siguen llegando resultados de otras fuentes. */
     val searchingMore: Boolean get() = count.running
@@ -148,6 +154,24 @@ class ExploreViewModel(
 
     private var searchJob: Job? = null
 
+    /**
+     * Posición de la lista de resultados. Vive aquí (no en la pantalla) para que al volver de una ficha
+     * se siga en el mismo sitio; cada búsqueda o filtro nuevo ([gridFor] con otra clave) empieza arriba.
+     */
+    private var gridKey: Any? = null
+    private var grid = androidx.compose.foundation.lazy.grid.LazyGridState()
+
+    fun gridFor(key: Any): androidx.compose.foundation.lazy.grid.LazyGridState {
+        if (key != gridKey) {
+            gridKey = key
+            grid = androidx.compose.foundation.lazy.grid.LazyGridState()
+        }
+        return grid
+    }
+
+    /** El usuario ya bajó por los resultados: lo que llega no debe mover lo que está viendo. */
+    private val scrolled: Boolean get() = grid.firstVisibleItemIndex > 0
+
     /** Por dónde va MangaDex al mezclar todas las fuentes. */
     private var allMangaDexOffset = 0
     private var allMangaDexDone = false
@@ -166,7 +190,17 @@ class ExploreViewModel(
      * seguidas ya no se consultan al buscar en todas (con 200 extensiones, unas pocas lentas
      * retrasaban todo), y las más rápidas se consultan primero.
      */
-    private val sourceFailures = ConcurrentHashMap<Long, Int>()
+    private val sourceFailures = ConcurrentHashMap<Long, Failures>()
+
+    /** Fallos seguidos de una fuente en esta sesión y cuándo fue el último. */
+    private data class Failures(val count: Int, val at: Long)
+
+    /**
+     * Fallos seguidos que cuentan ahora: si la extensión volvió a responder bien después (por ejemplo, al
+     * "Volver a comprobar" en Extensiones), ya no cuentan y la fuente vuelve sin reiniciar Shiori.
+     */
+    private fun failuresOf(id: Long): Int =
+        sourceFailures[id]?.takeIf { it.at > repository.extensions.lastOkAt(id) }?.count ?: 0
     private val sourceLatency = ConcurrentHashMap<Long, Long>()
 
     /** Fuentes de "Todas las fuentes" sin búsqueda, en el orden en que se van consultando. */
@@ -221,9 +255,23 @@ class ExploreViewModel(
                 quality = new.quality,
                 strict = new.adultMode == AdultMode.STRICT,
                 tiersConfigured = SourcePlan.configured(new.sourceTiers),
+                sourceTiers = new.sourceTiers,
             )
         }
         if (!started) return
+        // Fuentes marcadas como de formato incompatible o mixtas: sus obras se quitan de lo que se ve sin
+        // repetir la búsqueda (la próxima ya no las consulta).
+        val onlyFormatMarks = old.searchMode == new.searchMode && old.sourceTiers != new.sourceTiers &&
+            (old.sourceTiers.keys + new.sourceTiers.keys).all { id ->
+                val before = old.sourceTiers[id]
+                val after = new.sourceTiers[id]
+                before == after || (before.isFormatMark() && after.isFormatMark())
+            }
+        if (onlyFormatMarks) {
+            val dropped = new.sourceTiers.filterValues { it == com.mangamanhwa.app.data.SourceTier.INCOMPATIBLE }.keys
+            _state.update { st -> st.copy(items = st.items.filterNot { ExtIds.sourceId(it.id) in dropped }) }
+            return
+        }
         val s = _state.value
         val planChanged = old.searchMode != new.searchMode || old.sourceTiers != new.sourceTiers
         if (s.source == SOURCE_ALL && planChanged && s.mode != SearchMode.EXHAUSTIVE) reload(debounceMs = 300)
@@ -257,6 +305,11 @@ class ExploreViewModel(
             now.source != previous.source -> reload()
             // Al instalar muchas de golpe llegan cambios seguidos: se espera a que terminen.
             now.source == SOURCE_ALL && sourcesChanged -> reload(debounceMs = 1500)
+            // Cambió el estado de alguna (se recuperó, se suspendió): el número de fuentes se pone al día
+            // sin repetir la búsqueda (la que está en curso sigue con las que empezó).
+            !now.count.running -> _state.update {
+                it.copy(targetTotal = plan(it, it.mode).size, exhaustiveTotal = plan(it, SearchMode.EXHAUSTIVE).size)
+            }
         }
     }
 
@@ -413,6 +466,25 @@ class ExploreViewModel(
         reload()
     }
 
+    /** Por qué se consultan esas fuentes (extensiones, idioma, preferencias, suspendidas…). */
+    fun explainSources() {
+        val s = _state.value
+        val breakdown = com.mangamanhwa.app.data.SourceBreakdown.of(
+            repository.extensions.summary(), s.sources, s.allSources, prefs.sourceTiers, repository.extensions::isSuspended,
+        )
+        _state.update { it.copy(breakdown = breakdown) }
+    }
+
+    fun dismissExplain() = _state.update { it.copy(breakdown = null) }
+
+    /** El usuario confirma el formato de estas fuentes (incompatible o mixta). */
+    fun markSources(ids: Collection<Long>, tier: com.mangamanhwa.app.data.SourceTier) {
+        viewModelScope.launch { ids.forEach { settings.setSourceTier(it, tier) } }
+    }
+
+    /** No marcar estas fuentes (no se vuelve a preguntar en esta sesión). */
+    fun dismissFormatHints(ids: Collection<Long>) = _state.update { it.copy(formatHintsDismissed = it.formatHintsDismissed + ids) }
+
     /** La portada de una obra no cargó (se busca otra o, con el filtro de calidad, se oculta). */
     fun onCoverError(id: String) = _state.update { it.copy(brokenCovers = it.brokenCovers + id) }
 
@@ -424,6 +496,9 @@ class ExploreViewModel(
         val gen = ++generation
         searchJob = viewModelScope.launch {
             if (debounceMs > 0) delay(debounceMs)
+            // Resultados nuevos: la lista vuelve arriba (y lo que llegue se ordena por relevancia).
+            gridKey = null
+            grid = androidx.compose.foundation.lazy.grid.LazyGridState()
             _state.update {
                 val mode = if (exhaustive) SearchMode.EXHAUSTIVE else prefs.searchMode
                 it.copy(
@@ -449,7 +524,7 @@ class ExploreViewModel(
                     _state.update {
                         val show = batch.items.isNotEmpty()
                         it.copy(
-                            items = if (show) batch.items.map { p -> p.first }.distinctBy { m -> m.id } else it.items,
+                            items = if (show) stableOrder(it.items, batch.items.map { p -> p.first }.distinctBy { m -> m.id }, scrolled) else it.items,
                             readable = if (show) batch.items.readableMap() else it.readable,
                             captions = if (show) batch.captions else it.captions,
                             loading = it.loading && !show,
@@ -467,7 +542,7 @@ class ExploreViewModel(
                 }
                 _state.update {
                     it.copy(
-                        items = batch.items.map { p -> p.first }.distinctBy { m -> m.id },
+                        items = stableOrder(it.items, batch.items.map { p -> p.first }.distinctBy { m -> m.id }, scrolled),
                         readable = batch.items.readableMap(),
                         captions = batch.captions,
                         nextOffset = batch.nextOffset,
@@ -592,8 +667,10 @@ class ExploreViewModel(
         s.sources,
         prefs.sourceTiers,
         mode,
-        rank = { sourceLatency[it.id] ?: UNKNOWN_LATENCY_MS },
-        skip = { (sourceFailures[it.id] ?: 0) >= MAX_FAILURES || repository.extensions.isSuspended(it.id) },
+        // Las que fallan en esta sesión van al final (y no entran en las 6 o 20 de la rápida y la ampliada
+        // sin proveedores elegidos), pero no se quitan: solo se saltan las suspendidas.
+        rank = { (if (failuresOf(it.id) >= MAX_FAILURES) FAILING_PENALTY_MS else 0L) + (sourceLatency[it.id] ?: UNKNOWN_LATENCY_MS) },
+        skip = { repository.extensions.isSuspended(it.id) },
     )
 
     /** Mide lo que tarda una fuente (las rápidas se consultan primero en esta sesión). */
@@ -605,17 +682,20 @@ class ExploreViewModel(
     }
 
     /**
-     * Anota cómo respondió cada fuente: las que fallan o no responden dos veces seguidas dejan de
-     * consultarse en esta sesión. Si no respondió ninguna, lo más probable es que no haya internet y no
-     * es culpa de las fuentes.
+     * Anota cómo respondió cada fuente: las que fallan o no responden dos veces seguidas pasan al final
+     * en esta sesión (hasta que vuelvan a responder). Si no respondió ninguna, lo más probable es que no
+     * haya internet y no es culpa de las fuentes.
      */
     private fun noteOutcomes(outcomes: Map<Long, Boolean>) {
         if (outcomes.values.none { it }) return
-        outcomes.forEach { (id, ok) -> if (ok) sourceFailures.remove(id) else sourceFailures.merge(id, 1, Int::plus) }
+        val now = System.currentTimeMillis()
+        outcomes.forEach { (id, ok) ->
+            if (ok) sourceFailures.remove(id) else sourceFailures[id] = Failures(failuresOf(id) + 1, now)
+        }
     }
 
     /** La fuente aún puede dar más resultados en "Todas las fuentes". */
-    private fun browsable(id: Long) = id !in exhaustedSources && (sourceFailures[id] ?: 0) < MAX_FAILURES
+    private fun browsable(id: Long) = id !in exhaustedSources && failuresOf(id) < MAX_FAILURES
 
     /** Cómo quedó MangaDex en el recuento (cuenta como una fuente más). */
     private fun mangaDexCount(result: Result<Batch>?): FanoutCount = when {
@@ -869,6 +949,7 @@ class ExploreViewModel(
         /** Fallos seguidos tras los que una fuente se salta al mezclar todas (en esta sesión). */
         const val MAX_FAILURES = 2
         const val UNKNOWN_LATENCY_MS = 4_000L
+        const val FAILING_PENALTY_MS = 1_000_000L
     }
 
     private fun loadGenres() {
@@ -929,6 +1010,19 @@ private val SPACES = Regex("\\s+")
  * Añade al final de [items] lo que trajo cada fuente ([lanes]), tomando una obra de cada una por turnos
  * y sin repetir obras ya vistas (por id o por título). Lo que ya estaba no se mueve.
  */
+/**
+ * Orden de los resultados que van llegando. Mientras el usuario está arriba del todo se reordenan por
+ * relevancia; si ya bajó ([frozen]), lo que ya se ve conserva su orden (con sus datos al día) y lo nuevo se
+ * añade al final, para que la posición visible no salte.
+ */
+internal fun stableOrder(shown: List<Manga>, fresh: List<Manga>, frozen: Boolean): List<Manga> {
+    if (!frozen || shown.isEmpty()) return fresh
+    val byId = fresh.associateBy { it.id }
+    val kept = shown.mapNotNull { byId[it.id] }
+    val keptIds = kept.mapTo(HashSet()) { it.id }
+    return kept + fresh.filter { it.id !in keptIds }
+}
+
 internal fun interleaveInto(
     lanes: List<Pair<String, List<Pair<Manga, Readability?>>>>,
     items: MutableList<Pair<Manga, Readability?>>,
@@ -1004,3 +1098,8 @@ internal fun mergeAll(
     // Lo que mejor coincide con lo escrito va primero, venga de la fuente que venga.
     return Batch(merged.values.toList().rankedFor(query) { it.first }, 0, hasMore = false, captions = captions)
 }
+
+/** Sin marca, incompatible o mixta (cambiar entre ellas no cambia qué fuentes son principales o secundarias). */
+private fun com.mangamanhwa.app.data.SourceTier?.isFormatMark() =
+    this == null || this == com.mangamanhwa.app.data.SourceTier.NORMAL ||
+        this == com.mangamanhwa.app.data.SourceTier.INCOMPATIBLE || this == com.mangamanhwa.app.data.SourceTier.MIXED

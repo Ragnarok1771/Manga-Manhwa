@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,6 +57,13 @@ fun MangaCoverCard(
     caption: String? = null,
     /** La portada no se pudo cargar (para buscar otra o, si no hay, ocultarla con el filtro de calidad). */
     onCoverError: (() -> Unit)? = null,
+    /**
+     * La portada se difumina (o no se muestra en Android 11 o anterior) mientras no se sabe si la obra es
+     * +18: así no se ve un instante antes de ocultarse.
+     */
+    obscured: Boolean = false,
+    /** Se está buscando la portada (en vez del marcador de "sin portada", un indicador de carga). */
+    coverLoading: Boolean = false,
 ) {
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
@@ -66,7 +74,12 @@ fun MangaCoverCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             var failed by remember(coverUrl) { mutableStateOf(false) }
-            if (coverUrl == null || failed) {
+            if (coverUrl == null && coverLoading) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.Center).size(24.dp),
+                )
+            } else if (coverUrl == null || failed) {
                 // Sin portada: un marcador en su lugar (nunca un hueco vacío).
                 Icon(
                     Icons.AutoMirrored.Filled.MenuBook,
@@ -75,7 +88,8 @@ fun MangaCoverCard(
                     modifier = Modifier.align(Alignment.Center).size(40.dp),
                 )
             }
-            if (coverUrl != null) {
+            val canBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+            if (coverUrl != null && (!obscured || canBlur)) {
                 AsyncImage(
                     model = coverUrl,
                     contentDescription = title,
@@ -84,7 +98,7 @@ fun MangaCoverCard(
                         failed = true
                         onCoverError?.invoke()
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(if (obscured) Modifier.blur(28.dp) else Modifier),
                 )
             }
             Box(

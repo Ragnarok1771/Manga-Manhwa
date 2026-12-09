@@ -109,7 +109,7 @@ object SourcePlan {
         rank: (SourceInfo) -> Long,
         skip: (SourceInfo) -> Boolean = { false },
     ): List<SourceInfo> {
-        val candidates = all.filter { tiers[it.id] != SourceTier.EXCLUDED && !skip(it) }
+        val candidates = all.filter { tiers[it.id]?.skipped != true && !skip(it) }
         val ordered = candidates.sortedWith(
             compareBy<SourceInfo> { tierOrder(tiers[it.id]) }.thenBy(rank).thenBy { it.name.lowercase() },
         )
@@ -129,5 +129,79 @@ object SourcePlan {
         SourceTier.PRIMARY -> 0
         SourceTier.SECONDARY -> 1
         else -> 2
+    }
+}
+
+/** Extensiones y fuentes instaladas, sin contar preferencias ni suspensiones (ver [SourceBreakdown]). */
+data class SourceSummary(
+    val extensions: Int = 0,
+    val disabled: Int = 0,
+    /** Activadas pero incompatibles, bloqueadas, en pausa o que no se pudieron cargar. */
+    val unavailable: Int = 0,
+    /** Utilizables sin ninguna fuente en español. */
+    val noSpanish: Int = 0,
+    /** Extensiones +18 sin haber confirmado la edad (no se usan). */
+    val adultExtensions: Int = 0,
+    /** Fuentes en español de las extensiones utilizables. */
+    val spanishSources: Int = 0,
+    /** De ellas, de la variante de español que no se usa (Ajustes → idiomas). */
+    val otherVariant: Int = 0,
+    /** Fuentes cuyas extensiones aún no se han cargado en esta sesión (se consultan igual). */
+    val notLoaded: Set<Long> = emptySet(),
+)
+
+/**
+ * Por qué la búsqueda exhaustiva consulta las fuentes que consulta. Las extensiones y las fuentes son
+ * cosas distintas (una extensión puede traer varias fuentes, o ninguna en español). MangaDex se consulta
+ * aparte y no está en estos números.
+ */
+data class SourceBreakdown(
+    val summary: SourceSummary,
+    /** Fuentes de extensiones +18 ocultas con el botón +18 apagado. */
+    val hiddenAdult: Int,
+    val excluded: Int,
+    /** Marcadas por ti como de formato incompatible (solo cómics occidentales o novelas). */
+    val incompatible: Int = 0,
+    val suspended: Int,
+    val eligible: Int,
+    /** De las elegibles, las que aún no se han cargado (se cargan al consultarlas). */
+    val eligibleNotLoaded: Int,
+) {
+    fun lines(): List<String> = buildList {
+        val s = summary
+        val usable = s.extensions - s.disabled - s.unavailable
+        add("${s.extensions} extensiones instaladas: $usable utilizables, ${s.disabled} desactivadas por ti y ${s.unavailable} incompatibles o que no se pudieron cargar.")
+        if (s.noSpanish > 0) add("${s.noSpanish} utilizables no traen fuentes en español.")
+        if (s.adultExtensions > 0) add("${s.adultExtensions} son +18 y no se usan sin confirmar la edad (Ajustes).")
+        add("Fuentes en español registradas: ${s.spanishSources} (una extensión puede traer varias).")
+        if (s.otherVariant > 0) add("Excluidas por idioma (variante que no usas): ${s.otherVariant}.")
+        if (hiddenAdult > 0) add("Ocultas por el botón +18 apagado: $hiddenAdult.")
+        if (excluded > 0) add("Excluidas por ti (Fuentes de búsqueda): $excluded.")
+        if (incompatible > 0) add("Marcadas por ti como de formato incompatible (cómics occidentales o novelas): $incompatible.")
+        if (suspended > 0) add("Suspendidas un rato por fallos seguidos: $suspended.")
+        add("Elegibles para la búsqueda exhaustiva: $eligible" + if (eligibleNotLoaded > 0) " (de ellas, $eligibleNotLoaded aún sin cargar: se cargan al consultarlas)." else ".")
+        add("MangaDex se consulta aparte y no está en estos números.")
+    }
+
+    companion object {
+        fun of(
+            summary: SourceSummary,
+            visible: List<SourceInfo>,
+            all: List<SourceInfo>,
+            tiers: Map<Long, SourceTier>,
+            suspended: (Long) -> Boolean,
+        ): SourceBreakdown {
+            val notExcluded = visible.filter { tiers[it.id]?.skipped != true }
+            val eligible = notExcluded.filterNot { suspended(it.id) }
+            return SourceBreakdown(
+                summary = summary,
+                hiddenAdult = (all.size - visible.size).coerceAtLeast(0),
+                excluded = visible.count { tiers[it.id] == SourceTier.EXCLUDED },
+                incompatible = visible.count { tiers[it.id] == SourceTier.INCOMPATIBLE },
+                suspended = notExcluded.size - eligible.size,
+                eligible = eligible.size,
+                eligibleNotLoaded = eligible.count { it.id in summary.notLoaded },
+            )
+        }
     }
 }

@@ -82,6 +82,13 @@ con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList
   sola (nunca se desinstala), los tiempos agotados solo la suspenden un rato de las búsquedas en muchas
   fuentes, y se puede «Volver a comprobar» o «Copiar informe» (sin datos personales). Al cambiar de
   versión la extensión o Shiori, se vuelve a comprobar.
+- **Operativa con fallos** (desde la v1.0.57): si una extensión busca bien pero falla en algo concreto
+  (p. ej. una ficha), se indica en qué falla y sigue usándose. «Comprobar las que se ven» y «Comprobar
+  todas» las vuelven a comprobar en segundo plano (4 a la vez, con progreso y cancelación); las
+  desactivadas por ti no se tocan. En Explorar, «¿Qué fuentes?» explica cuántas fuentes se consultan y por qué.
+- **Fuentes de formato incompatible o mixtas** (Ajustes → Fuentes de búsqueda): una fuente que solo
+  publica cómics occidentales o novelas se puede marcar para no consultarla; Explorar lo propone cuando
+  hay indicios, pero siempre decide el usuario.
 - **Modo seguro**: si Shiori se cierra varias veces seguidas, arranca sin ejecutar extensiones
   (biblioteca, progreso, descargas, ajustes y MyAnimeList intactos) y deja reactivarlas una a una.
 - **Comprobar el motor** (Extensiones → «Motor de extensiones»): ejecuta una extensión de prueba

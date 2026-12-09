@@ -310,7 +310,10 @@ private fun ExplorePage(
                 com.mangamanhwa.app.data.SourceTier.PRIMARY to "principales",
                 com.mangamanhwa.app.data.SourceTier.SECONDARY to "secundarias",
                 com.mangamanhwa.app.data.SourceTier.EXCLUDED to "excluidas",
-            ).joinToString(" · ") { (t, name) -> "${tiers.values.count { it == t }} $name" }
+                com.mangamanhwa.app.data.SourceTier.INCOMPATIBLE to "de formato incompatible",
+                com.mangamanhwa.app.data.SourceTier.MIXED to "mixtas",
+            ).filter { (t, _) -> t == com.mangamanhwa.app.data.SourceTier.PRIMARY || tiers.values.any { it == t } }
+                .joinToString(" · ") { (t, name) -> "${tiers.values.count { it == t }} $name" }
         },
     ) { tiersOpen = true }
     if (tiersOpen) {
@@ -1133,6 +1136,7 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 /** Prioridad de cada fuente: principal, secundaria, normal o excluida (de Explorar y Descubrir). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun SourceTiersDialog(
     sources: List<com.mangamanhwa.app.data.extensions.SourceInfo>,
@@ -1155,7 +1159,9 @@ private fun SourceTiersDialog(
             Column {
                 Text(
                     "Rápida: solo las principales. Ampliada: principales y secundarias. Las excluidas no se consultan " +
-                        "en Explorar ni en Descubrir (siguen instaladas y tu biblioteca no cambia).",
+                        "en Explorar ni en Descubrir (siguen instaladas y tu biblioteca no cambia). Formato incompatible: " +
+                        "la fuente solo publica cómics occidentales o novelas y no se consulta. Mixta: mezcla formatos; " +
+                        "se consulta y sus obras se filtran una a una.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1173,7 +1179,7 @@ private fun SourceTiersDialog(
                         val current = tiers[src.id] ?: com.mangamanhwa.app.data.SourceTier.NORMAL
                         Column(Modifier.padding(vertical = 4.dp)) {
                             Text(src.name, style = MaterialTheme.typography.bodyMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 com.mangamanhwa.app.data.SourceTier.entries.forEach { tier ->
                                     androidx.compose.material3.FilterChip(
                                         selected = current == tier,

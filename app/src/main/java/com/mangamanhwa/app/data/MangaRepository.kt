@@ -260,7 +260,8 @@ class MangaRepository(
             // Sin internet se muestran los capítulos descargados (sin guardarlos en la caché).
             return downloads?.downloadedChapters(mangaId)?.takeIf { it.isNotEmpty() } ?: throw e
         }
-        return list.also { chapterCache[mangaId] = it }
+        // Una lista vacía de una extensión no se recuerda: la próxima vez se vuelve a preguntar.
+        return list.also { if (it.isNotEmpty() || !ExtIds.isExt(mangaId)) chapterCache[mangaId] = it }
     }
 
     /** Páginas de un capítulo: las descargadas si lo está; si no, de internet. */

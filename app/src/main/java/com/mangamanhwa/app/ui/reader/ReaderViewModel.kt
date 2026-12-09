@@ -31,6 +31,8 @@ data class ReaderState(
     val next: Chapter? = null,
     val loading: Boolean = true,
     val error: String? = null,
+    /** Nombre de la fuente de lectura (para el diagnóstico de imagen). */
+    val sourceName: String? = null,
 )
 
 class ReaderViewModel(
@@ -43,6 +45,12 @@ class ReaderViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = _state.asStateFlow()
+
+    /**
+     * Tamaño de cada página ya cargada del capítulo abierto (por su dirección): reserva su alto exacto
+     * aunque su imagen se libere, y sirve para el diagnóstico de calidad. Se vacía al cambiar de capítulo.
+     */
+    val pageInfo = androidx.compose.runtime.mutableStateMapOf<String, PageInfo>()
 
     private var chapters: List<Chapter> = emptyList()
     private var manga: Manga? = null
@@ -66,6 +74,7 @@ class ReaderViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList()) }
+            pageInfo.clear()
             try {
                 if (chapters.isEmpty()) {
                     // La fuente de ese capítulo (la obra pudo pasarse a otra fuente después de leerlo).
@@ -74,7 +83,7 @@ class ReaderViewModel(
                     val loaded = repository.manga(source)
                     manga = loaded
                     originalLanguage = loaded.originalLanguage
-                    _state.update { it.copy(mangaTitle = loaded.title) }
+                    _state.update { it.copy(mangaTitle = loaded.title, sourceName = loaded.sourceName ?: "MangaDex") }
                     chapters = repository.chapters(source)
                 }
                 var chapter = chapters.firstOrNull { it.id == chapterId }
