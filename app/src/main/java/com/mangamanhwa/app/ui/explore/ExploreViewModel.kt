@@ -442,7 +442,10 @@ class ExploreViewModel(
                 gate.withPermit {
                     val start = System.currentTimeMillis()
                     val r = runCatching {
-                        withTimeoutOrNull(perSourceMs) { call(src) } ?: error("La fuente tardó demasiado")
+                        withTimeoutOrNull(perSourceMs) { call(src) } ?: run {
+                            repository.extensions.timedOut(src.id, com.mangamanhwa.app.data.extensions.ExtOp.SEARCH, perSourceMs)
+                            error("La fuente tardó demasiado")
+                        }
                     }
                     if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@withPermit
                     results[src.id] = r
@@ -471,7 +474,7 @@ class ExploreViewModel(
 
     /** Fuentes que merece la pena consultar al mezclar todas: sin las que fallan, las rápidas primero. */
     private fun healthy(sources: List<SourceInfo>): List<SourceInfo> =
-        sources.filter { (sourceFailures[it.id] ?: 0) < MAX_FAILURES }
+        sources.filter { (sourceFailures[it.id] ?: 0) < MAX_FAILURES && !repository.extensions.isSuspended(it.id) }
             .sortedBy { sourceLatency[it.id] ?: UNKNOWN_LATENCY_MS }
 
     /**

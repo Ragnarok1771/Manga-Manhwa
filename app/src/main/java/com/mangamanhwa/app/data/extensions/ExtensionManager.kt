@@ -155,6 +155,12 @@ class ExtensionManager(
 
     private var sourceIndex: Map<Long, CatalogueSource> = emptyMap()
 
+    /** Estado de cada extensión (operativa, errores, incompatibilidades...). Ver [ExtensionHealth]. */
+    val health = ExtensionHealth(File(context.filesDir, "extensiones-estado.json"), com.mangamanhwa.app.BuildConfig.VERSION_NAME)
+
+    /** Cargador de clases de cada extensión cargada (para saber de quién es un fallo). */
+    private val loaders = java.util.concurrent.ConcurrentHashMap<String, ClassLoader>()
+
     fun start() {
         scope.launch {
             mutex.withLock { reloadAllLocked() }
@@ -183,7 +189,70 @@ class ExtensionManager(
 
     /** Fuentes en español de las extensiones activadas, en orden alfabético. */
     fun enabledSources(): List<CatalogueSource> =
-        _installed.value.filter { it.enabled }.flatMap { it.sources }.sortedBy { it.name.lowercase() }
+        _installed.value.filter { usable(it) }.flatMap { it.sources }.sortedBy { it.name.lowercase() }
+
+    /** Activada por el usuario y sin una incompatibilidad que la haya desactivado sola. */
+    fun usable(ext: InstalledExtension): Boolean = ext.enabled && !health.isBlocked(ext.pkg)
+
+    fun identityOf(sourceId: Long): ExtIdentity? = extensionOf(sourceId)?.identity()
+
+    private fun InstalledExtension.identity() = ExtIdentity(pkg, name, versionName, versionCode)
+
+    /**
+     * Anota el fallo de una extensión. Si es una incompatibilidad binaria se desactiva sola (no se desinstala):
+     * sus fuentes dejan de usarse hasta que cambie de versión o se vuelva a comprobar.
+     */
+    fun contain(sourceId: Long?, op: ExtOp, error: Throwable, pkg: String? = null, sync: Boolean = false): ExtHealthRecord? {
+        val ext = pkg?.let { p -> _installed.value.firstOrNull { it.pkg == p } } ?: sourceId?.let(::extensionOf) ?: return null
+        val record = health.failure(ext.identity(), sourceId, op, error, sync)
+        if (record.blocked) {
+            _installed.update { list -> list.map { if (it.pkg == ext.pkg) it.copy(error = BLOCKED_TEXT) else it } }
+            rebuildIndex()
+        }
+        return record
+    }
+
+    fun succeeded(sourceId: Long) {
+        extensionOf(sourceId)?.let { health.success(it.identity(), sourceId) }
+    }
+
+    /** Suspendida por fallos temporales: no se consulta en las búsquedas en muchas fuentes. */
+    fun isSuspended(sourceId: Long): Boolean = extensionOf(sourceId)?.let { health.isSuspended(it.pkg) } == true
+
+    /** Vuelve a cargar una extensión después de quitarle el bloqueo (la comprobación la hace el catálogo). */
+    suspend fun recheck(pkg: String) = withContext(Dispatchers.IO) {
+        health.recheck(pkg)
+        if (SafeMode.isPaused(pkg)) SafeMode.allow(pkg)
+        reload(pkg)
+    }
+
+    /** Sale del modo seguro y carga todas las extensiones. */
+    suspend fun exitSafeMode() = withContext(Dispatchers.IO) {
+        SafeMode.exit()
+        mutex.withLock { reloadAllLocked() }
+    }
+
+    private suspend fun reload(pkg: String) {
+        val file = File(dir, "$pkg.ext")
+        if (!file.exists()) return
+        mutex.withLock {
+            val fresh = load(file)
+            _installed.update { list -> (list.filterNot { it.pkg == pkg } + fresh).sortedBy { it.name.lowercase() } }
+            rebuildIndex()
+        }
+    }
+
+    /**
+     * La extensión de la que viene un error, si se puede saber: por la ruta de su archivo en el mensaje
+     * (los LinkageError la incluyen) o por las clases de la traza que solo ha cargado ella (sirve aunque
+     * estén ofuscadas, como "x1" o "p2").
+     */
+    fun ownerOf(error: Throwable): String? = attributeOwner(
+        error,
+        installed = _installed.value.map { it.pkg }.toSet(),
+        appCanLoad = { name -> runCatching { Class.forName(name, false, context.classLoader) }.isSuccess },
+        loaded = loaders.mapValues { (_, loader) -> { name: String -> loader.hasLoaded(name) } },
+    )
 
     // ---- Repositorios ----
 
@@ -520,7 +589,7 @@ class ExtensionManager(
     }
 
     private fun rebuildIndex() {
-        sourceIndex = _installed.value.filter { it.enabled }.flatMap { it.sources }.associateBy { it.id }
+        sourceIndex = _installed.value.filter { usable(it) }.flatMap { it.sources }.associateBy { it.id }
     }
 
     private fun load(file: File): InstalledExtension {
@@ -549,8 +618,14 @@ class ExtensionManager(
 
         val classNames = appInfo.metaData?.getString(META_SOURCE_CLASS)
             ?: return failed(name, "Extensión incompleta", code, version)
+        val identity = ExtIdentity(info.packageName, name, version, code)
+        health.reevaluate(identity)
+        // Sin ejecutar su código: incompatible con esta versión, o en pausa por el modo seguro.
+        if (health.isBlocked(info.packageName, code)) return failed(name, BLOCKED_TEXT, code, version)
+        if (SafeMode.isPaused(info.packageName)) return failed(name, PAUSED_TEXT, code, version)
         return try {
             val loader = delegateLastClassLoader(file.absolutePath, context.classLoader)
+            loaders[info.packageName] = loader
             val sources = classNames.split(";").map { it.trim() }.filter { it.isNotEmpty() }
                 .map { if (it.startsWith(".")) info.packageName + it else it }
                 .flatMap { className ->
@@ -563,8 +638,13 @@ class ExtensionManager(
                 .filterIsInstance<CatalogueSource>()
                 .filter { isSpanish(it.lang) }
             InstalledExtension(info.packageName, name, code, version, prefs.getString(KEY_ICON + info.packageName, null), sources, enabled)
-        } catch (e: Throwable) {
-            val root = generateSequence(e) { it.cause }.last()
+        } catch (e: LinkageError) {
+            // Clases que no encajan con las de esta versión de Shiori: se desactiva sola.
+            health.failure(identity, null, ExtOp.INIT, e)
+            failed(name, BLOCKED_TEXT, code, version)
+        } catch (e: Exception) {
+            health.failure(identity, null, ExtOp.INIT, e)
+            val root = generateSequence<Throwable>(e) { it.cause }.last()
             failed(name, "No se pudo cargar: ${root.javaClass.simpleName}", code, version)
         }
     }
@@ -645,3 +725,34 @@ class ExtensionManager(
         const val KEY_ICON = "icon_"
     }
 }
+
+/**
+ * Lógica de [ownerOf] sin Android (para las pruebas). [appCanLoad]: si la clase es de Shiori o de sus
+ * bibliotecas; [loaded]: por paquete, si su cargador ya cargó esa clase.
+ */
+internal fun attributeOwner(
+    error: Throwable,
+    installed: Set<String>,
+    appCanLoad: (String) -> Boolean,
+    loaded: Map<String, (String) -> Boolean>,
+): String? {
+    val chain = generateSequence(error) { it.cause }.take(10).toList()
+    chain.firstNotNullOfOrNull { EXT_PATH.find(it.message.orEmpty())?.groupValues?.get(1) }
+        ?.takeIf { it in installed }
+        ?.let { return it }
+    val names = chain.flatMap { e -> e.stackTrace.map { it.className } }.distinct()
+        .filterNot { name -> APP_PACKAGES.any { name.startsWith(it) } }
+    installed.firstOrNull { pkg -> names.any { it.startsWith("$pkg.") } }?.let { return it }
+    val unknown = names.filterNot(appCanLoad)
+    if (unknown.isEmpty()) return null
+    return loaded.filter { (pkg, has) -> pkg in installed && unknown.all(has) }.keys.singleOrNull()
+}
+
+private val EXT_PATH = Regex("""/files/exts/([A-Za-z0-9_.]+)\.ext""")
+/** Clases de Shiori y de las bibliotecas que incluye (no son de ninguna extensión). */
+private val APP_PACKAGES = listOf(
+    "com.mangamanhwa.", "java.", "javax.", "kotlin.", "kotlinx.", "android.", "androidx.", "dalvik.",
+    "com.android.", "libcore.", "sun.", "okhttp3.", "okio.", "org.jsoup.", "rx.", "uy.kohesive.",
+    "app.cash.", "eu.kanade.tachiyomi.network.", "eu.kanade.tachiyomi.source.", "eu.kanade.tachiyomi.util.",
+    "tachiyomi.core.", "mihon.core.", "coil3.", "com.squareup.", "com.google.",
+)

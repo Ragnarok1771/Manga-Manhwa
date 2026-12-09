@@ -18,8 +18,27 @@ internal fun delegateLastClassLoader(dexPath: String, parent: ClassLoader): Clas
         DelegateLastPathClassLoader(dexPath, parent)
     }
 
+/** Saber qué extensión cargó una clase (para atribuirle un fallo aunque sus clases estén ofuscadas). */
+internal interface LoadedClasses {
+    fun hasLoaded(name: String): Boolean
+}
+
+private val findLoaded by lazy {
+    runCatching {
+        ClassLoader::class.java.getDeclaredMethod("findLoadedClass", String::class.java).apply { isAccessible = true }
+    }.getOrNull()
+}
+
+/** Si [this] ya cargó la clase [name] (sin cargarla). */
+internal fun ClassLoader.hasLoaded(name: String): Boolean = when (this) {
+    is LoadedClasses -> hasLoaded(name)
+    else -> runCatching { findLoaded?.invoke(this, name) != null }.getOrDefault(false)
+}
+
 private class DelegateLastPathClassLoader(dexPath: String, parent: ClassLoader) :
-    PathClassLoader(dexPath, null, parent) {
+    PathClassLoader(dexPath, null, parent), LoadedClasses {
+
+    override fun hasLoaded(name: String): Boolean = findLoadedClass(name) != null
 
     private val bootClassLoader: ClassLoader? = Any::class.java.classLoader
 

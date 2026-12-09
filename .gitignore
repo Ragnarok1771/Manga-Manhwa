@@ -9,3 +9,4 @@ local.properties
 *.keystore
 captures/
 firma-privada/
+__pycache__/

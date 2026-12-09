@@ -86,6 +86,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.withPermit
 import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.InstalledExtension
+import com.mangamanhwa.app.data.extensions.SafeMode
+import com.mangamanhwa.app.data.extensions.ExtState
+import com.mangamanhwa.app.data.extensions.ExtHealthRecord
+import com.mangamanhwa.app.data.extensions.ExtensionHealth
+import com.mangamanhwa.app.data.extensions.ExtensionCatalog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
 import com.mangamanhwa.app.data.extensions.RepoState
 import com.mangamanhwa.app.data.extensions.SpanishVariant
 import com.mangamanhwa.app.data.extensions.mergeAvailable
@@ -112,6 +119,14 @@ data class ExtensionsUiState(
     val filter: String = "",
     val message: String? = null,
     val addingRepo: Boolean = false,
+    /** Estado anotado de cada extensión (operativa, errores, incompatibilidad...). */
+    val health: Map<String, ExtHealthRecord> = emptyMap(),
+    val safeMode: Boolean = false,
+    /** Paquetes que se están volviendo a comprobar. */
+    val checking: Set<String> = emptySet(),
+    val probing: Boolean = false,
+    /** Resultado de «Comprobar el motor» (sonda). */
+    val probe: String? = null,
 ) {
     // Se calculan una sola vez por estado (antes se repetían en cada redibujado, lento con cientos de extensiones).
     private val installedByPkg by lazy { installed.associateBy { it.pkg } }
@@ -141,6 +156,9 @@ data class ExtensionsUiState(
 }
 
 private data class LocalState(
+    val checking: Set<String> = emptySet(),
+    val probing: Boolean = false,
+    val probe: String? = null,
     val installing: Map<String, Float> = emptyMap(),
     val showAdult: Boolean = false,
     val onlyFavorites: Boolean = false,
@@ -153,8 +171,12 @@ private data class LocalState(
 class ExtensionsViewModel(
     private val manager: ExtensionManager,
     private val settings: SettingsRepository,
+    private val catalog: ExtensionCatalog? = null,
+    private val probe: (suspend () -> String)? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LocalState())
+
+    private val status = combine(manager.health.records, SafeMode.active) { health, safe -> health to safe }
 
     val state: StateFlow<ExtensionsUiState> =
         combine(manager.repos, manager.installed, manager.variants, ContentPrefs.adult, local) { repos, installed, variants, adult, l ->
@@ -169,8 +191,47 @@ class ExtensionsViewModel(
                 filter = l.filter,
                 message = l.message,
                 addingRepo = l.addingRepo,
+                checking = l.checking,
+                probing = l.probing,
+                probe = l.probe,
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
+        }.combine(status) { ui, (health, safe) -> ui.copy(health = health, safeMode = safe) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
+
+    /** Vuelve a comprobar una extensión (quita el bloqueo o la pausa del modo seguro y la prueba). */
+    fun recheck(pkg: String) {
+        local.update { it.copy(checking = it.checking + pkg) }
+        viewModelScope.launch {
+            val record = catalog?.check(pkg) ?: run {
+                manager.recheck(pkg)
+                manager.health.record(pkg)
+            }
+            local.update { it.copy(checking = it.checking - pkg) }
+            val name = manager.installed.value.firstOrNull { it.pkg == pkg }?.name ?: pkg
+            say("$name: ${(record?.state ?: ExtState.UNCHECKED).label.lowercase()}")
+        }
+    }
+
+    fun report(pkg: String): String {
+        val ext = manager.installed.value.firstOrNull { it.pkg == pkg }
+        return manager.health.report(pkg, ext?.sources?.map { it.id }.orEmpty())
+    }
+
+    fun exitSafeMode() {
+        viewModelScope.launch { manager.exitSafeMode() }
+    }
+
+    /** Prueba el motor de extensiones con la sonda incluida en la app. */
+    fun runProbe() {
+        val run = probe ?: return
+        local.update { it.copy(probing = true, probe = null) }
+        viewModelScope.launch {
+            val result = runCatching { run() }.getOrElse { "SONDA: FALLO\nNo se pudo ejecutar: $it" }
+            local.update { it.copy(probing = false, probe = result) }
+        }
+    }
+
+    fun closeProbe() = local.update { it.copy(probe = null) }
 
     init {
         // Al entrar se mira si hay versiones nuevas.
@@ -342,6 +403,9 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            if (state.safeMode) {
+                item(key = "safeMode") { SafeModeCard(onExit = viewModel::exitSafeMode) }
+            }
             if (state.repos.isNotEmpty()) {
                 item(key = "reposTitle") { SectionTitle("Repositorios") }
                 items(state.repos, key = { "r-" + it.url }) { repo ->
@@ -416,15 +480,22 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                         }
                     }
                 }
+                item(key = "engine") { EngineRow(probing = state.probing, onCheck = viewModel::runProbe) }
                 items(state.installed, key = { "i-" + it.pkg }) { ext ->
                     val update = state.updates.firstOrNull { it.pkg == ext.pkg }
+                    val context = LocalContext.current
                     InstalledRow(
                         ext = ext,
                         update = update,
                         progress = state.installing[ext.pkg],
+                        health = ExtensionHealth.display(ext, state.health[ext.pkg], state.safeMode),
+                        record = state.health[ext.pkg],
+                        checking = ext.pkg in state.checking,
                         onToggle = { viewModel.setEnabled(ext.pkg, it) },
                         onUpdate = { update?.let(viewModel::install) },
                         onUninstall = { viewModel.uninstall(ext.pkg) },
+                        onRecheck = { viewModel.recheck(ext.pkg) },
+                        onCopyReport = { copyText(context, "Estado de ${ext.name}", viewModel.report(ext.pkg)) },
                     )
                 }
             }
@@ -560,6 +631,33 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                 }) { Text("Desinstalar todas") }
             },
             dismissButton = { TextButton(onClick = { confirmUninstallAll = false }) { Text("Cancelar") } },
+        )
+    }
+
+    state.probe?.let { result ->
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = viewModel::closeProbe,
+            title = { Text("Motor de extensiones") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Una extensión de prueba incluida en Shiori usa cada biblioteca que comparten las extensiones y " +
+                            "provoca a propósito un fallo de compatibilidad para ver que Shiori lo contiene.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(result, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    copyText(context, "Motor de extensiones", result)
+                    viewModel.closeProbe()
+                }) { Text("Copiar") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::closeProbe) { Text("Cerrar") } },
         )
     }
 
@@ -705,9 +803,14 @@ private fun InstalledRow(
     ext: InstalledExtension,
     update: AvailableExtension?,
     progress: Float?,
+    health: ExtState,
+    record: ExtHealthRecord?,
+    checking: Boolean,
     onToggle: (Boolean) -> Unit,
     onUpdate: () -> Unit,
     onUninstall: () -> Unit,
+    onRecheck: () -> Unit,
+    onCopyReport: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column {
@@ -728,6 +831,7 @@ private fun InstalledRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                HealthLine(health, record, checking)
             }
             when {
                 progress != null -> CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp))
@@ -737,6 +841,23 @@ private fun InstalledRow(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Opciones") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (health == ExtState.SAFE_MODE) "Reactivar" else "Volver a comprobar") },
+                        enabled = !checking && ext.enabled,
+                        onClick = {
+                            menu = false
+                            onRecheck()
+                        },
+                    )
+                    if (record != null) {
+                        DropdownMenuItem(
+                            text = { Text("Copiar informe") },
+                            onClick = {
+                                menu = false
+                                onCopyReport()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Desinstalar") },
                         leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
@@ -749,6 +870,70 @@ private fun InstalledRow(
             }
         }
     }
+}
+
+/** Estado de la extensión bajo su nombre (solo si no está "operativa" o "sin comprobar"). */
+@Composable
+private fun HealthLine(state: ExtState, record: ExtHealthRecord?, checking: Boolean) {
+    if (checking) {
+        Text("Comprobando…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        return
+    }
+    if (state == ExtState.OK || state == ExtState.UNCHECKED || state == ExtState.USER_DISABLED) return
+    val reason = when (state) {
+        ExtState.BINARY -> "se desactivó sola; se volverá a probar si se actualiza ella o Shiori"
+        ExtState.SAFE_MODE -> "no se ejecuta hasta que la reactives"
+        ExtState.SUSPENDED -> "no se usa en las búsquedas en todas las fuentes durante un rato"
+        else -> record?.operation?.let { "al ${it.label}" }
+    }
+    Text(
+        state.label + (reason?.let { " · $it" } ?: ""),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (state.problem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun SafeModeCard(onExit: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Modo seguro", style = MaterialTheme.typography.titleMedium)
+            Text(
+                (SafeMode.reason ?: "Shiori se cerró varias veces seguidas.") +
+                    " Las extensiones están en pausa: reactívalas de una en una (menú ⋮ de cada una) para dar con la que " +
+                    "falla, o sal del modo seguro. Tu biblioteca, progreso, descargas y MyAnimeList no se han tocado.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onExit) { Text("Salir del modo seguro") }
+        }
+    }
+}
+
+@Composable
+private fun EngineRow(probing: Boolean, onCheck: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text("Motor de extensiones", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Comprueba que esta versión de Shiori es compatible con las extensiones",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (probing) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        } else {
+            OutlinedButton(onClick = onCheck) { Text("Comprobar") }
+        }
+    }
+}
+
+private fun copyText(context: android.content.Context, label: String, text: String) {
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+    android.widget.Toast.makeText(context, "Copiado", android.widget.Toast.LENGTH_SHORT).show()
 }
 
 @Composable

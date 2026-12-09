@@ -18,7 +18,9 @@ import com.mangamanhwa.app.data.backup.BackupManager
 import com.mangamanhwa.app.data.download.DownloadManager
 import com.mangamanhwa.app.data.download.DownloadedPageFetcher
 import com.mangamanhwa.app.data.extensions.ExtensionCatalog
+import com.mangamanhwa.app.data.extensions.ExtOp
 import com.mangamanhwa.app.data.extensions.ExtensionHost
+import com.mangamanhwa.app.data.extensions.SafeMode
 import com.mangamanhwa.app.data.extensions.ExtensionImageFetcher
 import com.mangamanhwa.app.data.extensions.ExtensionManager
 import com.mangamanhwa.app.data.extensions.ExtensionRepoClient
@@ -97,10 +99,20 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        SafeMode.init(this)
         CrashReporter.install(this)
         // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.
         ExtensionHost.init(this)
         container = AppContainer(this)
+        // Tras varios cierres seguidos, se arranca sin ejecutar extensiones (ver SafeMode).
+        SafeMode.evaluateAtStart()
+        val manager = container.extensionManager
+        CrashReporter.extensions = object : CrashReporter.ExtensionHooks {
+            override fun ownerOf(error: Throwable): String? = manager.ownerOf(error)
+            override fun record(pkg: String, error: Throwable, sync: Boolean) {
+                manager.contain(null, ExtOp.BACKGROUND, error, pkg = pkg, sync = sync)
+            }
+        }
         // El filtro +18 se aplica en toda la app (búsquedas, extensiones, géneros).
         ProcessScope.launch {
             container.settings.settings.collect {

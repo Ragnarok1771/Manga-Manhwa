@@ -94,9 +94,11 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     fun cached(id: String): Manga? = mangaCache[id]
 
     /** Fuentes en español de las extensiones activadas (si dos se llaman igual, se añade el idioma). */
-    val sources: Flow<List<SourceInfo>> = combine(manager.installed, manager.variants, manager.repos, ContentPrefs.adult) { list, _, _, adult ->
-        // Las extensiones +18 solo aparecen si el usuario confirmó su edad.
-        val all = list.filter { it.enabled && (adult || !manager.isAdult(it.pkg)) }
+    val sources: Flow<List<SourceInfo>> = combine(
+        manager.installed, manager.variants, manager.repos, ContentPrefs.adult, manager.health.records,
+    ) { list, _, _, adult, _ ->
+        // Las extensiones +18 solo aparecen si el usuario confirmó su edad; las incompatibles, nunca.
+        val all = list.filter { manager.usable(it) && (adult || !manager.isAdult(it.pkg)) }
             .flatMap { ext -> ext.sources.map { it to manager.isAdult(ext.pkg) } }
             .filter { (src, _) -> manager.allowsLang(src.lang) }
         val repeated = all.groupingBy { it.first.name }.eachCount().filterValues { it > 1 }.keys
@@ -123,19 +125,56 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     }
 
     /** Filtros propios de la fuente (géneros, estado, orden...), con sus valores por defecto. */
-    suspend fun filters(sourceId: Long): FilterList =
-        runCatching { source(sourceId).getFilterList() }.getOrDefault(FilterList())
+    suspend fun filters(sourceId: Long): FilterList = try {
+        val src = source(sourceId)
+        guarded(sourceId, ExtOp.FILTERS, "La fuente no pudo leer sus filtros") { src.getFilterList() }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: IOException) {
+        FilterList()
+    }
+
+    /** Suspendida por fallos temporales seguidos (no se usa en las búsquedas en muchas fuentes). */
+    fun isSuspended(sourceId: Long): Boolean = manager.isSuspended(sourceId)
+
+    /** Anota que la fuente no respondió a tiempo (medido fuera de ella). */
+    fun timedOut(sourceId: Long, op: ExtOp, millis: Long) {
+        manager.identityOf(sourceId)?.let { manager.health.timeout(it, sourceId, op, millis) }
+    }
+
+    /**
+     * Comprobación ligera pedida por el usuario: carga la primera página de populares de cada fuente de la
+     * extensión. Devuelve el estado que queda anotado.
+     */
+    suspend fun check(pkg: String): ExtHealthRecord? {
+        manager.recheck(pkg)
+        val ext = manager.installed.value.firstOrNull { it.pkg == pkg } ?: return manager.health.record(pkg)
+        val first = ext.sources.firstOrNull() ?: return manager.health.record(pkg)
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(CHECK_MS) { popular(first.id, 1) }
+                ?: timedOut(first.id, ExtOp.CHECK, CHECK_MS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            // Ya quedó anotado.
+        }
+        return manager.health.record(pkg)
+    }
 
     private suspend fun browse(sourceId: Long, call: suspend (CatalogueSource) -> MangasPage): ExtPage {
         val src = source(sourceId)
         // Como mucho [MAX_PARALLEL] listados a la vez en toda la app (cada uno puede ocupar varios MB).
-        val result = browseGate.withPermit {
-            friendly("La fuente no pudo cargar la lista") { withContext(Dispatchers.IO) { call(src) } }
+        // Lo que devuelve la extensión también se lee dentro de guarded: sus objetos pueden fallar al leerlos.
+        val (items, hasNext) = browseGate.withPermit {
+            guarded(sourceId, ExtOp.BROWSE, "La fuente no pudo cargar la lista") {
+                withContext(Dispatchers.IO) {
+                    val result = call(src)
+                    result.mangas.mapNotNull { m -> attempt { m.toManga(src) } }.distinctBy { it.id } to result.hasNextPage
+                }
+            }
         }
-        val items = result.mangas.mapNotNull { m -> runCatching { m.toManga(src) }.getOrNull() }
-            .distinctBy { it.id }
         items.forEach { m -> mangaCache.merge(m.id, m) { old, new -> if (old.description.isNotEmpty()) old else new } }
-        return ExtPage(items, result.hasNextPage)
+        return ExtPage(items, hasNext)
     }
 
     /** Ficha completa de la obra. [hint]: lo que ya se sabe de ella (título y portada de la biblioteca). */
@@ -144,13 +183,12 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         val (sourceId, url) = ExtIds.parse(id) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[id] ?: hint
-        val update = friendly("La fuente no pudo leer la ficha de esta obra") {
+        val fresh = guarded(sourceId, ExtOp.DETAILS, "La fuente no pudo leer la ficha de esta obra") {
             withContext(Dispatchers.IO) {
-                src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+                val update = src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = true, fetchChapters = false)
+                attempt { update.manga.toManga(src, fallbackUrl = url, fallback = known) }
             }
-        }
-        val fresh = runCatching { update.manga.toManga(src, fallbackUrl = url, fallback = known) }.getOrNull()
-            ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
+        } ?: known ?: throw IOException("La fuente no devolvió datos de la obra.")
         // El identificador no cambia aunque la fuente devuelva otra dirección.
         val manga = fresh.copy(id = id)
         mangaCache[id] = manga
@@ -165,15 +203,17 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         val (sourceId, url) = ExtIds.parse(mangaId) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[mangaId]
-        val update = friendly(
+        return guarded(
+            sourceId,
+            ExtOp.CHAPTERS,
             "La fuente no pudo leer los capítulos de esta obra (puede ser una novela o que la web haya cambiado)",
         ) {
             withContext(Dispatchers.IO) {
-                src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
+                val update = src.getMangaUpdate(known.toSManga(url), emptyList(), fetchDetails = false, fetchChapters = true)
+                val language = if (src.lang.lowercase() == "es") "es" else "es-la"
+                ChapterReport.of(update.chapters, src.id, mangaId, language, known?.title)
             }
         }
-        val language = if (src.lang.lowercase() == "es") "es" else "es-la"
-        return ChapterReport.of(update.chapters, src.id, mangaId, language, known?.title)
     }
 
     /** Versión de la extensión de la fuente [sourceId] (para el diagnóstico). */
@@ -186,7 +226,12 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
     suspend fun searchReport(sourceId: Long, query: String, timeoutMs: Long = 15_000): Result<List<Manga>> =
         try {
             val page = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { search(sourceId, query, 1) }
-            if (page == null) Result.failure(IOException("no respondió en ${timeoutMs / 1000} s")) else Result.success(page.items)
+            if (page == null) {
+                timedOut(sourceId, ExtOp.SEARCH, timeoutMs)
+                Result.failure(IOException("no respondió en ${timeoutMs / 1000} s"))
+            } else {
+                Result.success(page.items)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -200,7 +245,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
             this.url = url
             name = ""
         }
-        val pages = friendly("La fuente no pudo cargar las páginas de este capítulo") {
+        val pages = guarded(sourceId, ExtOp.PAGES, "La fuente no pudo cargar las páginas de este capítulo") {
             withContext(Dispatchers.IO) { src.getPageList(chapter) }
         }
         if (pages.isEmpty()) throw IOException("Este capítulo no tiene páginas en la fuente.")
@@ -215,9 +260,67 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         s.initialized = false
     }
 
+    /**
+     * Frontera con el código de una extensión: lo que lance se queda en esta fuente.
+     * - Cancelación: se deja pasar (las corrutinas deben poder cancelarse).
+     * - LinkageError (clases o métodos que no encajan, error al iniciar una clase, biblioteca nativa que
+     *   falta): incompatibilidad binaria; la extensión se desactiva sola y se avisa.
+     * - StackOverflowError (p. ej. una expresión regular de la web): fallo de la fuente.
+     * - OutOfMemoryError: solo aquí, donde suele ser una respuesta enorme de la web, se convierte en un
+     *   error de la fuente; en el resto de la app no se toca (puede no ser recuperable).
+     * - Excepciones: se anotan (conexión, tiempo, búsqueda, capítulos...) y se explican en español.
+     * Cualquier otro error grave de la máquina virtual no se captura.
+     */
+    internal suspend fun <T> guarded(sourceId: Long, op: ExtOp, what: String, block: suspend () -> T): T {
+        val result = try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: LinkageError) {
+            manager.contain(sourceId, op, e)
+            throw incompatibleMessage(what).apply { initCause(e) }
+        } catch (e: StackOverflowError) {
+            manager.contain(sourceId, op, e)
+            throw IOException("$what: la extensión falló (error interno).", e)
+        } catch (e: OutOfMemoryError) {
+            // Solo se sigue si, soltada la respuesta enorme, queda memoria de verdad; si no, la app no está
+            // en condiciones de seguir y el error se deja pasar.
+            if (!heapHasRoom()) throw e
+            manager.contain(sourceId, op, e)
+            throw IOException("$what: la respuesta era demasiado grande.", e)
+        } catch (e: Exception) {
+            // Una imagen que falla (portada borrada, 404...) no dice nada de la extensión: solo se anota si
+            // es una incompatibilidad.
+            val binary = ExtensionHealth.classify(op, e) == ExtState.BINARY
+            if (op != ExtOp.IMAGE || binary) manager.contain(sourceId, op, e)
+            if (binary) throw incompatibleMessage(what).apply { initCause(e) }
+            throw friendlyError(what, e)
+        }
+        if (op != ExtOp.IMAGE) manager.succeeded(sourceId)
+        return result
+    }
+
+    /** Si queda al menos una cuarta parte de la memoria de la app (las pruebas lo cambian). */
+    internal var heapHasRoom: () -> Boolean = {
+        val rt = Runtime.getRuntime()
+        rt.maxMemory() - (rt.totalMemory() - rt.freeMemory()) > rt.maxMemory() / 4
+    }
+
     private companion object {
         const val MAX_PARALLEL = 8
+        const val CHECK_MS = 20_000L
     }
+}
+
+/**
+ * Para leer datos que entrega una extensión (un campo sin rellenar lanza una excepción): da null ante una
+ * excepción normal. A diferencia de runCatching, no se traga los errores graves (un LinkageError sube
+ * hasta [ExtensionCatalog.guarded] y desactiva la extensión; un OutOfMemoryError sigue su curso).
+ */
+internal inline fun <T> attempt(block: () -> T): T? = try {
+    block()
+} catch (e: Exception) {
+    null
 }
 
 private val HTTP_CODE = Regex("""(?i)\bHTTP error (\d{3})""")
@@ -226,16 +329,6 @@ private val HTTP_CODE = Regex("""(?i)\bHTTP error (\d{3})""")
  * Las extensiones lanzan errores técnicos ("No element of the collection...", "HTTP error 403"...).
  * Aquí se cambian por un mensaje en español que se entiende; los de red se dejan pasar tal cual.
  */
-internal suspend fun <T> friendly(what: String, block: suspend () -> T): T = try {
-    block()
-} catch (e: kotlinx.coroutines.CancellationException) {
-    throw e
-} catch (e: OutOfMemoryError) {
-    throw IOException("$what: la respuesta era demasiado grande.", e)
-} catch (e: Exception) {
-    throw friendlyError(what, e)
-}
-
 internal fun friendlyError(what: String, e: Throwable): IOException {
     val code = HTTP_CODE.find(e.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
     return when {
@@ -255,9 +348,9 @@ internal fun friendlyError(what: String, e: Throwable): IOException {
 
 // ---- Conversión de modelos de Mihon a los de Shiori ----
 
-private fun SManga.safeTitle(): String? = runCatching { title }.getOrNull()?.takeIf { it.isNotBlank() }
+private fun SManga.safeTitle(): String? = attempt { title }?.takeIf { it.isNotBlank() }
 
-private fun SManga.safeUrl(): String? = runCatching { url }.getOrNull()?.takeIf { it.isNotBlank() }
+private fun SManga.safeUrl(): String? = attempt { url }?.takeIf { it.isNotBlank() }
 
 internal fun SManga.toManga(
     source: CatalogueSource,
@@ -346,7 +439,7 @@ internal fun chapterNumberOf(name: String, mangaTitle: String? = null): Double? 
 }
 
 internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: String, mangaTitle: String? = null): Chapter {
-    val rawName = runCatching { name }.getOrNull().orEmpty().trim()
+    val rawName = attempt { name }.orEmpty().trim()
     // Float → Double sin arrastrar el error de redondeo (12.1f sería 12.100000381469727).
     val number = chapter_number.takeIf { it >= 0f }?.toString()?.toDoubleOrNull()
         ?: chapterNumberOf(rawName, mangaTitle)
@@ -389,10 +482,10 @@ data class ChapterReport(
 
     companion object {
         fun of(list: List<SChapter>, sourceId: Long, mangaId: String, language: String, mangaTitle: String?): ChapterReport {
-            val mapped = list.map { c -> runCatching { c.toChapter(sourceId, mangaId, language, mangaTitle) }.getOrNull() }
+            val mapped = list.map { c -> attempt { c.toChapter(sourceId, mangaId, language, mangaTitle) } }
             val ok = mapped.filterNotNull()
             val unique = ok.distinctBy { it.id }
-            val names = list.mapNotNull { runCatching { it.name }.getOrNull() }
+            val names = list.mapNotNull { attempt { it.name } }
             return ChapterReport(
                 raw = list.size,
                 chapters = unique,

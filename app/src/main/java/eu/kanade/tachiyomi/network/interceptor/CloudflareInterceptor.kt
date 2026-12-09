@@ -156,7 +156,9 @@ class CloudflareInterceptor(
                 }
             }
 
-            if (useIsolatedWorld) {
+            // Shiori: la comprobación de la función se repite aquí (además de useIsolatedWorld) para que Android
+            // Lint vea que cada llamada a WebViewCompat está protegida.
+            if (useIsolatedWorld && WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
                 // An isolated world keeps the bridge out of the page's reach
                 val world = WebViewCompat.getExecutionWorld(webview, "mihon")
                 val origins = setOf(originalRequest.url.origin())
@@ -239,7 +241,7 @@ class CloudflareInterceptor(
 
             webview?.run {
                 if (!isRenderProcessGone) {
-                    if (useIsolatedWorld) {
+                    if (useIsolatedWorld && WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
                         WebViewCompat.removeWebMessageListener(
                             this,
                             WebViewCompat.getExecutionWorld(this, "mihon"),

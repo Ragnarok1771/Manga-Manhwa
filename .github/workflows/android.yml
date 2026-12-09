@@ -61,6 +61,15 @@ jobs:
             echo "::warning title=Sin firma::Faltan los secretos de firma: APK de prueba."
           fi
 
+      - name: Informe de la API compartida con las extensiones
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-extensiones-v${{ env.VERSION_NAME }}
+          path: app/build/reports/api-extensiones/informe.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Nombrar APK
         run: cp app/build/outputs/apk/release/app-release.apk "Shiori-v$VERSION_NAME.apk"
 
@@ -82,3 +91,45 @@ jobs:
 
       # Durante las pruebas de migración no se borra ninguna versión anterior (se revisan a mano
       # más adelante con Actions → "Limpiar versiones").
+
+  # Prueba instrumentada: el APK release (con R8) en un emulador Android ejecuta la sonda de
+  # extensiones. No bloquea la publicación (va después), pero marca la compilación si falla.
+  sonda:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Shiori-v${{ env.VERSION_NAME }}
+
+      - name: Activar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Sonda en el emulador (Android 14)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: .github/scripts/sonda-emulador.sh "Shiori-v${{ env.VERSION_NAME }}.apk"
+
+      - name: Guardar resultado
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sonda-v${{ env.VERSION_NAME }}
+          path: |
+            sonda.txt
+            cierre.txt
+          if-no-files-found: ignore
+          retention-days: 30

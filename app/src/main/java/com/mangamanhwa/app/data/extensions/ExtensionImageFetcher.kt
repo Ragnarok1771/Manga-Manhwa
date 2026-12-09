@@ -77,7 +77,11 @@ suspend fun ExtensionCatalog.imageBytes(data: String): ByteArray {
     val sourceId = uri.pathSegments.firstOrNull()?.toLongOrNull() ?: throw IOException("Imagen no válida")
     val source = source(sourceId) as? HttpSource
         ?: throw IOException("La fuente de esta imagen no está disponible")
-    return withContext(Dispatchers.IO) {
+    return guarded(sourceId, ExtOp.IMAGE, "La fuente no pudo cargar la imagen") { imageResponse(source, uri) }
+}
+
+private suspend fun imageResponse(source: HttpSource, uri: android.net.Uri): ByteArray =
+    withContext(Dispatchers.IO) {
         val response = when (uri.authority) {
             "page" -> {
                 val page = Page(
@@ -95,4 +99,3 @@ suspend fun ExtensionCatalog.imageBytes(data: String): ByteArray {
         }
         response.use { it.body.bytes() }
     }
-}

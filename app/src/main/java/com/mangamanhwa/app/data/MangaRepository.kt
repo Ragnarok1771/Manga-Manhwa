@@ -585,7 +585,8 @@ class MangaRepository(
 
     /** Fuentes de las extensiones, primero las que más se usan en la biblioteca. */
     suspend fun extensionSourcesByUse(): List<com.mangamanhwa.app.data.extensions.SourceInfo> {
-        val all = extensions.sources.first().filter { !it.adult || ContentPrefs.adult.value }
+        // Las suspendidas por fallos temporales seguidos no se consultan en búsquedas en muchas fuentes.
+        val all = extensions.sources.first().filter { (!it.adult || ContentPrefs.adult.value) && !extensions.isSuspended(it.id) }
         val use = db.libraryDao().getAll().mapNotNull { e -> e.sourceId?.let { ExtIds.sourceId(it) } }.groupingBy { it }.eachCount()
         return all.sortedByDescending { use[it.id] ?: 0 }
     }
@@ -604,15 +605,19 @@ class MangaRepository(
         sources.map { src ->
             async {
                 src to gate.withPermit {
-                    kotlinx.coroutines.withTimeoutOrNull(perSourceMs) {
+                    var timedOut = true
+                    val items = kotlinx.coroutines.withTimeoutOrNull(perSourceMs) {
                         try {
                             extensions.search(src.id, query, 1).items
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (_: Exception) {
                             null
-                        }
+                        }.also { timedOut = false }
                     }
+                    // El fallo ya lo anotó la extensión; el tiempo agotado se anota aquí.
+                    if (timedOut) extensions.timedOut(src.id, com.mangamanhwa.app.data.extensions.ExtOp.SEARCH, perSourceMs)
+                    items
                 }
             }
         }.awaitAll()
@@ -642,7 +647,7 @@ class MangaRepository(
         if (old.sourceId == to.id) return true
         // Volúmenes de los capítulos en la fuente anterior (si se pueden leer), para no confundir capítulos.
         val oldVolumes = old.sourceId?.let { src ->
-            runCatching { chapters(src) }.getOrNull()?.associate { it.id to it.volume }
+            runCatching { chapters(src) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()?.associate { it.id to it.volume }
         }.orEmpty()
         val owner = works.workIdOf(to.id)
         if (owner != null && owner != workId) {
@@ -672,7 +677,7 @@ class MangaRepository(
         works.updateInfo(workId, to.title, to.coverUrl, to.originalLanguage)
         val done = db.progressDao().completedFor(workId)
         if (done.isNotEmpty()) {
-            val list = runCatching { chapters(to.id) }.getOrNull().orEmpty()
+            val list = runCatching { chapters(to.id) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull().orEmpty()
             val targets = ChapterMatch.sameChapters(done, list, oldVolumes)
             if (targets.isNotEmpty()) setChaptersRead(targets, read = true, notify = false)
         }

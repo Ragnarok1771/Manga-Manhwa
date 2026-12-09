@@ -17,6 +17,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.flow.first
+import com.mangamanhwa.app.data.extensions.SafeMode
+import com.mangamanhwa.app.data.extensions.EngineProbe
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
@@ -138,11 +143,31 @@ class MainActivity : ComponentActivity() {
             MangaTheme(colors) { App() }
         }
         handleLink(intent)
+        runProbeIfAsked(intent)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         handleLink(intent)
+        runProbeIfAsked(intent)
+    }
+
+    /**
+     * Prueba automática del motor de extensiones (la usa la CI en un emulador con el APK release):
+     * `am start ... --ez shiori.sonda true`. El resultado va al registro del sistema (etiqueta ShioriSonda).
+     */
+    private fun runProbeIfAsked(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_PROBE, false) != true) return
+        intent.removeExtra(EXTRA_PROBE)
+        val container = appContainer
+        ProcessScope.launch {
+            container.extensionManager.ready.first { it }
+            EngineProbe(applicationContext, container.extensionCatalog).run()
+        }
+    }
+
+    private companion object {
+        const val EXTRA_PROBE = "shiori.sonda"
     }
 
     /** "shiori://mal-callback?…": MyAnimeList vuelve tras aceptar (o rechazar) la conexión. */
@@ -187,6 +212,7 @@ private fun App() {
     UpdateDialog(updateViewModel, context)
     BackupStatusDialog(container.backupManager)
     CrashDialog()
+    SafeModeDialog(onOpenExtensions = { navController.navigate(ExtensionsRoute) })
 
     Scaffold(
         topBar = {
@@ -238,7 +264,11 @@ private fun App() {
             }
             composable<ExtensionsRoute> {
                 ExtensionsScreen(
-                    viewModel = viewModel { ExtensionsViewModel(container.extensionManager, container.settings) },
+                    viewModel = viewModel {
+                        ExtensionsViewModel(container.extensionManager, container.settings, container.extensionCatalog) {
+                            EngineProbe(context.applicationContext, container.extensionCatalog).run()
+                        }
+                    },
                     backupManager = container.backupManager,
                     onBack = { navController.popBackStack() },
                 )
@@ -343,6 +373,53 @@ private fun CrashDialog() {
             }) { Text("Copiar informe") }
         },
         dismissButton = { TextButton(onClick = close) { Text("Cerrar") } },
+    )
+}
+
+/** Al arrancar en modo seguro (tras varios cierres seguidos) se explica qué pasa y qué se puede hacer. */
+@Composable
+private fun SafeModeDialog(onOpenExtensions: () -> Unit) {
+    val active by SafeMode.active.collectAsStateWithLifecycle()
+    var seen by rememberSaveable { mutableStateOf(false) }
+    if (!active || seen) return
+    val container = LocalContext.current.appContainer
+    val scope = rememberCoroutineScope()
+    val suspects = SafeMode.suspects.mapNotNull { pkg -> container.extensionManager.installed.value.firstOrNull { it.pkg == pkg }?.name ?: pkg }
+    AlertDialog(
+        onDismissRequest = { seen = true },
+        title = { Text("Modo seguro") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    (SafeMode.reason ?: "Shiori se cerró varias veces seguidas.") +
+                        " Esta vez se ha abierto sin ejecutar ninguna extensión. Tu biblioteca, el progreso, las " +
+                        "descargas, los ajustes y MyAnimeList están intactos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (suspects.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Posible causa: ${suspects.joinToString()}", style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "En Extensiones puedes reactivarlas de una en una para dar con la que falla, o salir del modo seguro.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                seen = true
+                onOpenExtensions()
+            }) { Text("Ver extensiones") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                seen = true
+                scope.launch { container.extensionManager.exitSafeMode() }
+            }) { Text("Salir del modo seguro") }
+        },
     )
 }
 

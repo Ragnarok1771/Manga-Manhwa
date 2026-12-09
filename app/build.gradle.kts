@@ -1,3 +1,6 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -138,4 +141,105 @@ tasks.withType<Test>().configureEach {
     System.getProperty("quick")?.let { systemProperty("quick", it) }
     maxHeapSize = "3g"
     testLogging { showStandardStreams = true }
+}
+
+// ---- API compartida con las extensiones ----
+// Compara el APK release (después de R8) con las bibliotecas originales: si R8 quitara o sellara
+// algo que una extensión hereda o llama, la extensión fallaría al cargarse en el móvil (LinkageError).
+// Se ejecuta en cada compilación release y la hace fallar si encuentra diferencias.
+val abiLibs = provider {
+    configurations.getByName("releaseRuntimeClasspath").incoming.artifactView {
+        attributes { attribute(Attribute.of("artifactType", String::class.java), "android-classes-jar") }
+    }.files
+}
+val abiCheck = tasks.register<Exec>("comprobarApiExtensiones") {
+    group = "verification"
+    description = "Comprueba que R8 no cambió la API que usan las extensiones."
+    notCompatibleWithConfigurationCache("Lee el classpath de release al ejecutarse.")
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    val classes = layout.buildDirectory.dir("intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes")
+    val list = layout.buildDirectory.file("reports/api-extensiones/bibliotecas.txt")
+    val report = layout.buildDirectory.file("reports/api-extensiones/informe.txt")
+    val script = rootProject.file("scripts/abi_extensiones.py")
+    inputs.files(abiLibs)
+    inputs.file(apk)
+    inputs.file(script)
+    outputs.file(report)
+    doFirst {
+        list.get().asFile.apply { parentFile.mkdirs() }.writeText(abiLibs.get().files.joinToString("\n"))
+    }
+    commandLine(
+        "python3", script.absolutePath,
+        "--apk", apk.get().asFile.absolutePath,
+        "--classes", classes.get().asFile.absolutePath,
+        "--libs", list.get().asFile.absolutePath,
+        "--report", report.get().asFile.absolutePath,
+    )
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(abiCheck) }
+
+// ---- Sonda: extensión de prueba controlada ----
+// Código Java en src/sonda que hereda y usa la API compartida igual que una extensión. Se compila contra
+// las bibliotecas originales, se convierte a DEX con d8 y va en los assets (sonda/sonda.jar). La app la
+// carga con el cargador de las extensiones desde Ajustes > Extensiones > «Comprobar el motor» (y la CI,
+// en un emulador, con el APK release). src/sonda/ausente se compila pero no entra en la sonda, para
+// provocar un NoClassDefFoundError controlado.
+val sondaBoot = androidComponents.sdkComponents.bootClasspath
+// d8 de las build-tools de la compilación; si esa versión no está instalada, la más nueva que haya.
+val sondaD8 = androidComponents.sdkComponents.sdkDirectory.map { sdk ->
+    val exact = sdk.dir("build-tools/${android.buildToolsVersion}").file("d8").asFile
+    if (exact.exists()) {
+        exact.absolutePath
+    } else {
+        sdk.dir("build-tools").asFile.listFiles().orEmpty().map { File(it, "d8") }.filter { it.exists() }
+            .maxWithOrNull(compareBy<File> { f -> f.parentFile.name.split('.', '-').map { it.toIntOrNull() ?: 0 }.let { it + List(4) { 0 } }.take(4).fold(0L) { acc, n -> acc * 1000 + n } })?.absolutePath ?: exact.absolutePath
+    }
+}
+val compilarSonda = tasks.register<JavaCompile>("compilarSonda") {
+    source = fileTree("src/sonda/java") + fileTree("src/sonda/ausente")
+    classpath = files(sondaBoot) + files(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) + files(abiLibs)
+    destinationDirectory.set(layout.buildDirectory.dir("sonda/clases"))
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+    options.encoding = "UTF-8"
+    dependsOn("compileDebugKotlin")
+    notCompatibleWithConfigurationCache("Usa el classpath de release al ejecutarse.")
+}
+
+abstract class DexSonda : DefaultTask() {
+    @get:InputFiles abstract val clases: ConfigurableFileCollection
+    @get:InputFiles abstract val bibliotecas: ConfigurableFileCollection
+    @get:InputFiles abstract val android: ConfigurableFileCollection
+    @get:Input abstract val d8: Property<String>
+    @get:OutputDirectory abstract val salida: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun dex() {
+        val dir = salida.get().asFile.resolve("sonda").apply { deleteRecursively(); mkdirs() }
+        val classFiles = clases.asFileTree.matching { exclude("shiori/sonda/ausente/**") }.files.map { it.absolutePath }
+        val args = mutableListOf(d8.get(), "--release", "--min-api", "26", "--output", dir.resolve("sonda.jar").absolutePath)
+        android.files.forEach { args += listOf("--lib", it.absolutePath) }
+        bibliotecas.files.forEach { args += listOf("--classpath", it.absolutePath) }
+        args += classFiles
+        exec.exec { commandLine(args) }
+    }
+}
+
+val dexSonda = tasks.register<DexSonda>("dexSonda") {
+    clases.from(compilarSonda.flatMap { it.destinationDirectory })
+    bibliotecas.from(abiLibs)
+    android.from(sondaBoot)
+    d8.set(sondaD8)
+    salida.set(layout.buildDirectory.dir("generated/sonda"))
+    notCompatibleWithConfigurationCache("Usa el classpath de release al ejecutarse.")
+}
+
+// Las pruebas en el ordenador ejecutan también la sonda (contra las bibliotecas sin reducir).
+android.sourceSets.getByName("test").java.srcDirs("src/sonda/java", "src/sonda/ausente")
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(dexSonda, DexSonda::salida)
+    }
 }

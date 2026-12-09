@@ -53,7 +53,7 @@ Requiere JDK 21 y el SDK de Android (plataforma 37.1).
 
 GitHub Actions compila en cada push. En `main`, si están configurados los secretos de firma
 (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`),
-publica una Release `v1.0.<n>` con el APK y borra las antiguas: solo se guardan las 3 últimas, y nunca una anterior a la v1.0.39 (su botón de actualizar cerraba la app).
+publica una Release `v1.0.<n>` con el APK (las antiguas se borran a mano con Actions → «Limpiar versiones»). Después, otro trabajo instala ese APK en un emulador Android y ejecuta la extensión de prueba («sonda»).
 Con el secreto `MAL_CLIENT_ID` (Client ID de una app registrada en MyAnimeList, tipo "Android",
 con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList; sin él, Ajustes lo indica.
 
@@ -72,10 +72,25 @@ con redirección `shiori://mal-callback`) se activa la conexión con MyAnimeList
   llave que publica el repositorio. Se pueden actualizar, desactivar o desinstalar una a una.
 - Sus obras aparecen en **Explorar** (selector de fuente; "Todas las fuentes" busca a la vez en
   MangaDex y en las extensiones y junta las obras repetidas).
+- **Estabilidad** (desde la v1.0.53): una extensión que no encaja con esta versión de Shiori no cierra
+  la app. Su fallo se anota y se ve en Extensiones con el motivo (operativa, sin comprobar, error de
+  conexión, tiempo agotado, error de búsqueda o de capítulos, incompatibilidad, error de
+  inicialización, suspendida, desactivada por ti); solo una incompatibilidad confirmada la desactiva
+  sola (nunca se desinstala), los tiempos agotados solo la suspenden un rato de las búsquedas en muchas
+  fuentes, y se puede «Volver a comprobar» o «Copiar informe» (sin datos personales). Al cambiar de
+  versión la extensión o Shiori, se vuelve a comprobar.
+- **Modo seguro**: si Shiori se cierra varias veces seguidas, arranca sin ejecutar extensiones
+  (biblioteca, progreso, descargas, ajustes y MyAnimeList intactos) y deja reactivarlas una a una.
+- **Comprobar el motor** (Extensiones → «Motor de extensiones»): ejecuta una extensión de prueba
+  incluida en la app que usa la API compartida (Kotlin, kotlinx.serialization, corrutinas, OkHttp,
+  Okio, Jsoup, RxJava, Injekt, QuickJS, preferencias y la API de Mihon) y dice si todo encaja.
+- La compilación release comprueba sola que R8 no ha cambiado la API que usan las extensiones
+  (clases, firmas, modificadores y herencia); si cambia algo, no se publica.
 - La API para extensiones (`eu.kanade.tachiyomi.*`, extensions-lib 1.6) está adaptada de
   [Mihon](https://github.com/mihonapp/mihon) bajo licencia Apache 2.0.
 
 ## Próximas fases
 
-Lo aprobado para fases posteriores está en `docs/hoja-de-ruta.md`; el estado de la auditoría y de
-cada corrección, en `docs/auditoria-v1.0.37.md`.
+Lo aprobado para fases posteriores (incluidas las etapas B y C de la segunda auditoría) está en
+`docs/hoja-de-ruta.md`; el estado de las auditorías y de cada corrección, en
+`docs/auditoria-v1.0.37.md` y `docs/auditoria-v1.0.51.md`.

@@ -3,7 +3,10 @@ package com.mangamanhwa.app
 import android.content.Context
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import com.mangamanhwa.app.data.extensions.ExtensionHealth
+import com.mangamanhwa.app.data.extensions.SafeMode
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -11,28 +14,50 @@ import java.time.LocalDateTime
 
 /**
  * Guarda el motivo de un cierre inesperado para enseñarlo al abrir la app la siguiente vez
- * (así el usuario puede copiarlo y mandarlo).
+ * (así el usuario puede copiarlo y mandarlo), y cuenta los cierres para el [SafeMode].
  *
- * Además, un fallo en un hilo secundario que venga del código de una extensión no cierra Shiori:
- * se anota y se ignora, porque una extensión mal hecha no debería tumbar la app entera.
+ * Contención: un fallo en un hilo secundario que se puede atribuir a una extensión concreta no cierra
+ * Shiori: se anota en el estado de esa extensión (una incompatibilidad la desactiva sola) y el hilo
+ * termina. Solo se contienen excepciones, LinkageError y StackOverflowError; los errores graves de la
+ * máquina virtual (falta de memoria, etc.) y cualquier fallo del hilo principal cierran la app como
+ * siempre, porque después el estado de la app no sería fiable.
  */
 object CrashReporter {
     private const val FILE = "last_crash.txt"
     private const val TAG = "Shiori"
+    private val started = SystemClock.elapsedRealtime()
+
+    /** Atribuye un error a una extensión (paquete) y lo anota en su estado. Lo pone la app al arrancar. */
+    @Volatile
+    var extensions: ExtensionHooks? = null
+
+    interface ExtensionHooks {
+        fun ownerOf(error: Throwable): String?
+        /** Anota el fallo de la extensión [pkg]; [sync]: escribir ya (el proceso va a cerrarse). */
+        fun record(pkg: String, error: Throwable, sync: Boolean)
+    }
 
     fun install(context: Context) {
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            val fromExtension = thread !== Looper.getMainLooper().thread && error.comesFromExtension()
-            runCatching { save(app, thread, error, survived = fromExtension) }
-            if (fromExtension) {
-                Log.w(TAG, "Fallo de una extensión ignorado en ${thread.name}", error)
+            val hooks = extensions
+            val owner = runCatching { hooks?.ownerOf(error) }.getOrNull()
+            val contained = owner != null && thread !== Looper.getMainLooper().thread && containable(error)
+            runCatching { hooks?.takeIf { owner != null }?.record(owner!!, error, sync = !contained) }
+            runCatching { save(app, thread, error, survived = contained, owner = owner) }
+            if (contained) {
+                Log.w(TAG, "Fallo de la extensión $owner contenido en ${thread.name}", error)
             } else {
+                runCatching { SafeMode.crashed(SystemClock.elapsedRealtime() - started, owner) }
                 previous?.uncaughtException(thread, error)
             }
         }
     }
+
+    /** Lo que se puede dejar atrás sin cerrar la app (si viene de una extensión y no del hilo principal). */
+    fun containable(error: Throwable): Boolean =
+        error is Exception || error is LinkageError || error is StackOverflowError
 
     /** El informe del último cierre, o null si no hubo ninguno. */
     fun pending(context: Context): String? =
@@ -42,8 +67,8 @@ object CrashReporter {
         runCatching { File(context.filesDir, FILE).delete() }
     }
 
-    private fun save(context: Context, thread: Thread, error: Throwable, survived: Boolean) {
-        // Un fallo ignorado de una extensión no sustituye al informe de un cierre de verdad.
+    private fun save(context: Context, thread: Thread, error: Throwable, survived: Boolean, owner: String?) {
+        // Un fallo contenido de una extensión no sustituye al informe de un cierre de verdad.
         val file = File(context.filesDir, FILE)
         if (survived && file.exists()) return
         val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
@@ -51,24 +76,10 @@ object CrashReporter {
             buildString {
                 appendLine("Shiori ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (${Build.MODEL})")
                 appendLine(LocalDateTime.now().toString().take(19) + " · hilo " + thread.name)
+                owner?.let { appendLine("Extensión: $it") }
                 if (survived) appendLine("(Fallo de una extensión; Shiori siguió abierta)")
-                append(trace.take(12_000))
+                append(ExtensionHealth.sanitize(trace).take(12_000))
             },
         )
     }
-
-    private fun Throwable.comesFromExtension(): Boolean {
-        if (this is OutOfMemoryError) return false
-        var e: Throwable? = this
-        var depth = 0
-        while (e != null && depth < 8) {
-            if (e.stackTrace.any { frame -> EXTENSION_PACKAGES.any { frame.className.startsWith(it) } }) return true
-            e = e.cause
-            depth++
-        }
-        return false
-    }
-
-    /** Paquetes del código de las extensiones (no de Shiori ni de la parte de Mihon incluida en ella). */
-    private val EXTENSION_PACKAGES = listOf("eu.kanade.tachiyomi.extension.", "eu.kanade.tachiyomi.multisrc.", "keiyoushi.")
 }
