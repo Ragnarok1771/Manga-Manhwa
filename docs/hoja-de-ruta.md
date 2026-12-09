@@ -1,7 +1,7 @@
 # Hoja de ruta de Shiori
 
-Estado de las auditorías y de cada corrección: `docs/auditoria-v1.0.37.md` (primera) y
-`docs/auditoria-v1.0.51.md` (segunda). Aquí, lo aprobado para fases posteriores. **Nada de esto se
+Estado de las auditorías y de cada corrección: `docs/auditoria-v1.0.37.md` (primera),
+`docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera). Aquí, lo aprobado para fases posteriores. **Nada de esto se
 implementa hasta que lo autorice el usuario.** Este documento no sustituye al documento maestro, que
 aún no se ha empezado.
 
@@ -21,8 +21,14 @@ aún no se ha empezado.
 4. **Etapa C** (criterio de leído, MyAnimeList, +18 de tres modos, obras equivalentes, búsquedas
    coherentes, capítulos reales, comparación de fuentes, capítulo alternativo, diagnóstico, copias y
    avisos): entregada en la v1.0.62. Detalle en `docs/auditoria-v1.0.51.md` y `docs/capitulos.md`.
-   **Desarrollo detenido** para las pruebas en el móvil y la tercera auditoría externa.
-5. El documento maestro no se empieza todavía.
+   Tercera auditoría externa recibida.
+5. **Correcciones de cierre de la etapa C** (una sola compilación autorizada): novelas e incompatibles
+   fuera del comparador y de MyAnimeList, agrupación con confirmación, precarga de capítulos y
+   lentitud, alternativa desde una página, cobertura (partes decimales, partidos, tomos, idiomas),
+   MyAnimeList rápido o comparando, «Nuevo» hasta medianoche, navegación rápida, +18 con etiquetas
+   genéricas y selector alineado; icono nuevo. Detalle en `docs/auditoria-v1.0.62.md`. **Desarrollo
+   detenido** para las pruebas en el móvil y la aprobación del cierre de la etapa C.
+6. El documento maestro no se empieza todavía (hasta aprobar el cierre de la etapa C).
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
 
@@ -91,7 +97,9 @@ dónde quedó:
 - **C5 Diagnóstico: hecho** (C.3–C.4), con «Fuente activa» por su nombre.
 - **C6 Copias: hecho** (C.3–C.4). Conflictos de formato 3 separados e informados, lista que se relee,
   retención solo de automáticas y recuperación de la copia protegida.
-- **C7 Avisos: hecho** (C.3) salvo la etiqueta «Nuevo» hasta las 00:00, que sigue pendiente.
+- **C7 Avisos: hecho** (C.3). La etiqueta «Nuevo» hasta las 00:00 se hizo en las correcciones de
+  cierre (`docs/auditoria-v1.0.62.md` §9). Avisos también desde las fuentes vinculadas (no solo la
+  activa): **pendiente** para la fase de avisos (§12 de la tercera auditoría).
 - **C8 Agrupar obras repetidas: hecho en Explorar** (C.1), solo con equivalencias confirmadas.
 - **Recuperar un capítulo que falla desde otro proveedor: hecho** (C.3), entre las fuentes ya
   vinculadas a la obra.
@@ -108,6 +116,12 @@ dónde quedó:
 Corregidos en la etapa C (pendientes de comprobar en el móvil): recuentos con avisos o reseñas,
 «Fuente activa: ?» y la copia protegida que no se podía restaurar.
 
+Corregidos en las correcciones de cierre (pendientes de comprobar en el móvil): novela recomendada,
+140.1/140.2 contados como capítulos distintos, lentitud creciente al pasar de capítulo, sin
+alternativa desde una página, «Nuevo» que desaparecía al abrir la ficha, obra de la pantalla anterior
+abierta al cambiar rápido de pestaña, Berserk y Vagabond como +18 y selector +18 desalineado.
+Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
+
 - Un aviso publicado con un título de capítulo normal («Capítulo 141») no se puede distinguir solo con
   los datos de la fuente.
 
@@ -117,7 +131,8 @@ Corregidos en la etapa C (pendientes de comprobar en el móvil): recuentos con a
 - Páginas enormes (más de ancho de pantalla × 16 384 píxeles) se siguen reduciendo, mucho menos desde la
   v1.0.60 (se decodifican por partes); el diagnóstico de calidad lo indica. En el modo de páginas (no
   vertical) se cargan como antes.
-- Carga lenta de algunos capítulos: falta reproducirla.
+- Carga lenta de algunos capítulos: la lentitud creciente entre capítulos se corrigió en la v1.0.62+
+  (peticiones sin cancelar); si sigue lenta una fuente concreta, el diagnóstico del lector da las cifras.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
 - Algunas extensiones fallan por la web (caída, Cloudflare, cambios): se ven en Extensiones con su
   motivo; no es un fallo de Shiori (p. ej. Comiwa, «Error de la fuente» al leer la ficha).

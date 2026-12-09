@@ -56,6 +56,15 @@ Para cada fuente se calcula:
 - los idiomas;
 - si tiene el capítulo que le toca al usuario.
 
+Desde las correcciones de cierre de la etapa C (`docs/auditoria-v1.0.62.md` §7):
+
+- Las partes decimales de un capítulo que no existe entero (140.1 y 140.2 sin 140) cuentan como **un**
+  capítulo; si falta alguna parte, se avisa como «capítulo partido incompleto».
+- Si la numeración vuelve a empezar en cada tomo, se cuenta por tomo y se dice «numeración por volumen».
+- Los capítulos en idiomas que no se pueden leer (no español) no cuentan; se dice cuántos hay.
+- Cada capítulo tiene «Corregir clasificación…» en su menú: la corrección del usuario manda sobre las
+  reglas (se guarda en el móvil, no en las copias).
+
 Cada comprobación tiene un estado: comprobando, comprobada (con su cantidad), cero confirmado, error
 o tiempo agotado. Si no se sabe, el estado es desconocido. Nunca se enseña "0" si una fuente está
 pendiente o falló.
@@ -73,7 +82,10 @@ se muestra con su fecha:
 
 Se ordena por estas reglas, en este orden:
 
-1. Tiene el capítulo que le toca al usuario.
+0. Es la misma obra en un formato compatible: las novelas, los formatos incompatibles y las fuentes de
+   otra obra (por MyAnimeList) nunca se recomiendan; las dudosas tampoco hasta confirmarse.
+1. Tiene **completo** el capítulo que le toca al usuario (antes que tener solo una parte de él), y
+   luego menos capítulos partidos incompletos.
 2. Es la misma edición. Una edición a color, remasterizada o una novela no se compara de igual a
    igual.
 3. Tiene más capítulos distintos de la historia. Entre 102 y 100 equivalentes, gana la de 102.
