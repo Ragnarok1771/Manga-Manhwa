@@ -109,7 +109,12 @@ class MalSyncTest {
         override suspend fun searchSources(sources: List<SourceInfo>, query: String) =
             sources.map { it to extension[query].orEmpty() }
         override suspend fun details(manga: Manga) = details[manga.id] ?: manga
-        override suspend fun chapters(manga: Manga) = chapters[manga.id]
+        /** Obras cuyos capítulos se pidieron (para ver cuántas se comprobaron). */
+        val chapterCalls = mutableListOf<String>()
+        override suspend fun chapters(manga: Manga): List<Chapter>? {
+            chapterCalls += manga.id
+            return chapters[manga.id]
+        }
     }
 
     private fun work(id: String, title: String, malId: Int? = null, authors: List<String> = emptyList()) =
@@ -967,5 +972,54 @@ class MalSyncTest {
         sync.pushNow(w("m1"))
         assertTrue(patches.isEmpty())
         assertTrue(db.malLinkDao().get(w("m1"))!!.dirty)
+    }
+
+    /**
+     * Auditoría v1.0.62 §8: al proponer una fuente mejor se comparan todas las candidatas y gana la mejor
+     * según el comparador, no la del número más alto: «alta» llega al 125 pero solo tiene 11 capítulos y
+     * no tiene el siguiente (101); «buena» tiene del 1 al 120.
+     */
+    @Test fun proposalUsesTheRankingNotTheHighestNumber() = runBlocking {
+        put(LibraryEntity("ext:7:/corta", "Obra R", null, "ko", ReadingStatus.READING.name, 5, 10, latestChapter = 8.0, lastCheckedAt = 1))
+        db.malLinkDao().upsert(MalLinkEntity(w("ext:7:/corta"), 510, "Obra R", 100, 1, syncedStatus = "READING", account = 1))
+        myList = malList(malItem(510, "Obra R", "reading", read = 100))
+        providers.extension["Obra R"] = listOf(work("ext:7:/corta", "Obra R"), work("ext:7:/alta", "Obra R"), work("ext:7:/buena", "Obra R"))
+        providers.chapters["ext:7:/corta"] = chapters("ext:7:/corta", 8)
+        providers.chapters["ext:7:/alta"] = chapters("ext:7:/alta", 10) +
+            Chapter(id = "ext:7:/alta-125", mangaId = "ext:7:/alta", number = "125", title = null, volume = null, language = "es", pages = 10, publishedAt = null, groups = emptyList())
+        providers.chapters["ext:7:/buena"] = chapters("ext:7:/buena", 120)
+
+        importer.importList()
+
+        val check = db.sourceCheckDao().get(w("ext:7:/corta"))!!
+        assertEquals("SUGGESTED", check.outcome)
+        assertEquals("ext:7:/buena", check.suggestion!!.id)
+        assertTrue("comparó las dos", providers.chapterCalls.containsAll(listOf("ext:7:/alta", "ext:7:/buena")))
+    }
+
+    /** Sin fuente, se para en la primera que basta (no se piden más obras de las necesarias). */
+    @Test fun quickLocationStopsAtTheFirstSufficientSource() = runBlocking {
+        myList = malList(malItem(520, "Obra Q", "reading", read = 50))
+        providers.extension["Obra Q"] = listOf(work("ext:7:/q1", "Obra Q"), work("ext:7:/q2", "Obra Q"))
+        providers.chapters["ext:7:/q1"] = chapters("ext:7:/q1", 60)
+        providers.chapters["ext:7:/q2"] = chapters("ext:7:/q2", 200)
+
+        importer.importList()
+
+        assertEquals("ext:7:/q1", lib(MalIds.of(520))!!.sourceId)
+        assertFalse("no hizo falta comprobar la segunda", "ext:7:/q2" in providers.chapterCalls)
+    }
+
+    /** Auditoría v1.0.62 P0: la novela con el mismo título no se vincula aunque tenga más capítulos. */
+    @Test fun novelIsNeverLinkedAsSource() = runBlocking {
+        myList = malList(malItem(530, "Obra N", "reading", read = 5))
+        providers.extension["Obra N"] = listOf(work("ext:7:/novela", "Obra N"))
+        providers.details["ext:7:/novela"] = work("ext:7:/novela", "Obra N (Novela)")
+        providers.chapters["ext:7:/novela"] = chapters("ext:7:/novela", 211)
+
+        importer.importList()
+
+        assertEquals(null, lib(MalIds.of(530))?.sourceId)
+        assertFalse("ni se piden sus capítulos", "ext:7:/novela" in providers.chapterCalls)
     }
 }

@@ -85,4 +85,21 @@ class ProviderEligibilityTest {
         assertEquals("ok", both.best)
         assertTrue(both.confirmed)
     }
+
+    /** §8: una equivalente confirmada con el título traducido (mismo MyAnimeList) compite y puede ganar. */
+    @Test fun translatedTitleConfirmedByMalCanBeRecommended() {
+        fun hit(id: String, title: String, exact: Boolean) = com.mangamanhwa.app.ui.detail.SourceHit(
+            Manga(id, title, null, "", null, null, "ko", emptyList(), emptyList(), sourceName = id), id, exact = exact,
+        )
+        val hits = listOf(hit("ext:1:a", "Superhuman Battlefield", true), hit("ext:2:b", "Campo de Batalla Superhumano", false))
+        val coverage = mapOf("ext:1:a" to counted(40), "ext:2:b" to counted(90))
+        val facts = mapOf(
+            "ext:1:a" to CandidateFacts(WorkFormat.MANHWA, malId = 9),
+            "ext:2:b" to CandidateFacts(null, malId = 9),
+        )
+        val ranked = com.mangamanhwa.app.ui.detail.rankHits(hits, coverage, next = 41.0, activeRef = null, currentTitle = "Superhuman Battlefield", facts = facts, workMalId = 9)
+        assertEquals(MatchLevel.CONFIRMED, ranked.eligibility["ext:2:b"]?.level)
+        assertEquals("ext:2:b", ranked.recommendation.best)
+        assertEquals(listOf("ext:2:b", "ext:1:a"), ranked.hits.map { it.manga.id })
+    }
 }

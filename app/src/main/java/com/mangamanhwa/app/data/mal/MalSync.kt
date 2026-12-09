@@ -642,6 +642,8 @@ class MalSync(
                     allowMangaDex = active == null || !isMangaDexId(active),
                     progress = progress.getValue(link.mangaId),
                     exclude = active,
+                    // Ya tiene fuente (solo se queda corta): se compara de verdad para proponer la mejor.
+                    mode = if (replacing) LocateMode.COMPARE else LocateMode.QUICK,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -709,10 +711,26 @@ class MalSync(
         }
 
         private fun candidate() = ProviderCandidate(manga.id, CoverageState.Counted(coverage, 0))
+
+        /** Basta para seguir leyendo: llega hasta donde va el usuario (y, si lo tiene, su siguiente entero). */
+        fun sufficient(progress: Double): Boolean {
+            if (last < progress) return false
+            val next = floor(progress) + 1
+            return !coverage.has(next) || coverage.hasComplete(next)
+        }
     }
 
-    /** La mejor obra encontrada (o ninguna) y en cuántos proveedores se buscó. */
-    private class Search(val hit: Hit?, val tried: Int)
+    /** La mejor obra encontrada (o ninguna), en cuántos proveedores se buscó y cuántas obras se comprobaron. */
+    private class Search(val hit: Hit?, val tried: Int, val checked: Int = 0)
+
+    /**
+     * Auditoría v1.0.62 §8: dos búsquedas distintas.
+     * [QUICK]: encontrar pronto una fuente suficiente (que llegue hasta donde va el usuario) para una obra
+     * sin fuente o con la fuente rota; se para en la primera que basta.
+     * [COMPARE]: proponer una fuente mejor que la actual; se comprueban todas las candidatas permitidas
+     * (hasta [MAX_CHECKED]) y gana la mejor según [ProviderRanking], no la del número más alto.
+     */
+    internal enum class LocateMode { QUICK, COMPARE }
 
     /**
      * Dónde leer en español una obra de MyAnimeList, por orden de [priority]: MangaDex (si tiene
@@ -728,17 +746,21 @@ class MalSync(
         allowMangaDex: Boolean,
         progress: Double = 0.0,
         exclude: String? = null,
+        mode: LocateMode = LocateMode.QUICK,
     ): Search {
         var best: Hit? = null
         var tried = 0
+        var checked = 0
         fun consider(hit: Hit) {
             if (hit.manga.id != exclude && (best == null || hit.betterThan(best!!, progress))) best = hit
         }
-        fun enough() = best?.let { it.last >= progress } == true
+        // Comparando no se para en la primera que basta: se miran todas las permitidas.
+        fun enough() = mode == LocateMode.QUICK && best?.let { it.sufficient(progress) } == true
         suspend fun fromMangaDex() {
             tried++
             for (candidate in mangaDexCandidates(entry)) {
                 if (candidate.id == exclude) continue
+                checked++
                 val chapters = providers.chapters(candidate)
                 if (!chapters.isNullOrEmpty() && plausible(entry, chapters)) consider(Hit(candidate, chapters))
                 if (enough()) return
@@ -746,8 +768,9 @@ class MalSync(
         }
         suspend fun fromExtensions() {
             val md = mangaDexMatch(entry)
-            val found = findInExtensions(entry, md, pool, step, progress, exclude)
+            val found = findInExtensions(entry, md, pool, step, progress, exclude, mode)
             tried += found.tried
+            checked += found.checked
             found.hit?.let { consider(Hit(withOrigin(it.manga, entry, md), it.chapters)) }
         }
         val mangaDex = allowMangaDex && priority != SourcePriority.EXTENSIONS_ONLY
@@ -758,7 +781,7 @@ class MalSync(
             if (mangaDex) fromMangaDex()
             if (!enough()) fromExtensions()
         }
-        return Search(best, tried)
+        return Search(best, tried, checked)
     }
 
     /** Obras de MangaDex (con capítulos en español) que son esta entrada de MyAnimeList. */
@@ -805,6 +828,7 @@ class MalSync(
         step: String,
         progress: Double = 0.0,
         exclude: String? = null,
+        mode: LocateMode = LocateMode.QUICK,
     ): Search {
         if (pool.active.isEmpty()) return Search(null, 0)
         val titles = listOf(entry.title) + entry.altTitles +
@@ -821,7 +845,12 @@ class MalSync(
             for (query in chunkQueries) {
                 val sources = chunk.filter { it in pool.active }
                 if (sources.isEmpty()) break
-                _state.update { it.copy(progress = "Buscando dónde leer $step: «$query» en tus extensiones…") }
+                _state.update {
+                    it.copy(
+                        progress = "Buscando dónde leer $step: «$query» en tus extensiones " +
+                            "(${if (mode == LocateMode.COMPARE) "comparando" else "la primera que baste"}; como mucho ${queries.size} títulos y $MAX_CHECKED obras)…",
+                    )
+                }
                 sources.forEach { asked += it.id }
                 val results = providers.searchSources(sources, query)
                 results.forEach { (src, items) ->
@@ -836,14 +865,17 @@ class MalSync(
                 val candidates = results.flatMap { (_, items) -> items.orEmpty() }
                     .filter { it.id != exclude && WorkMatcher.sameTitle(it, names) && tried.add(it.id) }
                 for (candidate in candidates) {
-                    if (checked++ >= MAX_CHECKED) return Search(best, asked.size)
+                    if (checked >= MAX_CHECKED) return Search(best, asked.size, checked)
+                    checked++
                     val hit = verify(candidate, entry, authors) ?: continue
-                    if (best == null || hit.last > best.last) best = hit
-                    if (hit.last >= progress) return Search(best, asked.size)
+                    // La mejor según las reglas del comparador (tener el siguiente, edición, capítulos
+                    // distintos, último, huecos, partes…), no la del número más alto.
+                    if (best == null || hit.betterThan(best, progress)) best = hit
+                    if (mode == LocateMode.QUICK && hit.sufficient(progress)) return Search(best, asked.size, checked)
                 }
             }
         }
-        return Search(best, asked.size)
+        return Search(best, asked.size, checked)
     }
 
     /** Comprueba una obra de extensión con el mismo título: mismos autores, mismo país y con capítulos. */

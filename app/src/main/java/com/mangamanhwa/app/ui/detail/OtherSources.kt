@@ -279,9 +279,10 @@ internal fun rankHits(
     )
     val order = ProviderRanking.sorted(hits.map { candidate(it.manga.id) }, next, activeRef).map { it.ref }
     val index = order.withIndex().associate { (i, id) -> id to i }
+    // Auditoría v1.0.62 §8: el título exacto no ordena por sí solo; una equivalente confirmada con el
+    // título traducido (mismo número de MyAnimeList, ya vinculada) compite igual que las demás.
     val sorted = hits.sortedWith(
         compareBy<SourceHit> { eligibility[it.manga.id]?.level?.ordinal ?: 1 }
-            .thenByDescending { it.exact }
             .thenBy { index[it.manga.id] ?: Int.MAX_VALUE },
     )
     val pool = hits.map { candidate(it.manga.id) } +
