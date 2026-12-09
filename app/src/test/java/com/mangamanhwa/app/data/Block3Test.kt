@@ -51,7 +51,7 @@ class Block3Test {
         Manga("ext:7:$id", id, null, "", status, null, origin, emptyList(), emptyList())
 
     private fun meta(rating: Int = AdultRating.UNKNOWN, origin: String? = null, genres: List<String> = emptyList()) =
-        ExtMeta(adult = false, originalLanguage = origin, genres = genres, malId = null, rating = rating)
+        ExtMeta(adult = false, originalLanguage = origin, genres = genres, malId = null, rating = rating, mdOrigin = origin)
 
     /** El +18 se aplica a las obras de extensiones: solo se ocultan las clasificadas como adultas. */
     @Test fun adultFilterHidesOnlyKnownAdultWorks() {

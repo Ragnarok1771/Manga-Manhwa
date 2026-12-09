@@ -6,6 +6,11 @@ import com.mangamanhwa.app.data.PublicationStatus
 import com.mangamanhwa.app.data.extensions.ExtIds
 import com.mangamanhwa.app.data.extensions.ExtMeta
 import com.mangamanhwa.app.data.remote.GenreNames
+import com.mangamanhwa.app.data.FormatClassifier
+import com.mangamanhwa.app.data.QualityFilters
+import com.mangamanhwa.app.data.WorkFormat
+import com.mangamanhwa.app.data.accepts
+import com.mangamanhwa.app.data.extensions.AdultRating
 
 /**
  * Los filtros de Explorar aplicados en el móvil a cada obra, con lo que se sabe de ella. MangaDex ya
@@ -25,13 +30,32 @@ object LocalFilters {
         genreNames: List<String>,
         status: PublicationStatus,
         adultNow: Boolean,
+        /** Formato ya resuelto (con las correcciones del usuario); null = el automático. */
+        format: WorkFormat? = null,
+        /** Modo estricto: con el botón +18 apagado, también se ocultan las obras sin clasificar. */
+        strict: Boolean = false,
+        quality: QualityFilters = QualityFilters(hideZeroChapters = false),
+        /** Capítulos comprobados (null = sin comprobar o la consulta falló: no es "0"). */
+        chapters: Int? = null,
+        /** No tiene portada (ni la de la fuente ni otra de MangaDex) o no carga. */
+        coverMissing: Boolean = false,
     ): Boolean {
-        // Tipo (Manga/Manhwa/Manhua): en todas las obras cuyo país se sabe.
-        val origin = manga.originalLanguage ?: meta?.originalLanguage
-        if (kind != ComicKind.ALL && origin != null && origin !in kind.languages) return false
+        val resolved = format ?: autoFormat(manga, meta)
+        // Solo manga, manhwa y manhua: los cómics occidentales y las novelas nunca (tampoco con +18).
+        if (resolved == WorkFormat.INCOMPATIBLE) return false
+        if (quality.hideUnknownFormat && resolved == WorkFormat.UNKNOWN) return false
+        // Tipo (Manga/Manhwa/Manhua): las de formato desconocido no se quitan (lo explica el aviso).
+        if (kind != ComicKind.ALL && resolved.compatible && !kind.accepts(resolved)) return false
+        if (quality.hideZeroChapters && chapters == 0) return false
+        if (quality.hideUnchecked && chapters == null) return false
+        if (quality.hideNoCover && coverMissing) return false
         if (!ExtIds.isExt(manga.id)) return true
-        // +18: solo las clasificadas como adultas con seguridad; las desconocidas se muestran.
-        if (meta?.isAdult == true && !adultNow) return false
+        // +18: las clasificadas como adultas con seguridad se ocultan; las desconocidas, solo en modo estricto.
+        if (!adultNow) {
+            val rating = meta?.rating ?: AdultRating.UNKNOWN
+            if (rating == AdultRating.YES) return false
+            if (strict && rating == AdultRating.UNKNOWN) return false
+        }
         // El estado de publicación no lo dan las fuentes en sus listados: con ese filtro solo sale MangaDex.
         if (status != PublicationStatus.ANY && !sameStatus(manga.status, status)) return false
         if (genreNames.isNotEmpty() && meta != null) {
@@ -41,6 +65,15 @@ object LocalFilters {
             if (!genreNames.all { name -> key(name) in keys || GenreNames.englishOf(name)?.let(::key) in keys }) return false
         }
         return true
+    }
+
+    /**
+     * Formato automático: el de MangaDex por su idioma original (fiable); el de las obras de extensiones
+     * por lo comprobado ([ExtMeta]) o, mientras tanto, por las etiquetas de la fuente.
+     */
+    fun autoFormat(manga: Manga, meta: ExtMeta?): WorkFormat = when {
+        ExtIds.isExt(manga.id) -> meta?.format ?: FormatClassifier.classify(null, manga.genres)
+        else -> WorkFormat.ofOrigin(manga.originalLanguage) ?: WorkFormat.UNKNOWN
     }
 
     private fun sameStatus(raw: String?, wanted: PublicationStatus): Boolean {

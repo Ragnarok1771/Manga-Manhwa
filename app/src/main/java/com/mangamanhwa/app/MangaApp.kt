@@ -40,7 +40,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 10
+private const val DB_VERSION = 11
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -76,6 +76,7 @@ class AppContainer(context: Context) {
             AppDatabase.MIGRATION_7_8,
             AppDatabase.MIGRATION_8_9,
             AppDatabase.MIGRATION_9_10,
+            AppDatabase.MIGRATION_10_11,
         )
         .build()
 
@@ -85,7 +86,9 @@ class AppContainer(context: Context) {
     val downloads = DownloadManager(context, database)
     val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads)
     val updateChecker = UpdateChecker(httpClient, json)
-    val backupManager = BackupManager(context, database, settings, extensionManager)
+    val backupManager = BackupManager(context, database, settings, extensionManager).also { backups ->
+        backups.afterRestore = { repository.formats.load() }
+    }
     val mal = MalClient(context, httpClient)
     val malSync = MalSync(context, mal, database, repository, ProcessScope, priorityOf = { settings.current().sourcePriority }).also { sync ->
         // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
@@ -114,10 +117,12 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             }
         }
         // El filtro +18 se aplica en toda la app (búsquedas, extensiones, géneros).
+        ProcessScope.launch { runCatching { container.repository.formats.load() } }
         ProcessScope.launch {
             container.settings.settings.collect {
                 ContentPrefs.adult.value = it.adultContent
                 ContentPrefs.showAdult.value = it.showAdult
+                ContentPrefs.strict.value = it.adultMode == com.mangamanhwa.app.data.AdultMode.STRICT
             }
         }
         ProcessScope.launch {

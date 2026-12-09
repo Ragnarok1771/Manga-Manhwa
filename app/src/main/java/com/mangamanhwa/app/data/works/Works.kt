@@ -58,6 +58,10 @@ data class WorkEntity(
     val coverUrl: String? = null,
     val originalLanguage: String? = null,
     val createdAt: Long,
+    /** Formato comprobado de la obra (ver [com.mangamanhwa.app.data.WorkFormat]); se conserva al cambiar de fuente. */
+    val format: String? = null,
+    /** [format] lo eligió el usuario: ninguna clasificación automática lo cambia. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val formatManual: Boolean = false,
 )
 
 /**

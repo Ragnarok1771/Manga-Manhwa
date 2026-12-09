@@ -192,6 +192,9 @@ object ContentPrefs {
      */
     val showAdult = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    /** Modo estricto (ajuste "adult_mode"): con el botón "+18" apagado se ocultan también las obras sin clasificar. */
+    val strict = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")
     val SAFE_RATINGS = listOf("safe", "suggestive")
 

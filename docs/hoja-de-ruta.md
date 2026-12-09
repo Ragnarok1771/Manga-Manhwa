@@ -7,45 +7,38 @@ aún no se ha empezado.
 
 ## Siguiente paso
 
-1. **Etapa A** (estabilidad de extensiones): entregada en la v1.0.54 y comprobada por el usuario en
-   su móvil (sonda OK; buscar «86» con MangaMillion y Comiwa ya no cierra la app). Pendiente de la
-   evaluación del auditor.
-2. Después, solo con su aprobación, la etapa B y luego la C.
+1. **Etapa A** (estabilidad de extensiones): entregada en la v1.0.54, comprobada en el móvil y
+   **aprobada**, con sus limitaciones documentadas.
+2. **Etapa B** (rendimiento, búsqueda, formatos, +18, calidad y Biblioteca): entregada en la v1.0.56.
+   Detalle, verificación y medición en `docs/auditoria-v1.0.51.md`. **Pendiente de la comprobación en
+   el móvil y de la aprobación.**
+3. Después, solo con aprobación, la etapa C. El documento maestro tampoco se empieza todavía.
 
-## Etapa B: optimización y gestión de extensiones (pendiente de autorización)
+## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
 
-- **B1. Carga diferida.** `ExtensionManager.reloadAllLocked()` carga todas las extensiones instaladas,
-  también las que luego no se usan. Separar disponibles, instaladas, activadas, inicializadas,
-  principales, secundarias y bajo demanda. Una extensión desactivada no ejecuta código al arrancar;
-  se guarda lo necesario para listarla sin inicializarla.
-- **B2. Recursos.** Límites de tamaño, caducidad y limpieza para las cachés de `MangaRepository` y
-  `ExtensionCatalog` (hoy `ConcurrentHashMap` sin límite), sin tocar datos personales ni descargas.
-  Concurrencia centralizada (búsquedas, fichas, capítulos, imágenes, actualizaciones) con prioridad
-  para el lector, cancelación de consultas viejas y sin consultas masivas de capítulos desde Explorar.
-  Revisar también los `runCatching` de Explorar y del repositorio que pueden tragarse la cancelación o
-  errores graves (en la etapa A se corrigieron los de las fronteras con las extensiones).
-- **B3. Modalidades de búsqueda:** rápida (fuentes prioritarias), ampliada (más las secundarias) y
-  exhaustiva (todas las activadas y compatibles, con concurrencia limitada, resultados progresivos y
-  cancelación). Decir cuántas respondieron, fallaron, quedaron pendientes o no encontraron nada, y
-  separar fallos temporales de incompatibilidades.
-- **B4. Filtrado de extensiones y obras.** Solo manga, manhwa y manhua. Excluir proveedores
-  confirmados como solo cómic occidental o solo novela (no solo por el nombre); conservar los mixtos
-  filtrando las obras ajenas. Mantener español, español latino y multilingües con contenido en
-  español. El usuario puede clasificar o excluir fuentes. Ocultar o desactivar no borra referencias ni
-  datos personales.
-- **B5. Clasificación de formatos.** Revisar `ExtensionKind.fromNames()`, `guessOrigin()` y
-  `ExtMetaStore`. Webtoon no implica Corea. Separar país, formato, tipo de publicación e idioma.
-  Guardar la clasificación fiable en la identidad de la obra (no se pierde al cambiar de proveedor);
-  la corrección manual del usuario manda. Manga, Manhwa, Manhua o «Sin clasificar»; nunca inventar.
-- **B6. Filtro +18.** Mantener los tres estados (adulto, no adulto, desconocido) con clasificaciones
-  fiables y etiquetas explícitas de los proveedores; romance, ecchi, violencia o gore no son
-  pornografía. Opción de filtrado estricto para los desconocidos (no obligatoria). Biblioteca,
-  Historial, Descargas y Lector siguen siendo excepción; los destacados principales, aptos para todos.
-- **B7. Pruebas de rendimiento** con 5, 10, 25, 50, 100 y unas 200 extensiones simuladas o
-  controladas: inicio, primer resultado, búsqueda total, memoria, peticiones simultáneas, cancelación,
-  recuperación de errores, fluidez y consumo en operaciones largas. Sin sobrecargar proveedores reales
-  ni prometer compatibilidad con todas las extensiones.
-- Al terminar: versión independiente y esperar la aprobación.
+Orden seguido (punto 14.8 de la autorización): motor → carga diferida, cachés y concurrencia →
+modalidades y gestión de fuentes → formatos incompatibles → clasificación → +18 → calidad y tarjetas
+→ vista de Biblioteca → pruebas de rendimiento y regresión → publicación.
+
+- **B1–B2.** Índice de extensiones (se listan sin ejecutar su código), inicialización bajo demanda
+  (3 a la vez), desactivadas nunca ejecutan código, cachés con límite, Explorar carga una vez y
+  muestra los resultados según llegan, consultas con concurrencia limitada y cancelación.
+- **B3.** Rápida / Ampliada (por defecto) / Exhaustiva (solo a petición); prioridades por fuente
+  (principal, secundaria, normal, excluida) en Ajustes, guardadas y en las copias; recuento de fuentes
+  (con resultados, sin resultados, con error, sin respuesta, pendientes). Extensiones: buscador,
+  filtro por estado y activar/desactivar en bloque con confirmación.
+- **B4–B5.** Formatos Manga / Manhwa / Manhua / Formato incompatible / Sin clasificar; cómics
+  occidentales y novelas fuera de Explorar y Descubrir; clasificación guardada en la identidad;
+  corrección manual en la ficha; opción de ocultar formato desconocido.
+- **B6.** +18 Equilibrado (por defecto) / Estricto / +18 activado; se corrige la fuga de obras adultas
+  sin etiqueta explícita.
+- **B7.** Tarjetas uniformes (portada, título, formato, capítulos del proveedor o «Sin comprobar»,
+  proveedor) y cuatro filtros de calidad independientes (0 capítulos confirmados, encendido por
+  defecto).
+- **B8.** Biblioteca en 2, 3 (por defecto) o 4 columnas o en lista; Ajustes → Biblioteca →
+  Visualización y botón rápido; se guarda y va en las copias. (Cumple, para la Biblioteca, el punto
+  «Cuadrículas» de «Biblioteca y vistas»; Explorar y Descubrir siguen pendientes.)
+- **B9.** Pruebas de rendimiento simuladas con 5, 10, 25, 50, 100 y 210 extensiones (antes y después).
 
 ## Etapa C: búsqueda, cobertura y proveedores por obra (pendiente de autorización)
 
@@ -83,22 +76,36 @@ aún no se ha empezado.
   conflicto de restauraciones de formato 3 en que una referencia externa puede quedar asociada a obras
   distintas. No borrar ni fusionar datos dudosos automáticamente. La copia protegida que no se podía
   restaurar (informe del usuario sobre la v1.0.51) entra aquí.
+- **C8. Agrupar obras repetidas (como en Repisa).** Una sola tarjeta para la misma obra en varios
+  proveedores, eligiendo la mejor versión y dejando elegir otra. Solo se agrupan equivalencias
+  **confirmadas** (identidad, MAL, MangaDex, títulos alternativos verificados); **nunca solo por
+  parecido del título**. «86: Operation High School» (y otros spin-offs, secuelas, novelas o remakes)
+  queda separada de la obra principal «86». No destructivo: se puede deshacer y no borra referencias.
+- **C9. Comparar la cobertura real.** Contar capítulos narrativos únicos, sin avisos ni comunicados,
+  conservando los decimales narrativos; mostrar la fecha de comprobación y los huecos. Recomendar la
+  fuente con mejor cobertura (p. ej. 102 frente a 100 capítulos reales) explicando por qué, y **nunca
+  sustituir en silencio** la fuente que eligió el usuario. Relacionado con C1–C3.
 - **C7. Notificaciones.** `checkUpdates()` revisa solo la fuente activa: documentarlo y conservar los
   avisos. No avisar de comunicados como capítulos nuevos. Mantener la deduplicación sin impedir avisos
   futuros de la misma obra. Calendario, hiatus y temporadas quedan para sus fases.
 
-## Propuestas nuevas del usuario (9-12-2026, pendientes de aprobación)
+## Propuestas del usuario (9-12-2026)
 
-- **Número de capítulos en las tarjetas de obras de extensiones** (las de MangaDex ya lo muestran).
-  Ojo: averiguarlo exige consultar los capítulos de cada obra; encaja con B2 (sin consultas masivas
-  desde Explorar: caché y bajo demanda) y con C1 (contar solo capítulos narrativos).
-- **Ocultar obras sin capítulos o sin portada** en Explorar y en las búsquedas (sin tocar la
-  biblioteca ni el historial).
-- **Unir obras repetidas** (mismo título o títulos equivalentes, p. ej. dos «86») en una sola
-  tarjeta, eligiendo la mejor versión y dejando elegir otra, como en el proyecto Repisa con los juegos
-  repetidos en varias plataformas. Debe respetar C4: no unir secuelas, spin-offs, novelas ni remakes
-  por parecido (por ejemplo, «86 Operation High School» o «86 Mahou Shoujo» no son la obra
-  principal). Relacionado con C2 y C3.
+- Número de capítulos en las tarjetas y ocultar obras sin capítulos o sin portada: **hechos en la
+  etapa B** (B7), con el recuento que da el proveedor; contar solo capítulos reales es C1.
+- Unir obras repetidas como en Repisa: **etapa C** (C8), con las reglas de arriba.
+
+## Errores conocidos (sin corregir todavía)
+
+- Los recuentos de capítulos incluyen avisos, reseñas o comunicados si el proveedor los publica como
+  capítulos (p. ej. I Killed the Main Player en Mangas.in: «Capítulo 141: Reseña»). Etapa C (C1).
+- «Fuente activa: ?» en el diagnóstico de capítulos de algunas fichas. Etapa C (C5).
+- Una copia protegida que no se podía restaurar (informe sobre la v1.0.51). Etapa C (C6).
+- Carga lenta de algunos capítulos: falta reproducirla.
+- Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
+- Algunas extensiones fallan por la web (caída, Cloudflare, cambios): se ven en Extensiones con su
+  motivo; no es un fallo de Shiori (p. ej. Comiwa, «Error de la fuente» al leer la ficha).
+- Tras actualizar a la v1.0.56, la primera apertura carga las extensiones una vez (se crea el índice).
 
 ## Aprobado para fases posteriores
 
@@ -119,12 +126,13 @@ aún no se ha empezado.
 
 ### Biblioteca y vistas
 
-- Cuadrículas de 2, 3 o 4 columnas y vista de lista (3 columnas por defecto).
-- Personalización independiente por pantalla (Biblioteca, Explorar, Descubrir), en Ajustes →
-  Apariencia y con un botón rápido; se guarda y va en las copias.
+- Cuadrículas de 2, 3 o 4 columnas y vista de lista (3 columnas por defecto): **hecho para la
+  Biblioteca en la etapa B**.
+- Personalización independiente por pantalla para Explorar y Descubrir (en Ajustes y con un botón
+  rápido; se guarda y va en las copias): pendiente.
 - Etiqueta «Nuevo» hasta las 00:00 (hora local) del día siguiente; no desaparece al abrir, leer ni
   reiniciar; es distinta del número de capítulos pendientes.
-- Corregir a mano el formato de una obra (manga, manhwa, manhua) (ver también B5).
+- Corregir a mano el formato de una obra (manga, manhwa, manhua): **hecho en la etapa B** (ficha).
 - Quitar una obra de forma independiente: solo de Shiori, solo de MyAnimeList o de las dos (nunca
   borrado remoto automático).
 
@@ -160,7 +168,8 @@ aún no se ha empezado.
 ### Fuentes
 
 - Independencia completa de MangaDex (las etapas B y C avanzan en ello).
-- Optimizar el sistema de fuentes (etapa B); carga lenta de algunos capítulos (falta reproducirla).
+- Optimizar el sistema de fuentes: primera parte hecha en la etapa B; carga lenta de algunos
+  capítulos (falta reproducirla).
 - Ajustes propios de cada extensión y resolver el bloqueo de Cloudflare desde la app.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
 

@@ -24,7 +24,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Punto único de acceso a los datos: MangaDex (red) + biblioteca y progreso (base de datos local).
@@ -112,13 +111,16 @@ class MangaRepository(
         }
     }
 
-    private val mangaCache = ConcurrentHashMap<String, Manga>()
+    private val mangaCache = boundedCache<String, Manga>(3000)
 
     /** Identidad propia de las obras y sus referencias en cada proveedor. */
     val works = com.mangamanhwa.app.data.works.WorkStore(db)
 
-    /** Lo comprobado de las obras de extensiones (+18, país, géneros, número de MyAnimeList). */
-    val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api)
+    /** Formato de cada obra que no depende de la fuente (correcciones manuales y el guardado en su identidad). */
+    val formats = FormatStore(db, works)
+
+    /** Lo comprobado de las obras de extensiones (+18, país, formato, géneros, capítulos, número de MyAnimeList). */
+    val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats)
 
     /** Busca una obra en todo MangaDex por sus títulos (aunque no tenga capítulos en español). */
     suspend fun findOnMangaDexByTitle(titles: List<String>, maxQueries: Int = 2): MdLookup? =
@@ -127,12 +129,12 @@ class MangaRepository(
     /** Obras de todo MangaDex por título (cualquier idioma), las más relevantes primero. */
     suspend fun lookupOnMangaDex(title: String, limit: Int = 5): List<MdLookup> =
         if (title.isBlank()) emptyList() else api.lookup(title, limit)
-    private val chapterCache = ConcurrentHashMap<String, List<Chapter>>()
+    private val chapterCache = boundedCache<String, List<Chapter>>(150)
     private val genreMutex = Mutex()
     private var genreCache: List<Genre>? = null
-    private val readabilityCache = ConcurrentHashMap<String, Readability>()
+    private val readabilityCache = boundedCache<String, Readability>(5000)
     private var homeCache: Pair<Long, HomeFeed>? = null
-    private val discoverCache = ConcurrentHashMap<String, Pair<Long, List<Manga>>>()
+    private val discoverCache = boundedCache<String, Pair<Long, List<Manga>>>(40)
 
     // ---- MangaDex ----
 
@@ -351,7 +353,8 @@ class MangaRepository(
             Triple(popularAsync.await(), safeAsync.await(), infoAsync.await())
         }
         popular.forEach { mangaCache.putIfAbsent(it.id, it) }
-        fun ok(id: String) = info[id]?.isShown(showIncomplete = false) ?: true
+        val byIdAll = (popular + safe).associateBy { it.id }
+        fun ok(id: String) = (info[id]?.isShown(showIncomplete = false) ?: true) && byIdAll[id]?.let(::compatibleFormat) != false
         val byId = popular.associateBy { it.id }
         val feed = HomeFeed(
             featured = safe.filter { ok(it.id) && !it.coverUrl.isNullOrBlank() }
@@ -424,7 +427,8 @@ class MangaRepository(
                     .shuffled(random)
             }
         }
-        val fresh = candidates.filter { it.id !in owned && !it.coverUrl.isNullOrBlank() }
+        // Solo manga, manhwa y manhua (MangaDex también tiene cómics occidentales), con las correcciones del usuario.
+        val fresh = candidates.filter { it.id !in owned && !it.coverUrl.isNullOrBlank() && compatibleFormat(it) }
             .distinctBy { it.id }
             .take(DISCOVER_CHECK)
         fresh.forEach { mangaCache.putIfAbsent(it.id, it) }
@@ -432,6 +436,10 @@ class MangaRepository(
         discoverCache[key] = System.currentTimeMillis() to result
         return result
     }
+
+    /** No es de formato incompatible (cómic occidental o novela), contando las correcciones manuales. */
+    private fun compatibleFormat(manga: Manga): Boolean =
+        formats.resolve(manga.id, WorkFormat.ofOrigin(manga.originalLanguage)) != WorkFormat.INCOMPATIBLE
 
     /** Lo último que se leyó de cada obra de la biblioteca, de lo más reciente a lo más antiguo. */
     fun observeLastRead(limit: Int = 20): Flow<List<LastRead>> =

@@ -287,8 +287,9 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.WorkRefEntity::class,
         com.mangamanhwa.app.data.works.WorkTitleEntity::class,
         com.mangamanhwa.app.data.works.SourceCheckEntity::class,
+        com.mangamanhwa.app.data.FormatOverrideEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -303,8 +304,29 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun workDao(): com.mangamanhwa.app.data.works.WorkDao
     abstract fun workTitleDao(): com.mangamanhwa.app.data.works.WorkTitleDao
     abstract fun sourceCheckDao(): com.mangamanhwa.app.data.works.SourceCheckDao
+    abstract fun formatDao(): com.mangamanhwa.app.data.FormatDao
 
     companion object {
+        /**
+         * v11 (solo añade): formato de cada obra (manga, manhwa, manhua, incompatible) con las correcciones
+         * del usuario, y en las obras de extensiones lo que se supo de MangaDex y cuántos capítulos tienen.
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `mdOrigin` TEXT")
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `mdChecked` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `mdCover` TEXT")
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `chapters` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `chaptersAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE works ADD COLUMN `format` TEXT")
+                db.execSQL("ALTER TABLE works ADD COLUMN `formatManual` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `format_overrides` (`mangaId` TEXT NOT NULL, `format` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mangaId`))",
+                )
+            }
+        }
+
         /**
          * v10 (solo añade): otros títulos y alias de cada obra, lo averiguado sobre dónde leerla y la
          * clasificación +18 de tres estados de las obras de extensiones (-1 = desconocida).

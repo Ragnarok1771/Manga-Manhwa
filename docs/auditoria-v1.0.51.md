@@ -11,8 +11,9 @@ siguen en `docs/auditoria-v1.0.37.md`. Lo aprobado para más adelante está en `
 - Valoración técnica cualitativa: de 6,9/10 (v1.0.37) a **7,9/10**. Se reconocen los avances en
   identidad propia, conservación de datos, MyAnimeList, copias, interfaz y pruebas.
 - El auditor no ejecutó el APK en un Android ni recompiló el proyecto.
-- **Autorizado solo la etapa A** (estabilidad). Las etapas B y C quedan en la hoja de ruta, sin
-  empezar. El documento maestro tampoco se empieza todavía.
+- **Autorizado primero solo la etapa A** (estabilidad), entregada en la v1.0.54 y aprobada. Después se
+  autorizó la **etapa B** (entregada en la v1.0.56, al final de este documento). La etapa C y el
+  documento maestro no se empiezan todavía.
 
 Niveles de verificación (los mismos que en la v1.0.37): **Implementado**, **Probado
 automáticamente** (lógica pura), **Probado (simulado)** (Robolectric, servidores o fuentes falsas),
@@ -304,3 +305,200 @@ Observaciones que no son de la etapa A (ver la hoja de ruta):
    biblioteca intacta; probar a reactivar extensiones una a una.
 6. Seguir usando la app con normalidad (biblioteca, lector, MyAnimeList, copias) para comprobar que
    nada más ha cambiado.
+
+---
+
+# Etapa B: rendimiento, búsqueda, formatos, +18, calidad y Biblioteca (v1.0.56)
+
+Autorizada con «SHIORI — Aprobación de la etapa A y autorización de la etapa B». La etapa A queda
+aprobada con sus limitaciones (modo seguro sin probar a mano, fallos nativos, memoria agotada real,
+páginas de 16 KB de QuickJS, aislamiento en otro proceso no implementado). Se conservan la
+comprobación del ABI, las reglas de R8, las pruebas de la release y la sonda. **La etapa C y el
+documento maestro no se han empezado.**
+
+## B1–B2. Motor de extensiones, carga diferida, cachés y concurrencia
+
+**Causa de la lentitud (v1.0.54, ~210 extensiones, Explorar 15–20 s).** Al abrir la app,
+`ExtensionManager.reloadAllLocked()` cargaba el código de **todas** las extensiones instaladas,
+también las desactivadas (lectura del APK, cargador de clases y creación de cada fuente). Explorar se
+cargaba dos veces (primero MangaDex, enseguida «Todas las fuentes»); sin búsqueda, «Todas las fuentes»
+pedía las extensiones por grupos y esperaba a que terminara cada grupo (hasta 12 s) antes de enseñar
+nada; las cachés del repositorio y del catálogo crecían sin límite.
+
+**Cambios.**
+
+- **Índice de extensiones** (`data/extensions/ExtensionIndex.kt`, `filesDir/extensiones-indice.json`):
+  nombre, versión, firmas, clases, versión de la biblioteca, fuentes en español y si la extensión se
+  declara +18. Vale solo para el mismo archivo (tamaño y fecha) y para una biblioteca compatible; la
+  firma se vuelve a comparar con las llaves de confianza en cada arranque. Al abrir, las extensiones
+  se listan desde el índice **sin ejecutar su código**.
+- **Estados separados**: disponible (repositorio), instalada, activada, inicializada (su código ya se
+  ejecutó en esta sesión) y bajo demanda. Extensiones → «Instaladas» dice «Cargadas en esta sesión: N de M activadas».
+- **Inicialización bajo demanda** (`OnDemand`): una fuente se crea la primera vez que se le pide algo,
+  como mucho 3 extensiones a la vez y una sola vez aunque la pidan varios. Si se desactiva o se bloquea
+  mientras se crea, no queda guardada. **Una extensión desactivada nunca ejecuta código**; si nunca se
+  cargó, solo se lee su archivo (nombre, versión y firma).
+- Las extensiones que aún no están en el índice (la primera vez tras actualizar a esta versión, o
+  instaladas a mano) se cargan una vez **después** de marcar la app como lista, sin retrasar el resto.
+- **Cachés con límite** (LRU, `data/BoundedCache.kt`): obras 3000, capítulos 150 obras, legibilidad
+  5000, Descubrir 40 páginas, fichas de extensiones 3000. Solo cachés en memoria: no toca biblioteca,
+  progreso, historial ni descargas.
+- **Explorar**: espera (como mucho 2,5 s) a saber qué extensiones hay y a los ajustes, y carga **una
+  sola vez**; la pantalla aparece al momento y los resultados se van añadiendo según llegan (sin
+  esperar a las lentas). Cada búsqueda nueva cancela la anterior y sus comprobaciones en segundo plano.
+  La unión de resultados repetidos se hace fuera del hilo principal y la lista se actualiza como mucho
+  cada pocos cientos de milisegundos.
+- **Consultas a muchas fuentes** (`data/SourceFanout.kt`): concurrencia limitada (6; 8 en la
+  exhaustiva), tiempo máximo por fuente y total, entrega progresiva y recuento: con resultados, sin
+  resultados, con error, sin respuesta a tiempo y pendientes. **Que una fuente no responda no
+  significa que no tenga la obra**, y así se dice en pantalla.
+- Se mantienen las protecciones de la etapa A (contención, estado, suspensión temporal, modo seguro).
+
+## B3. Modalidades de búsqueda y gestión de extensiones
+
+- **Rápida** (proveedores principales), **Ampliada** (principales y secundarios; por defecto) y
+  **Exhaustiva** (todas las activadas y compatibles). Rápida y Ampliada se eligen en Explorar o en
+  Ajustes → Explorar y fuentes y se recuerdan. La exhaustiva **nunca se hace sola**: solo al pulsar
+  «Buscar en todas (N)» tras una búsqueda, y vale solo para esa búsqueda. Al abrir Explorar sin
+  búsqueda nunca se consultan todas.
+- **Prioridades editables**: Ajustes → Explorar y fuentes → «Fuentes de búsqueda»: cada fuente como
+  Principal, Secundaria, Normal o Excluida (con buscador); se guardan y van en las copias. Sin elegir
+  ninguna, Rápida usa las 6 que mejor responden en la sesión y Ampliada las 20 mejores. Las excluidas
+  no se consultan en ninguna modalidad (siguen instaladas y sus obras de la biblioteca no cambian).
+- **Extensiones → Instaladas**: buscador por nombre, filtro por estado (Operativas, Suspendidas, Con
+  errores, Deshabilitadas, Incompatibles, Pendientes) con su número, y «Activar / Desactivar las que se ven»
+  con confirmación. Desactivar no borra biblioteca, referencias ni progreso.
+
+## B4–B5. Formatos incompatibles y clasificación persistente
+
+- Formatos: **Manga**, **Manhwa**, **Manhua**, **Formato incompatible** y **Sin clasificar**
+  (`data/WorkFormat.kt`). Toda tarjeta de Explorar muestra su formato.
+- Se decide con datos fiables, nunca por el nombre de la extensión ni por el idioma del título o del
+  proveedor: el país de origen que da MangaDex; una etiqueta de tipo única de la fuente (manga,
+  manhwa, manhua o su país); etiquetas de novela o de cómic occidental sin etiqueta de tipo →
+  incompatible. «Webtoon» no implica Corea. Si no hay datos, «Sin clasificar» (nunca se inventa).
+- Las obras de formato incompatible (cómic occidental, novela) **no se muestran** en Explorar ni en
+  Descubrir/Inicio; las adaptaciones a manga, manhwa o manhua sí. El +18 no levanta esta restricción.
+  Se mantiene el filtrado por español y español latino.
+- **Persistencia**: la clasificación segura se guarda en la identidad de la obra (`works.format`, base
+  de datos v11) si está en la biblioteca, y se conserva al cambiar de proveedor. En la ficha se puede
+  **corregir a mano** (Automático, Manga, Manhwa, Manhua, Formato incompatible); la corrección manda
+  sobre lo automático y se guarda para la obra y todas sus referencias (`format_overrides`).
+- Los metadatos se piden de forma diferida (al verse la tarjeta o al abrir la ficha), con caché en la
+  base de datos y concurrencia limitada; a MangaDex se le pregunta **una vez por obra**.
+- Opción «Ocultar formato desconocido» (apagada por defecto).
+- Nada se borra: ocultar es solo de Explorar/Descubrir.
+
+## B6. Filtro +18
+
+- Tres estados por obra (adulta, no adulta, desconocida). Tres modos: **Equilibrado** (por defecto:
+  con el botón «+18» apagado se ocultan las adultas y se ven las desconocidas), **Estricto** (también
+  se ocultan las desconocidas) y **+18 activado** (botón encendido, con la edad confirmada).
+- **Corrección de la fuga de +18**: antes solo se preguntaba a MangaDex si la fuente no daba país o
+  géneros; obras adultas sin etiqueta explícita se veían con el botón apagado. Ahora se pregunta una vez
+  siempre que con las etiquetas no se sepa si es adulta o de qué formato es. Las extensiones que se
+  declaran +18 en su APK (`tachiyomi.extension.nsfw`) cuentan como +18 enteras.
+- Romance, ecchi, violencia o gore no bastan. Las portadas no se ocultan una a una. Biblioteca,
+  Historial, Descargas y Lector siguen siendo excepción. Los destacados de Inicio, aptos para todos.
+- Cambiar el botón o el modo vuelve a filtrar lo cargado **sin reordenar**; solo se vuelve a pedir a
+  MangaDex (que filtra en su servidor) cuando se ve MangaDex o «Todas las fuentes».
+- **Limitación**: si la fuente no da datos y la obra no está en MangaDex, no se puede saber. En modo
+  equilibrado se muestra; en estricto se oculta hasta comprobarla.
+
+## B7. Filtros de calidad y tarjetas uniformes
+
+- Tarjetas: portada (o la de MangaDex si la de la fuente falla, o un marcador), título, formato,
+  capítulos y proveedor(es).
+- **Capítulos**: «N caps.» es lo que **informa el proveedor** (entradas en español; separar capítulos
+  reales de avisos es de la etapa C). «Sin comprobar» si aún no se sabe; un error o tiempo agotado
+  nunca se muestra como 0. El recuento se pide solo para las tarjetas que se ven (tras 1,2 s visibles),
+  2 a la vez, con caché de 3 días (1 día si dio 0); nunca para todo Explorar a la vez.
+- Filtros independientes (Ajustes → Explorar y fuentes → «Calidad de resultados»): ocultar sin portada
+  confirmada; ocultar con **0 capítulos confirmados** (encendido por defecto); ocultar sin comprobar;
+  ocultar formato desconocido. Se distingue confirmado / pendiente / error. Solo afectan a Explorar y
+  Descubrir (en Descubrir, que viene de MangaDex y ya excluye las obras sin capítulos en español, se
+  aplica el de portada).
+- Con «Ocultar sin comprobar» o el modo estricto, las obras visibles se comprueban en segundo plano
+  (como mucho 120 por búsqueda y pocas a la vez).
+
+## B8. Visualización de Biblioteca
+
+- Cuadrícula de 2, 3 o 4 columnas o lista; **3 columnas por defecto**. Ajustes → Biblioteca →
+  Visualización y un botón rápido en la Biblioteca. Se guarda (reinicios, actualizaciones y copias).
+  Con 3 o 4 columnas la tarjeta es compacta.
+
+## Estado de la etapa B
+
+| # | Tarea | Estado |
+|---|---|---|
+| B1–B2 | Índice, carga bajo demanda, cachés, concurrencia, Explorar progresivo | Implementado. Probado automáticamente y simulado (índice, `OnDemand`, cachés, `fanOut`, mezcla progresiva, migración). **Pendiente de comprobación** en el móvil con ~210 extensiones |
+| B3 | Modalidades y gestión de extensiones | Implementado. Probado automáticamente (selección de fuentes por modalidad y prioridades, guardado). **Pendiente de comprobación** |
+| B4–B5 | Formatos y clasificación persistente | Implementado. Probado automáticamente y simulado (clasificador, correcciones manuales, migración 10 → 11). **Pendiente de comprobación** |
+| B6 | Filtro +18 | Implementado. Probado automáticamente (modos y filtros). **Pendiente de comprobación** |
+| B7 | Calidad y tarjetas | Implementado. Probado automáticamente (filtros). **Pendiente de comprobación** (aspecto de las tarjetas) |
+| B8 | Biblioteca 2/3/4 columnas y lista | Implementado. **Pendiente de comprobación** |
+| B9 | Pruebas de rendimiento | Probado (simulado), ver abajo |
+
+## B9. Rendimiento (simulado, orientativo)
+
+`StageBPerformanceTest` (tiempo virtual, sin red): crear una extensión = 150 ms, MangaDex = 1,5 s;
+de cada 10 fuentes, 7 rápidas, 2 lentas y 1 que no responde; 1 de cada 5 extensiones desactivada.
+«Antes» reproduce el comportamiento de la v1.0.54. **Son cifras orientativas**, no medidas en un
+móvil: dependen de la red, de las webs y del teléfono.
+
+| Extensiones | Arranque antes (cargadas / ms) | Arranque después | 1.er resultado en Explorar antes → después (ms) | Explorar completo antes → después | Cargadas al abrir Explorar antes → después |
+|---|---|---|---|---|---|
+| 5 | 5 / 300 | 0 / 30 | 3993 → 509 | 3993 → 3873 | 5 → 4 |
+| 10 | 10 / 450 | 0 / 30 | 10450 → 1184 | 10450 → 8030 | 10 → 8 |
+| 25 | 25 / 1050 | 0 / 30 | 11050 → 1373 | 11050 → 9373 | 25 → 8 |
+| 50 | 50 / 1950 | 0 / 30 | 5616 → 619 | 5616 → 3846 | 50 → 8 |
+| 100 | 100 / 3750 | 0 / 30 | 9142 → 758 | 9142 → 5572 | 100 → 8 |
+| 210 | 210 / 7950 | 0 / 30 | 12880 → 830 | 12880 → 5110 | 210 → 8 |
+
+| Extensiones | Búsqueda antes: 1.er / total (ms) | Ampliada: 1.er / total | Exhaustiva: 1.er / total | Fuentes consultadas antes / ampliada / exhaustiva |
+|---|---|---|---|---|
+| 5 | 629 / 3993 | 509 / 3873 | 509 / 3873 | 4 / 4 / 4 |
+| 10 | 1304 / 10450 | 1184 / 10030 | 1184 / 10030 | 8 / 8 / 8 |
+| 25 | 2243 / 17494 | 1373 / 20494 | 1373 / 16924 | 20 / 20 / 20 |
+| 50 | 2351 / 22069 | 619 / 11413 | 619 / 21067 | 40 / 20 / 40 |
+| 100 | 4089 / 33154 | 758 / 12779 | 758 / 30845 | 80 / 20 / 80 |
+| 210 | 8450 / 37950 | 830 / 15110 | 830 / 60030 | 168 / 20 / 168 |
+
+Lectura: el arranque ya no ejecuta extensiones; el primer resultado llega mucho antes porque se
+muestra según llega; la búsqueda ampliada consulta 20 fuentes en vez de todas. La exhaustiva consulta
+todas con concurrencia limitada (8) y puede tardar hasta 60 s con muchas fuentes lentas; las que no
+responden cuentan como «sin respuesta a tiempo», no como «sin resultados». Las consultas simultáneas
+bajan de 9 a 7 al abrir Explorar. Con 25 fuentes la ampliada termina algo más tarde que antes (menos
+consultas a la vez), pero el primer resultado llega antes.
+
+Regresiones: la batería completa (162 pruebas, incluida la etapa A), Lint sin errores, la compilación
+release con R8 y la comprobación del ABI (0 diferencias) pasan.
+
+## Riesgos y limitaciones de la etapa B
+
+- **Primera apertura tras actualizar**: el índice aún no existe; las extensiones activadas se cargan
+  una vez en segundo plano (como antes) y desde la siguiente apertura ya no.
+- Una extensión que cree fuentes distintas según sus ajustes se actualiza en el índice al cargarla.
+- Los recuentos de capítulos son **los que da el proveedor** (pueden incluir avisos o reseñas; la
+  etapa C los separará).
+- La clasificación +18 y de formato depende de los datos de las fuentes y de MangaDex; sin datos queda
+  «desconocida» / «Sin clasificar».
+- Las correcciones manuales de formato de obras que no están en la biblioteca no van en las copias de
+  seguridad (las de la biblioteca sí, en su identidad).
+- La exhaustiva puede tardar con muchas fuentes lentas; se puede cancelar escribiendo otra búsqueda.
+- La medición es simulada; falta medir en el móvil.
+
+## Qué comprobar en el móvil (v1.0.56)
+
+1. Actualizar. La **primera** apertura puede tardar como antes (se crea el índice); cerrar y volver a
+   abrir: Explorar debe aparecer al momento y llenarse en pocos segundos.
+2. Extensiones → Instaladas: buscar por nombre, filtrar por estado, desactivar varias con «Desactivar
+   las que se ven» (pide confirmar) y comprobar que la biblioteca no cambia. Ver «Cargadas en esta sesión: N de M activadas».
+3. Explorar: buscar «86» en Ampliada y luego «Buscar en todas (N)»; mirar el recuento (con
+   resultados, sin resultados, con error, sin respuesta, pendientes).
+4. Ajustes → Explorar y fuentes → «Fuentes de búsqueda»: marcar 3–5 principales y probar Rápida.
+5. Comprobar que no aparecen cómics occidentales ni novelas, que cada tarjeta muestra su formato y
+   «N caps.» o «Sin comprobar», y corregir el formato de una obra en su ficha.
+6. Con el botón +18 apagado, probar Equilibrado y Estricto (Ajustes → Explorar y fuentes).
+7. Biblioteca: cambiar entre 2, 3, 4 columnas y lista con el botón rápido; cerrar y abrir la app.
+8. Uso normal (lector, MyAnimeList, copias, descargas) sin cambios.

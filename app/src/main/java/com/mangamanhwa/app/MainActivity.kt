@@ -308,6 +308,7 @@ private fun App() {
                     backupManager = container.backupManager,
                     onOpenDownloads = { navController.navigate(DownloadsRoute) },
                     malSync = container.malSync,
+                    searchSources = container.extensionCatalog.sources,
                 )
             }
             composable<DownloadsRoute> {

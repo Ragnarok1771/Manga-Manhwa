@@ -148,7 +148,10 @@ class HomeViewModel(
             _discovery.update { it.copy(loading = true, error = null, items = emptyList()) }
             // Primero los destacados: así lo de arriba aparece antes y no se pide todo a la vez a MangaDex.
             _feed.first { !it.loading }
+            val quality = settingsRepository.current().quality
             runCatching { repository.discover(kind, seed) }
+                // Descubrir viene de MangaDex (ya sin obras sin capítulos en español): falta el filtro de portada.
+                .map { items -> if (quality.hideNoCover) items.filter { !it.coverUrl.isNullOrBlank() } else items }
                 .onSuccess { items -> _discovery.update { it.copy(items = items, loading = false) } }
                 .onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e

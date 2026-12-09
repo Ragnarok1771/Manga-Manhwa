@@ -3,6 +3,7 @@ package com.mangamanhwa.app.ui.settings
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,6 +112,8 @@ fun SettingsScreen(
     backupManager: BackupManager? = null,
     onOpenDownloads: () -> Unit = {},
     malSync: MalSync? = null,
+    /** Fuentes de las extensiones activadas (para elegir proveedores principales, secundarios o excluidos). */
+    searchSources: kotlinx.coroutines.flow.Flow<List<com.mangamanhwa.app.data.extensions.SourceInfo>> = kotlinx.coroutines.flow.flowOf(emptyList()),
 ) {
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
@@ -155,7 +158,7 @@ fun SettingsScreen(
             SettingsPage.APPEARANCE -> AppearancePage(settings, settingsRepository)
             SettingsPage.READER -> ReaderPage(settings, settingsRepository)
             SettingsPage.LIBRARY -> LibraryPage(settings, settingsRepository)
-            SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions)
+            SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions, searchSources)
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
             SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
             SettingsPage.DOWNLOADS -> Unit
@@ -229,12 +232,43 @@ private fun LibraryPage(settings: Settings, repo: SettingsRepository) {
         checked = settings.notifyNewChapters,
         onChange = { scope.launch { repo.setNotifyNewChapters(it) } },
     )
+    Section("Visualización")
+    // También se puede cambiar desde la propia biblioteca; se recuerda y va en las copias de seguridad.
+    com.mangamanhwa.app.data.LibraryLayout.entries.forEach { layout ->
+        RadioRow(layout.label, null, settings.libraryLayout == layout) { scope.launch { repo.setLibraryLayout(layout) } }
+    }
 }
 
 @Composable
-private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExtensions: () -> Unit) {
+private fun RadioRow(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(8.dp))
+        Column {
+            Text(title)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorePage(
+    settings: Settings,
+    repo: SettingsRepository,
+    onOpenExtensions: () -> Unit,
+    searchSources: kotlinx.coroutines.flow.Flow<List<com.mangamanhwa.app.data.extensions.SourceInfo>>,
+) {
     val scope = rememberCoroutineScope()
     var askAge by remember { mutableStateOf(false) }
+    var tiersOpen by remember { mutableStateOf(false) }
+    val sources by searchSources.collectAsStateWithLifecycle(emptyList())
     ActionRow(
         "Extensiones",
         "Repositorios (con favoritos), idiomas e instalar fuentes compatibles con Mihon",
@@ -243,7 +277,7 @@ private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExte
     SwitchRow(
         title = "Contenido para adultos (+18)",
         subtitle = "Añade un botón \"+18\" en Explorar (apagado al empezar; luego se recuerda) y permite instalar extensiones para adultos. " +
-            "Solo se ocultan las obras clasificadas como adultas con seguridad; las de clasificación desconocida se muestran. " +
+            "Con el botón apagado se ocultan las obras clasificadas como adultas (y en modo estricto, también las de clasificación desconocida). " +
             "Los destacados de Inicio son siempre para todo público. Pide confirmar tu edad.",
         checked = settings.adultContent,
         onChange = { on -> if (on) askAge = true else scope.launch { repo.setAdultContent(false) } },
@@ -254,6 +288,78 @@ private fun ExplorePage(settings: Settings, repo: SettingsRepository, onOpenExte
             "(p. ej. solo quedan del 115 al 122). Las que no tienen ninguno nunca se muestran.",
         checked = settings.showIncomplete,
         onChange = { scope.launch { repo.setShowIncomplete(it) } },
+    )
+
+    Section("Búsqueda en todas las fuentes")
+    com.mangamanhwa.app.data.SearchMode.SAVED.forEach { mode ->
+        RadioRow(mode.label, mode.description, settings.searchMode == mode) { scope.launch { repo.setSearchMode(mode) } }
+    }
+    Text(
+        "La búsqueda exhaustiva (todas las fuentes activadas y compatibles) solo se hace cuando la pides en Explorar.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    val tiers = settings.sourceTiers
+    ActionRow(
+        "Fuentes de búsqueda",
+        if (tiers.isEmpty()) {
+            "Sin elegir: se usan las que mejor responden. Elige principales, secundarias o excluye fuentes."
+        } else {
+            listOf(
+                com.mangamanhwa.app.data.SourceTier.PRIMARY to "principales",
+                com.mangamanhwa.app.data.SourceTier.SECONDARY to "secundarias",
+                com.mangamanhwa.app.data.SourceTier.EXCLUDED to "excluidas",
+            ).joinToString(" · ") { (t, name) -> "${tiers.values.count { it == t }} $name" }
+        },
+    ) { tiersOpen = true }
+    if (tiersOpen) {
+        SourceTiersDialog(sources, tiers, onDismiss = { tiersOpen = false }) { id, tier -> scope.launch { repo.setSourceTier(id, tier) } }
+    }
+
+    Section("Filtro +18 (con el botón +18 apagado)")
+    com.mangamanhwa.app.data.AdultMode.entries.forEach { mode ->
+        RadioRow(mode.label, mode.description, settings.adultMode == mode) { scope.launch { repo.setAdultMode(mode) } }
+    }
+    Text(
+        "La clasificación usa lo que indican las fuentes y MangaDex; romance, ecchi, violencia o gore no cuentan como +18. " +
+            "Si una fuente no da datos y la obra no está en MangaDex, no se puede saber: en el modo equilibrado se muestra.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+
+    Section("Calidad de resultados (Explorar y Descubrir)")
+    val q = settings.quality
+    SwitchRow(
+        title = "Ocultar obras sin capítulos",
+        subtitle = "Solo las que se comprobó que no tienen ningún capítulo en español (no las que no se pudieron comprobar).",
+        checked = q.hideZeroChapters,
+        onChange = { scope.launch { repo.setQuality(q.copy(hideZeroChapters = it)) } },
+    )
+    SwitchRow(
+        title = "Ocultar obras sin comprobar",
+        subtitle = "Las que aún no se sabe cuántos capítulos tienen o cuya fuente no respondió. Comprobarlas lleva un rato.",
+        checked = q.hideUnchecked,
+        onChange = { scope.launch { repo.setQuality(q.copy(hideUnchecked = it)) } },
+    )
+    SwitchRow(
+        title = "Ocultar obras sin portada",
+        subtitle = "Si la fuente no da portada (o no carga) y no se encuentra otra.",
+        checked = q.hideNoCover,
+        onChange = { scope.launch { repo.setQuality(q.copy(hideNoCover = it)) } },
+    )
+    SwitchRow(
+        title = "Ocultar formato desconocido",
+        subtitle = "Las que no se sabe si son manga, manhwa o manhua. Los cómics occidentales y las novelas no se muestran nunca.",
+        checked = q.hideUnknownFormat,
+        onChange = { scope.launch { repo.setQuality(q.copy(hideUnknownFormat = it)) } },
+    )
+    Text(
+        "Nunca afectan a tu biblioteca, al historial ni a las descargas. El número de capítulos es el que informa cada fuente (puede incluir avisos).",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
     if (askAge) {
         AdultGateDialog(
@@ -1024,4 +1130,62 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
     bytes >= 1024 -> "%d KB".format(bytes / 1024)
     else -> "$bytes B"
+}
+
+/** Prioridad de cada fuente: principal, secundaria, normal o excluida (de Explorar y Descubrir). */
+@Composable
+private fun SourceTiersDialog(
+    sources: List<com.mangamanhwa.app.data.extensions.SourceInfo>,
+    tiers: Map<Long, com.mangamanhwa.app.data.SourceTier>,
+    onDismiss: () -> Unit,
+    onSet: (Long, com.mangamanhwa.app.data.SourceTier) -> Unit,
+) {
+    var filter by remember { mutableStateOf("") }
+    val shown = remember(sources, filter) {
+        val key = com.mangamanhwa.app.ui.explore.normalizeTitle(filter)
+        sources.filter { key.isEmpty() || key in com.mangamanhwa.app.ui.explore.normalizeTitle(it.name) }
+            // Por nombre (al cambiar la prioridad no se mueve de sitio).
+            .sortedBy { it.name.lowercase() }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Hecho") } },
+        title = { Text("Fuentes de búsqueda") },
+        text = {
+            Column {
+                Text(
+                    "Rápida: solo las principales. Ampliada: principales y secundarias. Las excluidas no se consultan " +
+                        "en Explorar ni en Descubrir (siguen instaladas y tu biblioteca no cambia).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    placeholder = { Text("Buscar fuente") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                if (sources.isEmpty()) Text("No hay fuentes de extensiones activadas.")
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(shown.size, key = { shown[it].id }) { i ->
+                        val src = shown[i]
+                        val current = tiers[src.id] ?: com.mangamanhwa.app.data.SourceTier.NORMAL
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            Text(src.name, style = MaterialTheme.typography.bodyMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                com.mangamanhwa.app.data.SourceTier.entries.forEach { tier ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = current == tier,
+                                        onClick = { onSet(src.id, tier) },
+                                        label = { Text(tier.label, style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
 }

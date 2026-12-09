@@ -43,7 +43,90 @@ data class Settings(
     val homeHidden: Set<HomeSection> = emptySet(),
     /** Colores elegidos en Apariencia ("ACCENT=ff…;…"); vacío = los de Shiori. */
     val themeColors: String = "",
+    /** Modalidad de búsqueda en "Todas las fuentes" (la exhaustiva no se guarda: se pide cada vez). */
+    val searchMode: SearchMode = SearchMode.EXTENDED,
+    /** Prioridad de cada fuente de extensión (las que no están aquí son normales). */
+    val sourceTiers: Map<Long, SourceTier> = emptyMap(),
+    /** Con el botón "+18" apagado: qué se hace con las obras que no se sabe si son para adultos. */
+    val adultMode: AdultMode = AdultMode.BALANCED,
+    /** Filtros de calidad de Explorar y Descubrir (nunca afectan a la biblioteca). */
+    val quality: QualityFilters = QualityFilters(),
+    /** Cómo se ve la biblioteca: cuadrícula de 2, 3 o 4 columnas, o lista. */
+    val libraryLayout: LibraryLayout = LibraryLayout.GRID3,
 )
+
+/** Modalidad de búsqueda en muchas fuentes. */
+enum class SearchMode(val label: String, val description: String) {
+    QUICK("Rápida", "Solo tus proveedores principales (y MangaDex)."),
+    EXTENDED("Ampliada", "Proveedores principales y secundarios (y MangaDex)."),
+    EXHAUSTIVE("Exhaustiva", "Todas las fuentes activadas y compatibles. Tarda más; solo cuando la pides."),
+    ;
+
+    companion object {
+        /** Las que se pueden dejar elegidas (la exhaustiva se pide cada vez). */
+        val SAVED = listOf(QUICK, EXTENDED)
+        fun from(raw: String?) = SAVED.firstOrNull { it.name == raw } ?: EXTENDED
+    }
+}
+
+/** Prioridad de una fuente de extensión en las búsquedas. */
+enum class SourceTier(val code: Char, val label: String) {
+    PRIMARY('P', "Principal"),
+    SECONDARY('S', "Secundario"),
+    NORMAL('N', "Normal"),
+    /** No se consulta en Explorar ni en Descubrir (sigue instalada; la biblioteca no cambia). */
+    EXCLUDED('X', "Excluido"),
+    ;
+
+    companion object {
+        fun parse(raw: String?): Map<Long, SourceTier> = raw.orEmpty().split(';').mapNotNull { item ->
+            val id = item.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
+            val tier = entries.firstOrNull { it.code == item.substringAfter(':', "").firstOrNull() } ?: return@mapNotNull null
+            if (tier == NORMAL) null else id to tier
+        }.toMap()
+
+        fun encode(tiers: Map<Long, SourceTier>): String =
+            tiers.filterValues { it != NORMAL }.entries.sortedBy { it.key }.joinToString(";") { "${it.key}:${it.value.code}" }
+    }
+}
+
+/** Con el botón "+18" apagado. */
+enum class AdultMode(val label: String, val description: String) {
+    BALANCED("Equilibrado", "Oculta las obras identificadas como para adultos; muestra las que no se sabe."),
+    STRICT("Estricto", "Oculta también las obras que no se sabe si son para adultos."),
+    ;
+
+    companion object {
+        fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: BALANCED
+    }
+}
+
+/** Filtros de calidad de Explorar y Descubrir. Cada uno es independiente. */
+data class QualityFilters(
+    /** Ocultar las obras sin portada (confirmado: la fuente no da ninguna o no carga). */
+    val hideNoCover: Boolean = false,
+    /** Ocultar las obras con cero capítulos en español (comprobado, no por un error de la fuente). */
+    val hideZeroChapters: Boolean = true,
+    /** Ocultar las obras cuyos capítulos aún no se han podido comprobar. */
+    val hideUnchecked: Boolean = false,
+    /** Ocultar las obras de formato desconocido (ni manga, ni manhwa, ni manhua comprobado). */
+    val hideUnknownFormat: Boolean = false,
+)
+
+/** Visualización de la biblioteca. */
+enum class LibraryLayout(val label: String, val columns: Int) {
+    GRID2("2 columnas", 2),
+    GRID3("3 columnas", 3),
+    GRID4("4 columnas", 4),
+    LIST("Lista", 1),
+    ;
+
+    val isList: Boolean get() = this == LIST
+
+    companion object {
+        fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: GRID3
+    }
+}
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
@@ -65,6 +148,14 @@ class SettingsRepository(private val context: Context) {
         val homeOrder = stringPreferencesKey("home_order")
         val homeHidden = stringPreferencesKey("home_hidden")
         val themeColors = stringPreferencesKey("theme_colors")
+        val searchMode = stringPreferencesKey("search_mode")
+        val sourceTiers = stringPreferencesKey("source_tiers")
+        val adultMode = stringPreferencesKey("adult_mode")
+        val hideNoCover = booleanPreferencesKey("hide_no_cover")
+        val hideZeroChapters = booleanPreferencesKey("hide_zero_chapters")
+        val hideUnchecked = booleanPreferencesKey("hide_unchecked")
+        val hideUnknownFormat = booleanPreferencesKey("hide_unknown_format")
+        val libraryLayout = stringPreferencesKey("library_layout")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
     }
 
@@ -93,6 +184,16 @@ class SettingsRepository(private val context: Context) {
         homeOrder = HomeSection.parseOrder(this[Keys.homeOrder]),
         homeHidden = HomeSection.parseSet(this[Keys.homeHidden]),
         themeColors = this[Keys.themeColors].orEmpty(),
+        searchMode = SearchMode.from(this[Keys.searchMode]),
+        sourceTiers = SourceTier.parse(this[Keys.sourceTiers]),
+        adultMode = AdultMode.from(this[Keys.adultMode]),
+        quality = QualityFilters(
+            hideNoCover = this[Keys.hideNoCover] ?: false,
+            hideZeroChapters = this[Keys.hideZeroChapters] ?: true,
+            hideUnchecked = this[Keys.hideUnchecked] ?: false,
+            hideUnknownFormat = this[Keys.hideUnknownFormat] ?: false,
+        ),
+        libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -130,6 +231,23 @@ class SettingsRepository(private val context: Context) {
         it[Keys.homeHidden] = hidden.joinToString(",") { s -> s.name }
     }
     suspend fun setThemeColors(encoded: String) = edit { it[Keys.themeColors] = encoded }
+    suspend fun setSearchMode(mode: SearchMode) = edit { if (mode in SearchMode.SAVED) it[Keys.searchMode] = mode.name }
+    suspend fun setSourceTier(sourceId: Long, tier: SourceTier) = edit {
+        val tiers = SourceTier.parse(it[Keys.sourceTiers]).toMutableMap()
+        if (tier == SourceTier.NORMAL) tiers.remove(sourceId) else tiers[sourceId] = tier
+        it[Keys.sourceTiers] = SourceTier.encode(tiers)
+    }
+    suspend fun setAdultMode(mode: AdultMode) = edit {
+        ContentPrefs.strict.value = mode == AdultMode.STRICT
+        it[Keys.adultMode] = mode.name
+    }
+    suspend fun setQuality(filters: QualityFilters) = edit {
+        it[Keys.hideNoCover] = filters.hideNoCover
+        it[Keys.hideZeroChapters] = filters.hideZeroChapters
+        it[Keys.hideUnchecked] = filters.hideUnchecked
+        it[Keys.hideUnknownFormat] = filters.hideUnknownFormat
+    }
+    suspend fun setLibraryLayout(layout: LibraryLayout) = edit { it[Keys.libraryLayout] = layout.name }
     suspend fun skipVersion(tag: String) = edit { it[Keys.skippedVersion] = tag }
 
     /** Modo de lectura elegido para una obra concreta (o null si usa el general). */

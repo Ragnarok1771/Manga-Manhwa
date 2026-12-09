@@ -156,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11)
         .allowMainThreadQueries()
         .build()
 
@@ -184,7 +184,12 @@ class IdentityTest {
         try {
             val works = WorkStore(db)
             // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
-            assertEquals(10, db.openHelper.readableDatabase.version)
+            assertEquals(11, db.openHelper.readableDatabase.version)
+            // Etapa B (v11, solo añade): sin correcciones de formato y sin recuentos inventados.
+            assertEquals(0, count(db, "format_overrides"))
+            assertEquals(-1, db.extMetaDao().get(extB)!!.chapters)
+            assertEquals(false, db.extMetaDao().get(extB)!!.mdChecked)
+            assertTrue(db.workDao().allWorks().all { it.format == null && !it.formatManual })
             assertEquals(0, count(db, "work_titles"))
             assertEquals(0, count(db, "source_checks"))
             assertEquals(-1, db.extMetaDao().get(extB)!!.rating)

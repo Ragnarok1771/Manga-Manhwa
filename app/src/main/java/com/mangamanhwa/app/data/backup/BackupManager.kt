@@ -431,8 +431,13 @@ class BackupManager(
                 if (titles.of(target).none { it.norm == t.norm }) titles.upsert(t.copy(workId = target))
             }
         }
+        // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
+        runCatching { afterRestore?.invoke() }
         return RestoreReport(library, progressTally, historyTally, linksTally)
     }
+
+    /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
+    var afterRestore: (suspend () -> Unit)? = null
 
     private fun launch(title: String, work: suspend () -> String) {
         if (_status.value?.running == true) return
@@ -479,6 +484,13 @@ internal class BackupIdentity(private val db: AppDatabase) {
                 ?: refs.firstNotNullOfOrNull { dao.ref(it.ref)?.workId }
                 ?: w.id.also { dao.insertWork(w) }
             refs.filter { dao.ref(it.ref) == null }.forEach { dao.insertRef(it.copy(workId = target)) }
+            // El formato de la copia (sobre todo si lo corrigió el usuario) se conserva en la obra de este móvil.
+            if (target != w.id && w.format != null) {
+                val current = dao.work(target)
+                if (current != null && !current.formatManual && (w.formatManual || current.format == null)) {
+                    dao.upsertWork(current.copy(format = w.format, formatManual = w.formatManual))
+                }
+            }
             result[w.id] = target
         }
         // Lo que no venga en la lista de obras (copias antiguas): por su id.

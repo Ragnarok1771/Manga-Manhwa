@@ -106,6 +106,18 @@ class LibraryViewModel(
         library.map { LibraryItem(it, progress[it.mangaId], malRead[it.mangaId] ?: 0) }
     }
 
+    /** Cuadrícula de 2, 3 o 4 columnas, o lista (se recuerda y va en las copias de seguridad). */
+    val layout: StateFlow<com.mangamanhwa.app.data.LibraryLayout> = settings.settings
+        .map { it.libraryLayout }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, com.mangamanhwa.app.data.LibraryLayout.GRID3)
+
+    fun setLayout(layout: com.mangamanhwa.app.data.LibraryLayout) {
+        viewModelScope.launch { settings.setLibraryLayout(layout) }
+    }
+
+    /** Formatos guardados en la identidad de las obras (y las correcciones manuales). */
+    val formats get() = repository.formats
+
     val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings) { all, f, s ->
         val query = normalizeTitle(f.query)
         val visible = all.filter { item ->

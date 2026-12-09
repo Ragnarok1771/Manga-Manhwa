@@ -39,8 +39,11 @@ data class InstalledExtension(
     val versionCode: Long,
     val versionName: String,
     val iconUrl: String?,
-    /** Solo las fuentes en español. Vacío si no se pudo cargar ([error]). */
-    val sources: List<CatalogueSource>,
+    /**
+     * Solo las fuentes en español, sin ejecutar la extensión (ver [ExtensionIndex]). Vacío si no se pudo
+     * cargar ([error]) o si está desactivada y nunca se llegó a cargar.
+     */
+    val sources: List<SourceMeta>,
     val enabled: Boolean,
     val error: String? = null,
 )
@@ -153,7 +156,23 @@ class ExtensionManager(
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
-    private var sourceIndex: Map<Long, CatalogueSource> = emptyMap()
+    /** Fuentes de las extensiones utilizables: id → paquete y datos. */
+    @Volatile
+    private var sourceIndex: Map<Long, Pair<String, SourceMeta>> = emptyMap()
+
+    /** Extensiones ya cargadas alguna vez (para abrir la app sin ejecutarlas). */
+    private val index = ExtensionIndex(File(context.filesDir, "extensiones-indice.json"))
+
+    /**
+     * Fuentes creadas (código de la extensión ya ejecutado), por paquete. Se crean al pedirles algo por
+     * primera vez, como mucho [INIT_PARALLEL] extensiones a la vez; las desactivadas nunca.
+     */
+    private val live = OnDemand<String, List<CatalogueSource>>(scope, INIT_PARALLEL) { pkg -> instantiate(pkg) }
+
+    /** Cuántas extensiones han ejecutado ya su código en esta sesión (diagnóstico). */
+    val initializedCount: StateFlow<Int> get() = live.count
+
+    fun isInitialized(pkg: String): Boolean = live.isReady(pkg)
 
     /** Estado de cada extensión (operativa, errores, incompatibilidades...). Ver [ExtensionHealth]. */
     val health = ExtensionHealth(File(context.filesDir, "extensiones-estado.json"), com.mangamanhwa.app.BuildConfig.VERSION_NAME)
@@ -163,14 +182,17 @@ class ExtensionManager(
 
     fun start() {
         scope.launch {
-            mutex.withLock { reloadAllLocked() }
+            // Las ya conocidas se leen del índice sin ejecutarlas; las nuevas (p. ej. tras actualizar Shiori)
+            // se cargan después, sin retrasar el resto.
+            val unknown = mutex.withLock { reloadAllLocked() }
+            _ready.value = true
+            if (unknown.isNotEmpty()) mutex.withLock { loadUnindexedLocked(unknown) }
             // Las instaladas con versiones anteriores aún no estaban apuntadas para las copias.
             val records = loadRecords()
             val unrecorded = _installed.value.filter { it.pkg !in records }
             if (unrecorded.isNotEmpty()) {
                 saveRecords(records + unrecorded.associate { it.pkg to ExtensionRecord(it.pkg, it.name, null, it.enabled) })
             }
-            _ready.value = true
             if (_repos.value.isNotEmpty()) {
                 refreshRepos()
                 // Tras reinstalar Shiori (o restaurar la copia de Google), vuelve a bajar las que faltan.
@@ -181,15 +203,24 @@ class ExtensionManager(
 
     // ---- Fuentes ----
 
-    fun source(id: Long): CatalogueSource? = sourceIndex[id]
+    /** Datos de una fuente utilizable, sin ejecutar su extensión. */
+    fun sourceMeta(id: Long): SourceMeta? = sourceIndex[id]?.second
+
+    /**
+     * La fuente lista para usarse: si su extensión aún no se había ejecutado en esta sesión, se carga ahora
+     * (una sola vez). Null si no está instalada, está desactivada, bloqueada o no se pudo cargar.
+     */
+    suspend fun source(id: Long): CatalogueSource? {
+        val pkg = sourceIndex[id]?.first ?: return null
+        return live.get(pkg)?.firstOrNull { it.id == id }
+    }
 
     /** La extensión instalada que trae la fuente [sourceId]. */
-    fun extensionOf(sourceId: Long): InstalledExtension? =
-        _installed.value.firstOrNull { ext -> ext.sources.any { it.id == sourceId } }
-
-    /** Fuentes en español de las extensiones activadas, en orden alfabético. */
-    fun enabledSources(): List<CatalogueSource> =
-        _installed.value.filter { usable(it) }.flatMap { it.sources }.sortedBy { it.name.lowercase() }
+    fun extensionOf(sourceId: Long): InstalledExtension? {
+        val pkg = sourceIndex[sourceId]?.first
+        val list = _installed.value
+        return pkg?.let { p -> list.firstOrNull { it.pkg == p } } ?: list.firstOrNull { ext -> ext.sources.any { it.id == sourceId } }
+    }
 
     /** Activada por el usuario y sin una incompatibilidad que la haya desactivado sola. */
     fun usable(ext: InstalledExtension): Boolean = ext.enabled && !health.isBlocked(ext.pkg)
@@ -206,6 +237,7 @@ class ExtensionManager(
         val ext = pkg?.let { p -> _installed.value.firstOrNull { it.pkg == p } } ?: sourceId?.let(::extensionOf) ?: return null
         val record = health.failure(ext.identity(), sourceId, op, error, sync)
         if (record.blocked) {
+            live.forget(ext.pkg)
             _installed.update { list -> list.map { if (it.pkg == ext.pkg) it.copy(error = BLOCKED_TEXT) else it } }
             rebuildIndex()
         }
@@ -229,13 +261,16 @@ class ExtensionManager(
     /** Sale del modo seguro y carga todas las extensiones. */
     suspend fun exitSafeMode() = withContext(Dispatchers.IO) {
         SafeMode.exit()
-        mutex.withLock { reloadAllLocked() }
+        val unknown = mutex.withLock { reloadAllLocked() }
+        if (unknown.isNotEmpty()) mutex.withLock { loadUnindexedLocked(unknown) }
     }
 
+    /** Vuelve a cargar una extensión ahora mismo (al volver a comprobarla). */
     private suspend fun reload(pkg: String) {
         val file = File(dir, "$pkg.ext")
         if (!file.exists()) return
         mutex.withLock {
+            live.forget(pkg)
             val fresh = load(file)
             _installed.update { list -> (list.filterNot { it.pkg == pkg } + fresh).sortedBy { it.name.lowercase() } }
             rebuildIndex()
@@ -369,7 +404,7 @@ class ExtensionManager(
 
     /** Si una extensión es solo para adultos (según su repositorio o lo que se apuntó al instalarla). */
     fun isAdult(pkg: String): Boolean =
-        loadRecords()[pkg]?.adult == true || _repos.value.any { r -> r.available.any { it.pkg == pkg && it.adult } }
+        index.nsfw(pkg) || loadRecords()[pkg]?.adult == true || _repos.value.any { r -> r.available.any { it.pkg == pkg && it.adult } }
 
     // ---- Copias de seguridad de las fuentes ----
 
@@ -528,6 +563,7 @@ class ExtensionManager(
             }
             saveRecords(loadRecords() + (ext.pkg to ExtensionRecord(ext.pkg, ext.name, ext.repoUrl, enabled = true, adult = ext.adult)))
             mutex.withLock {
+                live.forget(ext.pkg)
                 val loaded = load(target)
                 _installed.update { list -> (list.filterNot { it.pkg == ext.pkg } + loaded).sortedBy { it.name.lowercase() } }
                 rebuildIndex()
@@ -542,6 +578,8 @@ class ExtensionManager(
         mutex.withLock {
             File(dir, "$pkg.ext").let { it.setWritable(true); it.delete() }
             prefs.edit { remove(KEY_ICON + pkg) }
+            live.forget(pkg)
+            index.remove(listOf(pkg))
             saveRecords(loadRecords() - pkg)
             _installed.update { list -> list.filterNot { it.pkg == pkg } }
             rebuildIndex()
@@ -555,6 +593,8 @@ class ExtensionManager(
         mutex.withLock {
             prefs.edit { gone.forEach { pkg -> remove(KEY_ICON + pkg) } }
             gone.forEach { pkg -> File(dir, "$pkg.ext").let { it.setWritable(true); it.delete() } }
+            gone.forEach(live::forget)
+            index.remove(gone)
             saveRecords(loadRecords() - gone)
             _installed.update { list -> list.filterNot { it.pkg in gone } }
             rebuildIndex()
@@ -566,14 +606,48 @@ class ExtensionManager(
         prefs.edit { putStringSet(KEY_DISABLED, if (enabled) disabled - pkg else disabled + pkg) }
         loadRecords()[pkg]?.let { saveRecords(loadRecords() + (pkg to it.copy(enabled = enabled))) }
         _installed.update { list -> list.map { if (it.pkg == pkg) it.copy(enabled = enabled) else it } }
+        // Desactivada: su código deja de usarse. Activada: si nunca se cargó, se cargan ahora sus fuentes.
+        if (!enabled) live.forget(pkg)
         rebuildIndex()
+        val ext = _installed.value.firstOrNull { it.pkg == pkg }
+        if (enabled && ext != null && ext.sources.isEmpty() && ext.error == null) scope.launch { reload(pkg) }
+    }
+
+    /** Activa o desactiva varias de una vez (un solo guardado y un solo índice). */
+    fun setEnabled(pkgs: Collection<String>, enabled: Boolean) {
+        if (pkgs.isEmpty()) return
+        val set = pkgs.toSet()
+        val disabled = prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
+        prefs.edit { putStringSet(KEY_DISABLED, if (enabled) disabled - set else disabled + set) }
+        val records = loadRecords()
+        saveRecords(records + records.filterKeys { it in set }.mapValues { it.value.copy(enabled = enabled) })
+        _installed.update { list -> list.map { if (it.pkg in set) it.copy(enabled = enabled) else it } }
+        if (!enabled) set.forEach(live::forget)
+        rebuildIndex()
+        if (enabled) {
+            val missing = _installed.value.filter { it.pkg in set && it.sources.isEmpty() && it.error == null }
+            if (missing.isNotEmpty()) scope.launch { missing.forEach { reload(it.pkg) } }
+        }
     }
 
     // ---- Carga ----
 
-    private fun reloadAllLocked() {
+    /**
+     * Lee todas las instaladas sin ejecutar su código: las ya conocidas, del índice; las desactivadas, solo
+     * del archivo. Devuelve las activadas que aún no están en el índice (hay que cargarlas una vez).
+     */
+    private fun reloadAllLocked(): List<File> {
         val files = dir.listFiles().orEmpty().filter { it.isFile && it.extension == "ext" }
-        // Con muchas instaladas, cargarlas de una en una retrasaba el arranque varios segundos.
+        live.forgetAll()
+        val unknown = mutableListOf<File>()
+        val listed = files.mapNotNull { file -> describe(file) ?: run { unknown += file; null } }
+        _installed.value = listed.sortedBy { it.name.lowercase() }
+        rebuildIndex()
+        return unknown
+    }
+
+    /** Carga (ejecutando su código) las activadas que no estaban en el índice, varias a la vez. */
+    private fun loadUnindexedLocked(files: List<File>) {
         val loaded = if (files.size < 4) {
             files.map { load(it) }
         } else {
@@ -584,19 +658,76 @@ class ExtensionManager(
                 pool.shutdown()
             }
         }
-        _installed.value = loaded.sortedBy { it.name.lowercase() }
+        val pkgs = loaded.map { it.pkg }.toSet()
+        _installed.update { list -> (list.filterNot { it.pkg in pkgs } + loaded).sortedBy { it.name.lowercase() } }
         rebuildIndex()
     }
 
+    @Synchronized
     private fun rebuildIndex() {
-        sourceIndex = _installed.value.filter { usable(it) }.flatMap { it.sources }.associateBy { it.id }
+        sourceIndex = _installed.value.filter { usable(it) && it.error == null }
+            .flatMap { ext -> ext.sources.map { it.id to (ext.pkg to it) } }
+            .toMap()
     }
 
-    private fun load(file: File): InstalledExtension {
+    /**
+     * Una extensión instalada tal como se ve al abrir la app, sin ejecutar su código. Null si está activada
+     * pero aún no está en el índice (hay que cargarla con [load]).
+     */
+    private fun describe(file: File): InstalledExtension? {
+        val pkg = file.nameWithoutExtension
+        val enabled = pkg !in prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
+        val entry = index.get(pkg, file)
+        if (entry == null) {
+            if (enabled) return null
+            // Desactivada y nunca cargada: solo se lee el archivo (nombre, versión, firma), sin ejecutarla.
+            return when (val checked = inspect(file, enabled)) {
+                is Inspection.Failed -> checked.ext
+                is Inspection.Ok -> checked.toInstalled(emptyList(), enabled)
+            }
+        }
+        fun ext(sources: List<SourceMeta>, error: String? = null) = InstalledExtension(
+            pkg, entry.name, entry.versionCode, entry.versionName, prefs.getString(KEY_ICON + pkg, null), sources, enabled, error,
+        )
+        if (entry.signatures.none { it in trustedKeys() }) return ext(emptyList(), "Firma no reconocida")
+        // Apuntada con otra versión de Shiori que admitía otras bibliotecas: se vuelve a comprobar el archivo.
+        val lib = entry.lib
+        if (lib == null || lib < LIB_MIN || lib > LIB_MAX) {
+            if (enabled) return null
+            return when (val checked = inspect(file, enabled)) {
+                is Inspection.Failed -> checked.ext
+                is Inspection.Ok -> checked.toInstalled(emptyList(), enabled)
+            }
+        }
+        health.reevaluate(ExtIdentity(pkg, entry.name, entry.versionName, entry.versionCode))
+        if (enabled && health.isBlocked(pkg, entry.versionCode)) return ext(emptyList(), BLOCKED_TEXT)
+        if (enabled && SafeMode.isPaused(pkg)) return ext(emptyList(), PAUSED_TEXT)
+        return ext(entry.sources)
+    }
+
+    private sealed interface Inspection {
+        class Failed(val ext: InstalledExtension) : Inspection
+        class Ok(
+            val info: PackageInfo,
+            val name: String,
+            val code: Long,
+            val version: String,
+            val signatures: List<String>,
+            val classNames: String,
+            val nsfw: Boolean,
+            val lib: Double,
+        ) : Inspection
+    }
+
+    private fun Inspection.Ok.toInstalled(sources: List<SourceMeta>, enabled: Boolean, error: String? = null) =
+        InstalledExtension(info.packageName, name, code, version, prefs.getString(KEY_ICON + info.packageName, null), sources, enabled, error)
+
+    /** Lo que se puede comprobar del archivo sin ejecutar la extensión (formato, versión de la biblioteca, firma). */
+    private fun inspect(file: File, enabled: Boolean): Inspection {
         val fallbackPkg = file.nameWithoutExtension
-        val enabled = fallbackPkg !in prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
-        fun failed(name: String, reason: String, code: Long = 0, version: String = "") =
-            InstalledExtension(fallbackPkg, name, code, version, prefs.getString(KEY_ICON + fallbackPkg, null), emptyList(), enabled, reason)
+        fun failed(name: String, reason: String, code: Long = 0, version: String = "") = Inspection.Failed(
+            InstalledExtension(fallbackPkg, name, code, version, prefs.getString(KEY_ICON + fallbackPkg, null), emptyList(), enabled, reason),
+        )
 
         if (file.canWrite()) file.setReadOnly()
         val info = archiveInfo(file) ?: return failed(fallbackPkg, "Archivo dañado")
@@ -618,37 +749,102 @@ class ExtensionManager(
 
         val classNames = appInfo.metaData?.getString(META_SOURCE_CLASS)
             ?: return failed(name, "Extensión incompleta", code, version)
-        val identity = ExtIdentity(info.packageName, name, version, code)
+        val nsfw = runCatching { appInfo.metaData?.getInt(META_NSFW, 0) == 1 }.getOrDefault(false)
+        return Inspection.Ok(info, name, code, version, signatures, classNames, nsfw, lib)
+    }
+
+    /**
+     * Carga una extensión ejecutando su código (al instalarla, al volver a comprobarla o la primera vez que
+     * se abre con ella) y la apunta en el índice. Sus fuentes quedan creadas para esta sesión.
+     */
+    private fun load(file: File): InstalledExtension {
+        val enabled = file.nameWithoutExtension !in prefs.getStringSet(KEY_DISABLED, emptySet()).orEmpty()
+        val checked = when (val c = inspect(file, enabled)) {
+            is Inspection.Failed -> return c.ext
+            is Inspection.Ok -> c
+        }
+        val pkg = checked.info.packageName
+        val identity = ExtIdentity(pkg, checked.name, checked.version, checked.code)
         health.reevaluate(identity)
         // Sin ejecutar su código: incompatible con esta versión, o en pausa por el modo seguro.
-        if (health.isBlocked(info.packageName, code)) return failed(name, BLOCKED_TEXT, code, version)
-        if (SafeMode.isPaused(info.packageName)) return failed(name, PAUSED_TEXT, code, version)
-        return try {
-            val loader = delegateLastClassLoader(file.absolutePath, context.classLoader)
-            loaders[info.packageName] = loader
-            val sources = classNames.split(";").map { it.trim() }.filter { it.isNotEmpty() }
-                .map { if (it.startsWith(".")) info.packageName + it else it }
-                .flatMap { className ->
-                    when (val obj = Class.forName(className, false, loader).getDeclaredConstructor().newInstance()) {
-                        is Source -> listOf(obj)
-                        is SourceFactory -> obj.createSources()
-                        else -> emptyList()
-                    }
-                }
-                .filterIsInstance<CatalogueSource>()
-                .filter { isSpanish(it.lang) }
-            InstalledExtension(info.packageName, name, code, version, prefs.getString(KEY_ICON + info.packageName, null), sources, enabled)
-        } catch (e: LinkageError) {
-            // Clases que no encajan con las de esta versión de Shiori: se desactiva sola.
-            health.failure(identity, null, ExtOp.INIT, e)
-            failed(name, BLOCKED_TEXT, code, version)
-        } catch (e: Exception) {
-            // En Android una clase que no enlaza llega como ClassNotFoundException (con el LinkageError dentro).
-            if (health.failure(identity, null, ExtOp.INIT, e).blocked) return failed(name, BLOCKED_TEXT, code, version)
-            val root = generateSequence<Throwable>(e) { it.cause }.last()
-            failed(name, "No se pudo cargar: ${root.javaClass.simpleName}", code, version)
+        if (health.isBlocked(pkg, checked.code)) return checked.toInstalled(emptyList(), enabled, BLOCKED_TEXT)
+        if (SafeMode.isPaused(pkg)) return checked.toInstalled(emptyList(), enabled, PAUSED_TEXT)
+        return when (val made = create(file, pkg, checked.classNames, identity)) {
+            is Created.Failed -> checked.toInstalled(emptyList(), enabled, made.reason)
+            is Created.Ok -> {
+                val meta = made.sources.map { it.meta() }
+                index.put(IndexEntry(pkg, checked.name, checked.code, checked.version, file.length(), file.lastModified(), checked.signatures, checked.classNames, meta, checked.nsfw, checked.lib))
+                live.offer(pkg, made.sources)
+                checked.toInstalled(meta, enabled)
+            }
         }
     }
+
+    private sealed interface Created {
+        class Ok(val sources: List<CatalogueSource>) : Created
+        class Failed(val reason: String) : Created
+    }
+
+    /** Ejecuta la extensión: crea su cargador de clases y sus fuentes (solo las de español). */
+    private fun create(file: File, pkg: String, classNames: String, identity: ExtIdentity): Created = try {
+        val loader = delegateLastClassLoader(file.absolutePath, context.classLoader)
+        loaders[pkg] = loader
+        val sources = classNames.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+            .map { if (it.startsWith(".")) pkg + it else it }
+            .flatMap { className ->
+                when (val obj = Class.forName(className, false, loader).getDeclaredConstructor().newInstance()) {
+                    is Source -> listOf(obj)
+                    is SourceFactory -> obj.createSources()
+                    else -> emptyList()
+                }
+            }
+            .filterIsInstance<CatalogueSource>()
+            .filter { isSpanish(it.lang) }
+        Created.Ok(sources)
+    } catch (e: LinkageError) {
+        // Clases que no encajan con las de esta versión de Shiori: se desactiva sola.
+        health.failure(identity, null, ExtOp.INIT, e)
+        Created.Failed(BLOCKED_TEXT)
+    } catch (e: Exception) {
+        // En Android una clase que no enlaza llega como ClassNotFoundException (con el LinkageError dentro).
+        if (health.failure(identity, null, ExtOp.INIT, e).blocked) {
+            Created.Failed(BLOCKED_TEXT)
+        } else {
+            val root = generateSequence<Throwable>(e) { it.cause }.last()
+            Created.Failed("No se pudo cargar: ${root.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Crea las fuentes de una extensión ya listada (la primera vez que se le pide algo en esta sesión).
+     * Si falla, queda anotado y la extensión deja de usarse hasta volver a comprobarla.
+     */
+    private fun instantiate(pkg: String): List<CatalogueSource>? {
+        val ext = _installed.value.firstOrNull { it.pkg == pkg } ?: return null
+        if (!usable(ext) || ext.error != null || SafeMode.isPaused(pkg)) return null
+        val file = File(dir, "$pkg.ext")
+        val entry = index.get(pkg, file) ?: return null
+        val identity = ExtIdentity(pkg, ext.name, ext.versionName, ext.versionCode)
+        return when (val made = create(file, pkg, entry.classNames, identity)) {
+            is Created.Ok -> {
+                val meta = made.sources.map { it.meta() }
+                if (meta != entry.sources) {
+                    // La extensión ahora crea otras fuentes (p. ej. según sus ajustes): se actualiza la lista.
+                    index.put(entry.copy(sources = meta))
+                    _installed.update { list -> list.map { if (it.pkg == pkg) it.copy(sources = meta) else it } }
+                    rebuildIndex()
+                }
+                made.sources
+            }
+            is Created.Failed -> {
+                _installed.update { list -> list.map { if (it.pkg == pkg) it.copy(error = made.reason) else it } }
+                rebuildIndex()
+                null
+            }
+        }
+    }
+
+    private fun CatalogueSource.meta() = SourceMeta(id, name, lang, supportsLatest)
 
     private fun libVersion(info: PackageInfo): Double? {
         val meta = info.applicationInfo?.metaData?.get(META_LIB)
@@ -714,8 +910,11 @@ class ExtensionManager(
         const val META_SOURCE_CLASS = "tachiyomi.extension.class"
         const val META_NAME = "tachiyomix.name"
         const val META_LIB = "tachiyomix.extensionLib"
+        const val META_NSFW = "tachiyomi.extension.nsfw"
         const val LIB_MIN = 1.4
         const val LIB_MAX = 1.6
+        /** Extensiones que pueden estar cargándose a la vez (cada una lee su archivo y crea sus clases). */
+        const val INIT_PARALLEL = 3
 
         const val KEY_REPO_URL = "repo_url"
         const val KEY_REPOS = "repos"

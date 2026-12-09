@@ -161,6 +161,16 @@ class DetailViewModel(
         DetailState(manga = repository.cachedManga(mangaId), loading = repository.cachedManga(mangaId) == null),
     )
 
+    /** Formato de la obra: correcciones manuales y clasificación comprobada. */
+    val formats get() = repository.formats
+    val extMeta get() = repository.extMeta
+
+    /** Corrige a mano el formato (null = volver al automático). Manda sobre cualquier clasificación posterior. */
+    fun setFormat(format: com.mangamanhwa.app.data.WorkFormat?) {
+        val id = state.value.manga?.id ?: mangaId
+        viewModelScope.launch { repository.formats.setManual(id, format) }
+    }
+
     val state: StateFlow<DetailState> = combine(
         remote,
         repository.observeLibraryEntry(mangaId),

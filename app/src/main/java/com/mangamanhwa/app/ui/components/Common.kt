@@ -23,6 +23,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +54,8 @@ fun MangaCoverCard(
     highlight: String? = null,
     /** Texto pequeño bajo la portada (p. ej. "45 caps." o "Cap. 12"). */
     caption: String? = null,
+    /** La portada no se pudo cargar (para buscar otra o, si no hay, ocultarla con el filtro de calidad). */
+    onCoverError: (() -> Unit)? = null,
 ) {
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Box(
@@ -58,12 +65,28 @@ fun MangaCoverCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
-            AsyncImage(
-                model = coverUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            var failed by remember(coverUrl) { mutableStateOf(false) }
+            if (coverUrl == null || failed) {
+                // Sin portada: un marcador en su lugar (nunca un hueco vacío).
+                Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.align(Alignment.Center).size(40.dp),
+                )
+            }
+            if (coverUrl != null) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    onError = {
+                        failed = true
+                        onCoverError?.invoke()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()

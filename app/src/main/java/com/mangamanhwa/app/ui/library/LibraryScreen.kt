@@ -1,5 +1,7 @@
 package com.mangamanhwa.app.ui.library
 
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.GridView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -137,6 +139,9 @@ private fun LibraryTab(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val layout by viewModel.layout.collectAsStateWithLifecycle()
+    val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
+    val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
     val collapsed = remember { mutableStateListOf<ReadingStatus>() }
     var confirmDelete by remember { mutableStateOf(false) }
     val selecting = selection != null
@@ -149,7 +154,7 @@ private fun LibraryTab(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 150.dp),
+                columns = GridCells.Fixed(layout.columns),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (selecting) 96.dp else 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -178,6 +183,7 @@ private fun LibraryTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
+                        LayoutPicker(layout, viewModel::setLayout)
                         if (!selecting && state.totalInLibrary > 0) {
                             TextButton(onClick = { viewModel.startSelection() }) { Text("Gestionar lista") }
                         }
@@ -215,6 +221,8 @@ private fun LibraryTab(
                             val id = item.entry.mangaId
                             LibraryCard(
                                 item = item,
+                                layout = layout,
+                                format = libraryFormat(id, item.entry.originalLanguage, manualFormats, savedFormats),
                                 order = state.order,
                                 selected = selection?.contains(id),
                                 onClick = {
@@ -431,6 +439,9 @@ private fun SectionHeader(status: ReadingStatus, count: Int, collapsed: Boolean,
 @Composable
 private fun LibraryCard(
     item: LibraryItem,
+    layout: com.mangamanhwa.app.data.LibraryLayout,
+    /** Manga, Manhwa o Manhua (null si no se sabe). */
+    format: String?,
     order: List<ReadingStatus>,
     /** null = no se está gestionando la lista. */
     selected: Boolean?,
@@ -440,6 +451,12 @@ private fun LibraryCard(
     onStatusChange: (ReadingStatus) -> Unit,
 ) {
     val entry = item.entry
+    if (layout.isList) {
+        LibraryListRow(item, format, order, selected, onClick, onLongClick, onContinue, onStatusChange)
+        return
+    }
+    // Con 3 o 4 columnas no cabe el desplegable de estado: el estado se ve en el título de la sección.
+    val compact = layout.columns >= 3
     Column(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(
             Modifier
@@ -458,7 +475,7 @@ private fun LibraryCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
             ) {
-                kindOf(entry.originalLanguage)?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
+                format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
                 newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
                 if (item.withoutSource) {
                     Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
@@ -484,7 +501,7 @@ private fun LibraryCard(
         }
         Text(
             entry.title,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (layout.columns >= 4) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -493,14 +510,15 @@ private fun LibraryCard(
             item.progressText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = if (compact) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (selected == null) {
             Text(
                 when {
-                    item.withoutSource -> "Buscar dónde leer ›"
-                    item.progress != null -> "Continuar leyendo ›"
-                    else -> "Empezar a leer ›"
+                    item.withoutSource -> if (compact) "Buscar ›" else "Buscar dónde leer ›"
+                    item.progress != null -> if (compact) "Continuar ›" else "Continuar leyendo ›"
+                    else -> if (compact) "Empezar ›" else "Empezar a leer ›"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
@@ -509,7 +527,124 @@ private fun LibraryCard(
                     .clickable(onClick = onContinue)
                     .padding(vertical = 6.dp),
             )
-            StatusDropdown(item.status, order, onStatusChange)
+            if (!compact) StatusDropdown(item.status, order, onStatusChange)
+        }
+    }
+}
+
+/** Formato que se enseña en la biblioteca: el corregido o guardado en la obra y, si no, por su idioma original. */
+private fun libraryFormat(
+    id: String,
+    originalLanguage: String?,
+    manual: Map<String, com.mangamanhwa.app.data.WorkFormat>,
+    saved: Map<String, Pair<com.mangamanhwa.app.data.WorkFormat, Boolean>>,
+): String? {
+    val known = com.mangamanhwa.app.data.FormatStore.resolve(id, null, manual, saved)
+    return if (known.known) known.label else kindOf(originalLanguage)
+}
+
+/** Elegir cómo se ve la biblioteca sin ir a Ajustes. */
+@Composable
+private fun LayoutPicker(layout: com.mangamanhwa.app.data.LibraryLayout, onChange: (com.mangamanhwa.app.data.LibraryLayout) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(
+                if (layout.isList) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                contentDescription = "Visualización: ${layout.label}",
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            com.mangamanhwa.app.data.LibraryLayout.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label, fontWeight = if (option == layout) FontWeight.Bold else null) },
+                    leadingIcon = { if (option == layout) Icon(Icons.Filled.CheckCircle, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onChange(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Una obra en la vista de lista: portada pequeña y, al lado, título, formato, progreso y estado. */
+@Composable
+private fun LibraryListRow(
+    item: LibraryItem,
+    format: String?,
+    order: List<ReadingStatus>,
+    selected: Boolean?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onContinue: () -> Unit,
+    onStatusChange: (ReadingStatus) -> Unit,
+) {
+    val entry = item.entry
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected == true) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent,
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        Box(
+            Modifier
+                .width(72.dp)
+                .aspectRatio(0.7f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            AsyncImage(
+                model = entry.coverUrl,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (selected != null) {
+                Icon(
+                    if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (selected) "Seleccionada" else "Sin seleccionar",
+                    tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                )
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
+                newBadgeText(entry.newCount)?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
+                if (item.withoutSource) {
+                    Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+            Text(item.progressText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            if (selected == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            item.withoutSource -> "Buscar dónde leer ›"
+                            item.progress != null -> "Continuar ›"
+                            else -> "Empezar ›"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onContinue)
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    StatusDropdown(item.status, order, onStatusChange)
+                }
+            }
         }
     }
 }

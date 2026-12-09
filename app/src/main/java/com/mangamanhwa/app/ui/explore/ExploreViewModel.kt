@@ -30,6 +30,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import com.mangamanhwa.app.data.AdultMode
+import com.mangamanhwa.app.data.FanoutCount
+import com.mangamanhwa.app.data.QualityFilters
+import com.mangamanhwa.app.data.SearchMode
+import com.mangamanhwa.app.data.Settings
+import com.mangamanhwa.app.data.SourceOutcome
+import com.mangamanhwa.app.data.SourcePlan
+import com.mangamanhwa.app.data.fanOut
+import com.mangamanhwa.app.data.extensions.ExtIds
+import com.mangamanhwa.app.data.extensions.ExtOp
 
 /** Fuente elegida en Explorar: MangaDex, todas a la vez o una de las extensiones (su id). */
 const val SOURCE_MANGADEX = 0L
@@ -67,12 +81,27 @@ data class ExploreState(
     /** Cambia cada vez que se tocan los filtros (son objetos que se modifican en el sitio). */
     val filtersVersion: Int = 0,
     val filtersApplied: Boolean = false,
-    /** Búsqueda en todas las fuentes: cuántas han respondido ya de [searchTotal] (0 = no se está buscando). */
-    val searchDone: Int = 0,
-    val searchTotal: Int = 0,
+    /** Recuento de fuentes de la consulta en curso o de la última (con resultados, sin, con error, pendientes). */
+    val count: FanoutCount = FanoutCount(),
+    /** Modalidad de los resultados que se ven (la exhaustiva solo si se pidió para esta búsqueda). */
+    val mode: SearchMode = SearchMode.EXTENDED,
+    /** Fuentes que se consultan en la modalidad actual y en la exhaustiva (sin MangaDex). */
+    val targetTotal: Int = 0,
+    val exhaustiveTotal: Int = 0,
+    /** El usuario eligió proveedores principales o secundarios en Ajustes. */
+    val tiersConfigured: Boolean = false,
+    /** Ajustes de filtrado (calidad y modo estricto del +18). */
+    val quality: QualityFilters = QualityFilters(),
+    val strict: Boolean = false,
+    /** Obras cuya portada no cargó en esta sesión. */
+    val brokenCovers: Set<String> = emptySet(),
 ) {
     /** Siguen llegando resultados de otras fuentes. */
-    val searchingMore: Boolean get() = searchTotal > 0 && searchDone < searchTotal
+    val searchingMore: Boolean get() = count.running
+
+    /** Se puede ampliar la búsqueda a todas las fuentes compatibles (solo si se pide). */
+    val canSearchExhaustive: Boolean
+        get() = source == SOURCE_ALL && query.isNotBlank() && mode != SearchMode.EXHAUSTIVE && exhaustiveTotal > targetTotal
 
     val isExtSource: Boolean get() = source != SOURCE_MANGADEX && source != SOURCE_ALL
 
@@ -106,6 +135,8 @@ internal class Batch(
     val captions: Map<String, String> = emptyMap(),
     /** Títulos de cada obra encontrada en MangaDex (también las ocultas), para juntar repetidas en otros idiomas. */
     val aliases: List<List<String>> = emptyList(),
+    /** Recuento final de fuentes (solo al consultar varias). */
+    val count: FanoutCount = FanoutCount(),
 )
 
 class ExploreViewModel(
@@ -127,6 +158,9 @@ class ExploreViewModel(
     /** Comprobación de las obras de extensiones que se ven (+18, país). */
     val extMeta get() = repository.extMeta
 
+    /** Formatos corregidos a mano o guardados en la identidad de las obras. */
+    val formats get() = repository.formats
+
     /**
      * Cómo responde cada fuente en esta sesión: las que fallan o se pasan de tiempo dos veces
      * seguidas ya no se consultan al buscar en todas (con 200 extensiones, unas pocas lentas
@@ -141,12 +175,22 @@ class ExploreViewModel(
     /** Cambia con cada búsqueda nueva, para no mezclar resultados parciales de una anterior. */
     private var generation = 0
 
+    /** Ajustes al momento (modalidad, prioridades de fuentes, filtros). */
+    private var prefs = Settings()
+
+    /** Ya se hizo la primera carga (antes se esperaba a saber qué extensiones hay). */
+    private var started = false
+
+    /** Comprobaciones en segundo plano (+18, formato, capítulos) de los resultados de la búsqueda actual. */
+    private var background = newBackground()
+
+    private fun newBackground() = kotlinx.coroutines.CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
+    private val queued = HashSet<String>()
+
     init {
         loadGenres()
-        // Si se llega desde un género de Inicio, se muestra ese género (y solo se carga una vez).
-        if (!takeGenreRequest()) reload()
         viewModelScope.launch {
-            ExploreRequests.genre.collect { id -> if (id != null) takeGenreRequest() }
+            ExploreRequests.genre.collect { id -> if (id != null && started) takeGenreRequest() }
         }
         viewModelScope.launch {
             combine(ContentPrefs.adult, ContentPrefs.showAdult) { adult, show -> adult to (adult && show) }.collect { (adult, show) ->
@@ -154,31 +198,75 @@ class ExploreViewModel(
                 if (previous.adult == adult && previous.showAdult == show) return@collect
                 val wasShowing = previous.adultNow
                 _state.update { it.withAdult(adult, show) }
-                // Solo hace falta recargar si cambia lo que se ve.
-                if (wasShowing != _state.value.adultNow || previous.source != _state.value.source) reload()
+                // Solo hace falta recargar si cambia la fuente; el +18 se aplica sobre lo ya cargado (sin reordenar).
+                if (started && previous.source != _state.value.source) reload()
+                else if (started && wasShowing != _state.value.adultNow) refreshForAdult()
             }
         }
         viewModelScope.launch {
-            repository.extensions.sources.collect { sources ->
-                val previous = _state.value
-                // Con extensiones, por defecto se busca en todas las fuentes a la vez.
-                val source = when {
-                    previous.allSources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX -> SOURCE_ALL
-                    previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
-                    sources.isEmpty() && previous.source == SOURCE_ALL -> SOURCE_MANGADEX
-                    else -> previous.source
-                }
-                _state.update { it.copy(allSources = sources, source = source).withAdult(it.adult, it.showAdult) }
-                val now = _state.value
-                // "Todas las fuentes" cambia si se instalan o quitan fuentes.
-                val sourcesChanged = previous.sources.map { it.id } != now.sources.map { it.id }
-                when {
-                    now.source != previous.source -> reload()
-                    // Al instalar muchas de golpe llegan cambios seguidos: se espera a que terminen.
-                    now.source == SOURCE_ALL && sourcesChanged -> reload(debounceMs = 1500)
-                }
-            }
+            // Se espera (poco) a saber qué extensiones hay y a los ajustes: así la primera carga ya es la
+            // buena y no se repite (antes se cargaba MangaDex y enseguida otra vez con todas las fuentes).
+            runCatching { onSettings(settings.current()) }
+            withTimeoutOrNull(STARTUP_WAIT_MS) { repository.extensions.ready.first { it } }
+            launch { settings.settings.collect { onSettings(it) } }
+            repository.extensions.sources.collect { sources -> onSources(sources) }
         }
+    }
+
+    private fun onSettings(new: Settings) {
+        val old = prefs
+        prefs = new
+        _state.update {
+            it.copy(
+                quality = new.quality,
+                strict = new.adultMode == AdultMode.STRICT,
+                tiersConfigured = SourcePlan.configured(new.sourceTiers),
+            )
+        }
+        if (!started) return
+        val s = _state.value
+        val planChanged = old.searchMode != new.searchMode || old.sourceTiers != new.sourceTiers
+        if (s.source == SOURCE_ALL && planChanged && s.mode != SearchMode.EXHAUSTIVE) reload(debounceMs = 300)
+        else queueChecks(s.items)
+    }
+
+    private fun onSources(sources: List<SourceInfo>) {
+        val previous = _state.value
+        if (!started) {
+            started = true
+            // Con extensiones, por defecto se busca en todas las fuentes a la vez.
+            _state.update {
+                it.copy(allSources = sources, source = if (sources.isNotEmpty()) SOURCE_ALL else SOURCE_MANGADEX)
+                    .withAdult(it.adult, it.showAdult)
+            }
+            // Si se llega desde un género de Inicio, se muestra ese género (y solo se carga una vez).
+            if (!takeGenreRequest()) reload()
+            return
+        }
+        val source = when {
+            previous.allSources.isEmpty() && sources.isNotEmpty() && previous.source == SOURCE_MANGADEX -> SOURCE_ALL
+            previous.isExtSource && sources.none { it.id == previous.source } -> SOURCE_ALL
+            sources.isEmpty() && previous.source == SOURCE_ALL -> SOURCE_MANGADEX
+            else -> previous.source
+        }
+        _state.update { it.copy(allSources = sources, source = source).withAdult(it.adult, it.showAdult) }
+        val now = _state.value
+        // "Todas las fuentes" cambia si se instalan o quitan fuentes.
+        val sourcesChanged = previous.sources.map { it.id } != now.sources.map { it.id }
+        when {
+            now.source != previous.source -> reload()
+            // Al instalar muchas de golpe llegan cambios seguidos: se espera a que terminen.
+            now.source == SOURCE_ALL && sourcesChanged -> reload(debounceMs = 1500)
+        }
+    }
+
+    /**
+     * Cambió el botón +18: lo ya cargado se vuelve a filtrar en pantalla sin reordenar. Solo se vuelve a
+     * pedir a MangaDex (que filtra en su servidor) si se está viendo MangaDex o todas las fuentes.
+     */
+    private fun refreshForAdult() {
+        val s = _state.value
+        if (s.source == SOURCE_MANGADEX || s.source == SOURCE_ALL) reload() else queueChecks(s.items)
     }
 
     /** Aplica el género pedido desde Inicio, si hay uno. Devuelve true si recargó. */
@@ -311,27 +399,52 @@ class ExploreViewModel(
         reload()
     }
 
-    fun reload(debounceMs: Long = 0) {
+    /** Busca en todas las fuentes compatibles (solo para esta búsqueda; nunca se hace sola). */
+    fun searchExhaustive() {
+        if (_state.value.query.isBlank()) return
+        reload(exhaustive = true)
+    }
+
+    /** Rápida o ampliada (se recuerda). */
+    fun setSearchMode(mode: SearchMode) {
+        viewModelScope.launch { settings.setSearchMode(mode) }
+        if (mode == prefs.searchMode && _state.value.mode != SearchMode.EXHAUSTIVE) return
+        prefs = prefs.copy(searchMode = mode)
+        reload()
+    }
+
+    /** La portada de una obra no cargó (se busca otra o, con el filtro de calidad, se oculta). */
+    fun onCoverError(id: String) = _state.update { it.copy(brokenCovers = it.brokenCovers + id) }
+
+    fun reload(debounceMs: Long = 0, exhaustive: Boolean = false) {
         searchJob?.cancel()
+        background.coroutineContext[Job]?.cancel()
+        background = newBackground()
+        queued.clear()
         val gen = ++generation
         searchJob = viewModelScope.launch {
             if (debounceMs > 0) delay(debounceMs)
             _state.update {
+                val mode = if (exhaustive) SearchMode.EXHAUSTIVE else prefs.searchMode
                 it.copy(
                     loading = true,
+                    // Si se estaba pidiendo la página siguiente de la búsqueda anterior, se cancela con ella.
+                    loadingMore = false,
                     error = null,
                     items = emptyList(),
                     readable = emptyMap(),
                     captions = emptyMap(),
                     hasMore = false,
                     nextOffset = 0,
-                    searchDone = 0,
-                    searchTotal = 0,
+                    count = FanoutCount(),
+                    mode = mode,
+                    targetTotal = plan(it, mode).size,
+                    exhaustiveTotal = plan(it, SearchMode.EXHAUSTIVE).size,
                 )
             }
             val s = _state.value
-            // Buscando en todas las fuentes, lo que va llegando se muestra enseguida.
-            val publish: (Batch, Int, Int) -> Unit = { batch, done, total ->
+            // Varias fuentes: lo que va llegando se muestra enseguida (sin esperar a las lentas).
+            val publish: (Batch, FanoutCount) -> Unit = { batch, count ->
                 if (gen == generation) {
                     _state.update {
                         val show = batch.items.isNotEmpty()
@@ -340,61 +453,112 @@ class ExploreViewModel(
                             readable = if (show) batch.items.readableMap() else it.readable,
                             captions = if (show) batch.captions else it.captions,
                             loading = it.loading && !show,
-                            searchDone = done,
-                            searchTotal = total,
+                            count = count,
                         )
                     }
+                    if (batch.items.isNotEmpty()) queueChecks(_state.value.items)
                 }
             }
-            runCatching {
-                if (s.source == SOURCE_ALL && s.query.isNotBlank()) fetchAll(s, publish)
-                else fetch(s, offset = 0, known = emptySet())
+            try {
+                val batch = when {
+                    s.source == SOURCE_ALL && s.query.isNotBlank() -> fetchAll(s, publish)
+                    s.source == SOURCE_ALL && s.sources.isNotEmpty() -> fetchAllBrowse(s, 0, publish)
+                    else -> fetch(s, offset = 0, known = emptySet())
+                }
+                _state.update {
+                    it.copy(
+                        items = batch.items.map { p -> p.first }.distinctBy { m -> m.id },
+                        readable = batch.items.readableMap(),
+                        captions = batch.captions,
+                        nextOffset = batch.nextOffset,
+                        hasMore = batch.hasMore,
+                        loading = false,
+                        count = batch.count,
+                    )
+                }
+                queueChecks(_state.value.items)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(loading = false, error = e.toUserMessage()) }
             }
-                .onSuccess { batch ->
-                    _state.update {
-                        it.copy(
-                            items = batch.items.map { p -> p.first }.distinctBy { m -> m.id },
-                            readable = batch.items.readableMap(),
-                            captions = batch.captions,
-                            nextOffset = batch.nextOffset,
-                            hasMore = batch.hasMore,
-                            loading = false,
-                            searchDone = 0,
-                            searchTotal = 0,
-                        )
-                    }
-                }
-                .onFailure { e ->
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    _state.update { it.copy(loading = false, error = e.toUserMessage(), searchDone = 0, searchTotal = 0) }
-                }
         }
     }
 
     fun loadMore() {
         val s = _state.value
         if (s.loading || s.loadingMore || !s.hasMore) return
+        val gen = generation
         searchJob = viewModelScope.launch {
             _state.update { it.copy(loadingMore = true) }
-            runCatching { fetch(s, offset = s.nextOffset, known = s.items.map { it.id }.toSet()) }
-                .onSuccess { batch ->
+            val before = s.items
+            // "Todas las fuentes": lo nuevo se va añadiendo al final según llega.
+            val publish: (Batch, FanoutCount) -> Unit = { batch, count ->
+                if (gen == generation && batch.items.isNotEmpty()) {
                     _state.update { current ->
                         current.copy(
-                            // Una misma obra dos veces cerraba la app (la cuadrícula exige ids únicos).
-                            items = (current.items + batch.items.map { it.first }).distinctBy { it.id },
-                            readable = current.readable + batch.items.readableMap(),
-                            captions = current.captions + batch.captions,
-                            nextOffset = batch.nextOffset,
-                            hasMore = batch.hasMore,
-                            loadingMore = false,
+                            items = (before + batch.items.map { it.first }).distinctBy { it.id },
+                            captions = s.captions + batch.captions,
+                            readable = s.readable + batch.items.readableMap(),
+                            count = count,
                         )
                     }
                 }
-                .onFailure { e ->
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    _state.update { it.copy(loadingMore = false) }
+            }
+            try {
+                val batch = if (s.source == SOURCE_ALL && s.query.isBlank() && s.sources.isNotEmpty()) {
+                    fetchAllBrowse(s, s.nextOffset, publish)
+                } else {
+                    fetch(s, offset = s.nextOffset, known = s.items.map { it.id }.toSet())
                 }
+                _state.update { current ->
+                    current.copy(
+                        // Una misma obra dos veces cerraba la app (la cuadrícula exige ids únicos).
+                        items = (before + batch.items.map { it.first }).distinctBy { it.id },
+                        readable = s.readable + batch.items.readableMap(),
+                        captions = s.captions + batch.captions,
+                        nextOffset = batch.nextOffset,
+                        hasMore = batch.hasMore,
+                        loadingMore = false,
+                        count = if (batch.count.total > 0) batch.count else current.count,
+                    )
+                }
+                queueChecks(_state.value.items)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(loadingMore = false) }
+            }
         }
+    }
+
+    /**
+     * Comprobaciones en segundo plano de las obras de extensiones que no se pueden dejar para cuando se
+     * ven: con el modo estricto o los filtros de calidad, las que aún no se han comprobado no se muestran
+     * (y nunca llegarían a verse). Pocas a la vez (los límites están en [com.mangamanhwa.app.data.extensions.ExtMetaStore])
+     * y como mucho [MAX_BACKGROUND_CHECKS] por búsqueda.
+     */
+    private fun queueChecks(items: List<Manga>) {
+        val s = _state.value
+        val needMeta = (s.strict && !s.adultNow) || s.quality.hideUnknownFormat
+        val needChapters = s.quality.hideUnchecked
+        if (!needMeta && !needChapters) return
+        items.asSequence()
+            .filter { ExtIds.isExt(it.id) && it.id !in queued }
+            .take((MAX_BACKGROUND_CHECKS - queued.size).coerceAtLeast(0))
+            .forEach { m ->
+                queued += m.id
+                background.launch {
+                    try {
+                        if (needMeta) repository.extMeta.check(m)
+                        if (needChapters) repository.extMeta.checkChapters(m)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Queda como "sin comprobar".
+                    }
+                }
+            }
     }
 
     /**
@@ -404,9 +568,9 @@ class ExploreViewModel(
      */
     private suspend fun fetch(s: ExploreState, offset: Int, known: Set<String>): Batch = when {
         s.isExtSource -> fetchExtension(s, offset, known)
-        s.source == SOURCE_ALL && s.query.isNotBlank() -> fetchAll(s) { _, _, _ -> }
+        s.source == SOURCE_ALL && s.query.isNotBlank() -> fetchAll(s) { _, _ -> }
         // Con filtros de MangaDex también se piden las extensiones: se filtran en el móvil (LocalFilters).
-        s.source == SOURCE_ALL && s.sources.isNotEmpty() -> fetchAllBrowse(s, offset)
+        s.source == SOURCE_ALL && s.sources.isNotEmpty() -> fetchAllBrowse(s, offset) { _, _ -> }
         else -> fetchMangaDex(s, offset, known)
     }
 
@@ -423,185 +587,242 @@ class ExploreViewModel(
         return Batch(items.map { it to null }, offset + 1, result.hasNextPage && result.items.isNotEmpty())
     }
 
+    /** Las fuentes de extensión que se consultan en [mode] (ver [SourcePlan]). */
+    private fun plan(s: ExploreState, mode: SearchMode): List<SourceInfo> = SourcePlan.targets(
+        s.sources,
+        prefs.sourceTiers,
+        mode,
+        rank = { sourceLatency[it.id] ?: UNKNOWN_LATENCY_MS },
+        skip = { (sourceFailures[it.id] ?: 0) >= MAX_FAILURES || repository.extensions.isSuspended(it.id) },
+    )
+
+    /** Mide lo que tarda una fuente (las rápidas se consultan primero en esta sesión). */
+    private suspend fun <T> timed(id: Long, call: suspend () -> T): T {
+        val start = System.currentTimeMillis()
+        val result = call()
+        sourceLatency[id] = System.currentTimeMillis() - start
+        return result
+    }
+
     /**
-     * Pide algo a varias fuentes a la vez, como mucho [EXT_PARALLEL] al mismo tiempo, y se queda con lo
-     * que haya llegado en [totalMs] (las que tarden más se descartan). Con muchas extensiones
-     * instaladas, lanzarlas todas juntas agotaba la memoria del móvil.
+     * Anota cómo respondió cada fuente: las que fallan o no responden dos veces seguidas dejan de
+     * consultarse en esta sesión. Si no respondió ninguna, lo más probable es que no haya internet y no
+     * es culpa de las fuentes.
      */
-    private suspend fun <T> gather(
-        sources: List<SourceInfo>,
-        totalMs: Long,
-        perSourceMs: Long = EXT_SEARCH_TIMEOUT_MS,
-        onEach: (SourceInfo, Result<T>) -> Unit = { _, _ -> },
-        call: suspend (SourceInfo) -> T,
-    ): List<Pair<SourceInfo, Result<T>>> = coroutineScope {
-        val gate = Semaphore(EXT_PARALLEL)
-        val results = ConcurrentHashMap<Long, Result<T>>()
-        val jobs = sources.map { src ->
-            launch {
-                gate.withPermit {
-                    val start = System.currentTimeMillis()
-                    val r = runCatching {
-                        withTimeoutOrNull(perSourceMs) { call(src) } ?: run {
-                            repository.extensions.timedOut(src.id, com.mangamanhwa.app.data.extensions.ExtOp.SEARCH, perSourceMs)
-                            error("La fuente tardó demasiado")
-                        }
-                    }
-                    if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@withPermit
-                    results[src.id] = r
-                    if (r.isSuccess) {
-                        sourceFailures.remove(src.id)
-                        sourceLatency[src.id] = System.currentTimeMillis() - start
-                    }
-                    onEach(src, r)
-                }
-            }
-        }
-        withTimeoutOrNull(totalMs) { jobs.joinAll() }
-        jobs.forEach { it.cancel() }
-        // Las que fallaron o no llegaron a tiempo cuentan como fallo, salvo si no respondió ninguna
-        // (entonces lo más probable es que no haya internet, y no es culpa de las fuentes).
-        if (results.values.any { it.isSuccess }) {
-            sources.forEach { src ->
-                if (results[src.id]?.isSuccess != true) sourceFailures.merge(src.id, 1, Int::plus)
-            }
-        }
-        sources.mapNotNull { src -> results[src.id]?.let { src to it } }
+    private fun noteOutcomes(outcomes: Map<Long, Boolean>) {
+        if (outcomes.values.none { it }) return
+        outcomes.forEach { (id, ok) -> if (ok) sourceFailures.remove(id) else sourceFailures.merge(id, 1, Int::plus) }
     }
 
     /** La fuente aún puede dar más resultados en "Todas las fuentes". */
     private fun browsable(id: Long) = id !in exhaustedSources && (sourceFailures[id] ?: 0) < MAX_FAILURES
 
-    /** Fuentes que merece la pena consultar al mezclar todas: sin las que fallan, las rápidas primero. */
-    private fun healthy(sources: List<SourceInfo>): List<SourceInfo> =
-        sources.filter { (sourceFailures[it.id] ?: 0) < MAX_FAILURES && !repository.extensions.isSuspended(it.id) }
-            .sortedBy { sourceLatency[it.id] ?: UNKNOWN_LATENCY_MS }
+    /** Cómo quedó MangaDex en el recuento (cuenta como una fuente más). */
+    private fun mangaDexCount(result: Result<Batch>?): FanoutCount = when {
+        result == null -> FanoutCount(total = 1)
+        result.isFailure -> FanoutCount(total = 1, failed = 1)
+        result.getOrNull()?.items.isNullOrEmpty() -> FanoutCount(total = 1, empty = 1)
+        else -> FanoutCount(total = 1, withResults = 1)
+    }
 
     /**
-     * Busca a la vez en MangaDex y en todas las extensiones y junta las obras repetidas
-     * (mismo título): se muestra una sola vez, indicando en cuántas fuentes está.
-     * [publish] recibe los resultados parciales (y cuántas fuentes han respondido) según llegan.
+     * Busca a la vez en MangaDex y en las extensiones de la modalidad elegida y junta las obras repetidas
+     * (mismo título): se muestra una sola vez, indicando en cuántas fuentes está. [publish] recibe los
+     * resultados parciales y el recuento según llegan.
      */
-    private suspend fun fetchAll(s: ExploreState, publish: (Batch, Int, Int) -> Unit): Batch = coroutineScope {
+    private suspend fun fetchAll(s: ExploreState, publish: (Batch, FanoutCount) -> Unit): Batch = coroutineScope {
         val query = s.query.trim()
-        val targets = healthy(s.sources)
-        val total = targets.size + 1
+        val targets = plan(s, s.mode)
+        val byId = targets.associateBy { it.id }
         var md: Result<Batch>? = null
         val ext = ArrayList<Pair<SourceInfo, Result<ExtPage>>>()
+        val outcomes = HashMap<Long, Boolean>()
+        var extCount = FanoutCount(total = targets.size)
         var lastPublish = 0L
         var flushPending = false
-        fun done() = (if (md != null) 1 else 0) + ext.size
-        fun maybePublish(force: Boolean) {
-            val now = System.currentTimeMillis()
-            if (!force && now - lastPublish < PUBLISH_EVERY_MS) {
-                // Sin redibujar en cada respuesta: el contador al momento y la lista un poco después.
-                publish(Batch(emptyList(), 0, false), done(), total)
-                if (!flushPending) {
-                    flushPending = true
-                    launch {
-                        delay(PUBLISH_EVERY_MS)
-                        flushPending = false
-                        lastPublish = System.currentTimeMillis()
-                        publish(mergeAll(query, md, ext), done(), total)
-                    }
-                }
-                return
+        fun counted() = extCount + mangaDexCount(md)
+        fun schedule(force: Boolean) {
+            // El contador al momento; la lista como mucho cada [PUBLISH_EVERY_MS] (juntar es costoso).
+            publish(Batch(emptyList(), 0, false), counted())
+            if (flushPending) return
+            flushPending = true
+            launch {
+                val wait = PUBLISH_EVERY_MS - (System.currentTimeMillis() - lastPublish)
+                if (!force && wait > 0) delay(wait)
+                flushPending = false
+                lastPublish = System.currentTimeMillis()
+                val snapshotMd = md
+                val snapshotExt = ext.toList()
+                publish(withContext(Dispatchers.Default) { mergeAll(query, snapshotMd, snapshotExt) }, counted())
             }
-            lastPublish = now
-            publish(mergeAll(query, md, ext), done(), total)
         }
         val mangaDex = launch {
-            md = runCatching { fetchMangaDex(s, 0, emptySet()) }
-            if (md?.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
-            maybePublish(force = true)
+            val r = runCatching { fetchMangaDex(s, 0, emptySet()) }
+            if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
+            md = r
+            schedule(force = true)
         }
-        gather(
-            targets,
-            ALL_SEARCH_TOTAL_MS,
-            perSourceMs = ALL_SEARCH_SOURCE_MS,
-            onEach = { src, r ->
-                ext += src to r
-                maybePublish(force = r.getOrNull()?.items?.isNotEmpty() == true && ext.size <= 3)
-            },
-        ) { src -> repository.extensions.search(src.id, query, 1) }
+        // La exhaustiva (pedida por el usuario) tiene más margen: son muchas más fuentes.
+        val exhaustive = s.mode == SearchMode.EXHAUSTIVE
+        extCount = fanOut(
+            targets.map { it.id },
+            if (exhaustive) EXHAUSTIVE_PARALLEL else EXT_PARALLEL,
+            perSourceMs = { ALL_SEARCH_SOURCE_MS },
+            totalMs = if (exhaustive) EXHAUSTIVE_TOTAL_MS else ALL_SEARCH_TOTAL_MS,
+            isEmpty = { page: ExtPage -> page.items.isEmpty() },
+            call = { id -> timed(id) { repository.extensions.search(id, query, 1) } },
+        ) { id, outcome, count ->
+            extCount = count
+            val src = byId.getValue(id)
+            when (outcome) {
+                is SourceOutcome.Ok -> {
+                    ext += src to Result.success(outcome.value)
+                    outcomes[id] = true
+                }
+                is SourceOutcome.Failed -> {
+                    ext += src to Result.failure(outcome.error)
+                    outcomes[id] = false
+                }
+                SourceOutcome.TimedOut -> {
+                    repository.extensions.timedOut(id, ExtOp.SEARCH, ALL_SEARCH_SOURCE_MS)
+                    outcomes[id] = false
+                }
+            }
+            val found = (outcome as? SourceOutcome.Ok)?.value?.items?.isNotEmpty() == true
+            schedule(force = found && ext.count { it.second.isSuccess } <= 3)
+        }
         mangaDex.join()
+        noteOutcomes(outcomes)
 
-        val result = mergeAll(query, md, ext)
+        val result = withContext(Dispatchers.Default) { mergeAll(query, md, ext) }
         if (result.items.isEmpty() && md?.isSuccess != true && ext.none { it.second.isSuccess }) {
             throw md?.exceptionOrNull() ?: ext.firstNotNullOfOrNull { it.second.exceptionOrNull() }
                 ?: java.io.IOException("Ninguna fuente respondió a tiempo.")
         }
-        result
+        Batch(result.items, 0, false, result.captions, count = counted())
     }
 
     /**
-     * "Todas las fuentes" sin búsqueda: populares (o recientes) de MangaDex y de las extensiones,
-     * intercaladas. Cada vez se consulta un grupo de [BROWSE_GROUP] extensiones (y se va rotando),
-     * para que cargue rápido aunque haya cien instaladas. [offset] cuenta las cargas.
+     * "Todas las fuentes" sin búsqueda: populares (o recientes) de MangaDex y de las extensiones de la
+     * modalidad elegida (nunca la exhaustiva), intercaladas. Cada carga consulta un grupo de [BROWSE_GROUP]
+     * extensiones (y se va rotando). Lo que llega se muestra enseguida y se añade al final, sin mover lo que
+     * ya se ve. [offset] cuenta las cargas.
      */
-    private suspend fun fetchAllBrowse(s: ExploreState, offset: Int): Batch = coroutineScope {
+    private suspend fun fetchAllBrowse(s: ExploreState, offset: Int, publish: (Batch, FanoutCount) -> Unit): Batch = coroutineScope {
         if (offset == 0) {
             allMangaDexOffset = 0
             allMangaDexDone = false
             exhaustedSources.clear()
             // El orden se fija al empezar: así cada fuente recibe sus páginas en orden (1, 2, 3...).
-            browseOrder = healthy(s.sources)
+            browseOrder = plan(s, if (s.mode == SearchMode.QUICK) SearchMode.QUICK else SearchMode.EXTENDED)
         }
         val groups = browseOrder.chunked(BROWSE_GROUP)
+        val slots = groups.size.coerceAtLeast(1)
         // Lo ya mostrado no se repite (ni por id ni por título).
         val seen = HashSet<String>()
         s.items.takeIf { offset > 0 }?.forEach { seen += it.id; seen += normalizeTitle(it.title).ifEmpty { it.id } }
         val items = mutableListOf<Pair<Manga, Readability?>>()
         val captions = HashMap<String, String>()
+        val arrived = ArrayList<Pair<String, List<Pair<Manga, Readability?>>>>()
+        val outcomes = HashMap<Long, Boolean>()
         var load = offset
         var firstError: Throwable? = null
         var anyOk = false
-        // Si un grupo ya no tiene nada nuevo se pasa al siguiente, para no quedarse sin resultados.
-        var tries = 0
-        while (items.size < MIN_BATCH && tries < groups.size.coerceAtLeast(1)) {
-            tries++
-            val group = groups.getOrNull(load % groups.size.coerceAtLeast(1)).orEmpty()
-                .filter { browsable(it.id) }
-            val page = load / groups.size.coerceAtLeast(1) + 1
-            load++
-            val mangaDex = async {
-                if (allMangaDexDone) null else runCatching { fetchMangaDex(s, allMangaDexOffset, emptySet()) }
+        var done = FanoutCount()
+        var extCount = FanoutCount()
+        var mdCount = FanoutCount()
+        var lastPublish = 0L
+        var flushPending = false
+        fun counted() = done + extCount + mdCount
+        fun flush() {
+            if (arrived.isNotEmpty()) {
+                interleaveInto(arrived, items, captions, seen)
+                arrived.clear()
             }
-            val ext = gather(group, BROWSE_TOTAL_MS, perSourceMs = BROWSE_SOURCE_MS) { src ->
-                if (s.order == SortOrder.LATEST) repository.extensions.latest(src.id, page)
-                else repository.extensions.popular(src.id, page)
+            lastPublish = System.currentTimeMillis()
+            publish(Batch(items.toList(), load, true, captions.toMap()), counted())
+        }
+        fun schedule(force: Boolean) {
+            if (force || System.currentTimeMillis() - lastPublish >= PUBLISH_EVERY_MS) {
+                flush()
+                return
             }
-            val md = mangaDex.await()
-            md?.getOrNull()?.let {
-                allMangaDexOffset = it.nextOffset
-                allMangaDexDone = !it.hasMore
-            }
-            ext.forEach { (src, r) -> if (r.getOrNull()?.hasNextPage == false) exhaustedSources += src.id }
-            anyOk = anyOk || md?.isSuccess == true || ext.any { it.second.isSuccess }
-            firstError = firstError ?: md?.exceptionOrNull() ?: ext.firstNotNullOfOrNull { it.second.exceptionOrNull() }
-
-            // Columnas por fuente, luego se van tomando de una en una.
-            val lanes = buildList {
-                md?.getOrNull()?.let { add("MangaDex" to it.items) }
-                ext.forEach { (src, r) -> r.getOrNull()?.let { add(src.name to it.items.map { m -> m to null }) } }
-            }
-            val longest = lanes.maxOfOrNull { it.second.size } ?: 0
-            for (i in 0 until longest) {
-                lanes.forEach { (name, list) ->
-                    val pair = list.getOrNull(i) ?: return@forEach
-                    val key = normalizeTitle(pair.first.title).ifEmpty { pair.first.id }
-                    if (pair.first.id !in seen && seen.add(key)) {
-                        seen += pair.first.id
-                        items += pair
-                        if (name != "MangaDex") captions[pair.first.id] = name
-                    }
+            publish(Batch(emptyList(), 0, false), counted())
+            if (!flushPending) {
+                flushPending = true
+                launch {
+                    delay(PUBLISH_EVERY_MS)
+                    flushPending = false
+                    flush()
                 }
             }
+        }
+        // Si un grupo ya no tiene nada nuevo se pasa al siguiente, para no quedarse sin resultados.
+        var tries = 0
+        while (items.size < MIN_BATCH && tries < slots) {
+            tries++
+            val group = groups.getOrNull(load % slots).orEmpty().filter { browsable(it.id) }
+            val page = load / slots + 1
+            load++
+            val byId = group.associateBy { it.id }
+            extCount = FanoutCount(total = group.size)
+            mdCount = if (allMangaDexDone) FanoutCount() else FanoutCount(total = 1)
+            val mangaDex = if (allMangaDexDone) null else launch {
+                val r = runCatching { fetchMangaDex(s, allMangaDexOffset, emptySet()) }
+                if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
+                mdCount = mangaDexCount(r)
+                r.getOrNull()?.let {
+                    allMangaDexOffset = it.nextOffset
+                    allMangaDexDone = !it.hasMore
+                    anyOk = true
+                    arrived += "MangaDex" to it.items
+                }
+                firstError = firstError ?: r.exceptionOrNull()
+                schedule(force = items.isEmpty())
+            }
+            extCount = fanOut(
+                group.map { it.id },
+                EXT_PARALLEL,
+                perSourceMs = { BROWSE_SOURCE_MS },
+                totalMs = BROWSE_TOTAL_MS,
+                isEmpty = { p: ExtPage -> p.items.isEmpty() },
+                call = { id ->
+                    timed(id) {
+                        if (s.order == SortOrder.LATEST) repository.extensions.latest(id, page) else repository.extensions.popular(id, page)
+                    }
+                },
+            ) { id, outcome, count ->
+                extCount = count
+                val src = byId.getValue(id)
+                when (outcome) {
+                    is SourceOutcome.Ok -> {
+                        outcomes[id] = true
+                        anyOk = true
+                        if (!outcome.value.hasNextPage) exhaustedSources += id
+                        arrived += src.name to outcome.value.items.map { it to null }
+                    }
+                    is SourceOutcome.Failed -> {
+                        outcomes[id] = false
+                        firstError = firstError ?: outcome.error
+                    }
+                    SourceOutcome.TimedOut -> {
+                        outcomes[id] = false
+                        repository.extensions.timedOut(id, ExtOp.SEARCH, BROWSE_SOURCE_MS)
+                    }
+                }
+                schedule(force = items.isEmpty() && (outcome as? SourceOutcome.Ok)?.value?.items?.isNotEmpty() == true)
+            }
+            mangaDex?.join()
+            done += extCount + mdCount
+            extCount = FanoutCount()
+            mdCount = FanoutCount()
+            flush()
             if (allMangaDexDone && browseOrder.none { browsable(it.id) }) break
         }
+        noteOutcomes(outcomes)
         if (items.isEmpty() && !anyOk) firstError?.let { throw it }
         val more = !allMangaDexDone || browseOrder.any { browsable(it.id) }
-        Batch(items, load, more && (items.isNotEmpty() || offset == 0), captions)
+        Batch(items, load, more && (items.isNotEmpty() || offset == 0), captions, count = done)
     }
 
     private suspend fun fetchMangaDex(s: ExploreState, offset: Int, known: Set<String>): Batch {
@@ -629,16 +850,21 @@ class ExploreViewModel(
     private companion object {
         const val MIN_BATCH = 15
         const val MAX_PAGES_PER_BATCH = 4
-        const val EXT_SEARCH_TIMEOUT_MS = 20_000L
         /** Extensiones consultadas a la vez (el catálogo limita además a 8 en toda la app). */
-        const val EXT_PARALLEL = 8
+        const val EXT_PARALLEL = 6
         /** Extensiones por cada carga de "Todas las fuentes". */
         const val BROWSE_GROUP = 8
-        const val BROWSE_TOTAL_MS = 12_000L
-        const val BROWSE_SOURCE_MS = 10_000L
+        const val BROWSE_TOTAL_MS = 10_000L
+        const val BROWSE_SOURCE_MS = 8_000L
+        /** Al abrir Explorar se espera como mucho esto a saber qué extensiones hay (se leen sin ejecutarlas). */
+        const val STARTUP_WAIT_MS = 2_500L
+        /** Comprobaciones en segundo plano por búsqueda (modo estricto y filtros de calidad). */
+        const val MAX_BACKGROUND_CHECKS = 120
         /** Buscando en todas: lo que una fuente tarde de más se descarta (las demás siguen). */
         const val ALL_SEARCH_SOURCE_MS = 10_000L
         const val ALL_SEARCH_TOTAL_MS = 30_000L
+        const val EXHAUSTIVE_PARALLEL = 8
+        const val EXHAUSTIVE_TOTAL_MS = 60_000L
         const val PUBLISH_EVERY_MS = 600L
         /** Fallos seguidos tras los que una fuente se salta al mezclar todas (en esta sesión). */
         const val MAX_FAILURES = 2
@@ -698,6 +924,30 @@ fun normalizeTitle(title: String): String =
 
 private val ACCENT_MARKS = Regex("\\p{Mn}+")
 private val SPACES = Regex("\\s+")
+
+/**
+ * Añade al final de [items] lo que trajo cada fuente ([lanes]), tomando una obra de cada una por turnos
+ * y sin repetir obras ya vistas (por id o por título). Lo que ya estaba no se mueve.
+ */
+internal fun interleaveInto(
+    lanes: List<Pair<String, List<Pair<Manga, Readability?>>>>,
+    items: MutableList<Pair<Manga, Readability?>>,
+    captions: MutableMap<String, String>,
+    seen: MutableSet<String>,
+) {
+    val longest = lanes.maxOfOrNull { it.second.size } ?: 0
+    for (i in 0 until longest) {
+        lanes.forEach { (name, list) ->
+            val pair = list.getOrNull(i) ?: return@forEach
+            val key = normalizeTitle(pair.first.title).ifEmpty { pair.first.id }
+            if (pair.first.id !in seen && seen.add(key)) {
+                seen += pair.first.id
+                items += pair
+                if (name != "MangaDex") captions[pair.first.id] = name
+            }
+        }
+    }
+}
 
 /** Junta los resultados de MangaDex y de las extensiones, sin repetir obras (aunque tengan el título en otro idioma). */
 internal fun mergeAll(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -164,7 +165,14 @@ fun DetailScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                item { Header(manga, state.scheduleText) }
+                item {
+                    val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
+                    val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
+                    val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
+                    val auto = com.mangamanhwa.app.ui.explore.LocalFilters.autoFormat(manga, metas[manga.id])
+                    val format = com.mangamanhwa.app.data.FormatStore.resolve(manga.id, auto, manualFormats, savedFormats)
+                    Header(manga, state.scheduleText, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat)
+                }
                 item {
                     Actions(
                         status = state.status,
@@ -358,7 +366,13 @@ fun DetailScreen(
 }
 
 @Composable
-private fun Header(manga: Manga, scheduleText: String?) {
+private fun Header(
+    manga: Manga,
+    scheduleText: String?,
+    format: com.mangamanhwa.app.data.WorkFormat,
+    manual: Boolean,
+    onFormat: (com.mangamanhwa.app.data.WorkFormat?) -> Unit,
+) {
     Row(Modifier.padding(16.dp)) {
         AsyncImage(
             model = manga.coverUrl,
@@ -383,10 +397,11 @@ private fun Header(manga: Manga, scheduleText: String?) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                listOfNotNull(manga.kind, statusLabel(manga.status), manga.year?.toString(), manga.sourceName).joinToString(" · "),
+                listOfNotNull(statusLabel(manga.status), manga.year?.toString(), manga.sourceName).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
+            FormatChip(format, manual, onFormat)
             if (scheduleText != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -619,3 +634,39 @@ private fun formatDate(iso: String?): String? {
 
 /** Géneros visibles antes de pulsar "+N más". */
 private const val GENRES_COLLAPSED = 6
+
+/** Formato de la obra con la opción de corregirlo a mano (se conserva aunque cambie la fuente). */
+@Composable
+private fun FormatChip(
+    format: com.mangamanhwa.app.data.WorkFormat,
+    manual: Boolean,
+    onFormat: (com.mangamanhwa.app.data.WorkFormat?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        androidx.compose.material3.AssistChip(
+            onClick = { open = true },
+            label = { Text(if (manual) "${format.label} (corregido)" else format.label) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = "Corregir formato") },
+        )
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Automático") },
+                onClick = {
+                    open = false
+                    onFormat(null)
+                },
+            )
+            com.mangamanhwa.app.data.WorkFormat.entries.filter { it != com.mangamanhwa.app.data.WorkFormat.UNKNOWN }.forEach { f ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(f.label) },
+                    leadingIcon = { if (manual && f == format) Icon(Icons.Default.Check, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onFormat(f)
+                    },
+                )
+            }
+        }
+    }
+}

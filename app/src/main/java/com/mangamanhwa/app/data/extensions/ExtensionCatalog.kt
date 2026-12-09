@@ -19,7 +19,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
+import com.mangamanhwa.app.data.boundedCache
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Identificadores de obras y capítulos de extensiones: "ext:<idDeFuente>:<url en la fuente>".
@@ -81,9 +82,16 @@ data class SourceInfo(
  * Acceso a las fuentes de las extensiones con los mismos modelos que usa el resto de Shiori.
  */
 class ExtensionCatalog(private val manager: ExtensionManager) {
-    private val mangaCache = ConcurrentHashMap<String, Manga>()
-    private val detailsLoaded = ConcurrentHashMap.newKeySet<String>()
+    private val mangaCache = boundedCache<String, Manga>(MANGA_CACHE)
+    /** Obras cuya ficha completa ya se leyó en esta sesión (con tope, como la caché). */
+    private val detailsLoaded = boundedCache<String, Boolean>(MANGA_CACHE)
     private val browseGate = Semaphore(MAX_PARALLEL)
+
+    /** Ya se sabe qué extensiones hay instaladas (se lee del índice, sin ejecutarlas). */
+    val ready: StateFlow<Boolean> get() = manager.ready
+
+    /** Extensiones que ya han ejecutado su código en esta sesión (diagnóstico de rendimiento). */
+    val initializedCount: StateFlow<Int> get() = manager.initializedCount
 
     suspend fun source(id: Long): CatalogueSource {
         manager.ready.first { it }
@@ -108,7 +116,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         }.sortedBy { it.name.lowercase() }
     }
 
-    fun sourceName(id: Long): String? = manager.source(id)?.name
+    fun sourceName(id: Long): String? = manager.sourceMeta(id)?.name
 
     fun remember(manga: Manga) {
         if (ExtIds.isExt(manga.id)) mangaCache.putIfAbsent(manga.id, manga)
@@ -179,7 +187,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
 
     /** Ficha completa de la obra. [hint]: lo que ya se sabe de ella (título y portada de la biblioteca). */
     suspend fun details(id: String, hint: Manga? = null, refresh: Boolean = false): Manga {
-        if (!refresh && id in detailsLoaded) mangaCache[id]?.let { return it }
+        if (!refresh && detailsLoaded.containsKey(id)) mangaCache[id]?.let { return it }
         val (sourceId, url) = ExtIds.parse(id) ?: throw IOException("Obra no válida.")
         val src = source(sourceId)
         val known = mangaCache[id] ?: hint
@@ -192,7 +200,7 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
         // El identificador no cambia aunque la fuente devuelva otra dirección.
         val manga = fresh.copy(id = id)
         mangaCache[id] = manga
-        detailsLoaded += id
+        detailsLoaded[id] = true
         return manga
     }
 
@@ -308,6 +316,8 @@ class ExtensionCatalog(private val manager: ExtensionManager) {
 
     private companion object {
         const val MAX_PARALLEL = 8
+        /** Obras recordadas en memoria (antes sin límite). */
+        const val MANGA_CACHE = 3000
         const val CHECK_MS = 20_000L
     }
 }
@@ -402,7 +412,7 @@ private val KOREAN = setOf("coreano", "corea", "korean", "korea", "corea del sur
 private val CHINESE = setOf("chino", "china", "chinese", "donghua")
 private val JAPANESE = setOf("japonés", "japones", "japón", "japon", "japanese", "japan")
 
-private val sourceOrigins = ConcurrentHashMap<String, String>()
+private val sourceOrigins = java.util.concurrent.ConcurrentHashMap<String, String>()
 
 /**
  * Si el nombre de la fuente solo indica manhwa o manhua ("Lector Manhwa"), las obras son de ese tipo.

@@ -106,6 +106,27 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Filtro por estado de la lista de instaladas. */
+enum class InstalledFilter(val label: String) {
+    OK("Operativas"),
+    SUSPENDED("Suspendidas"),
+    ERRORS("Con errores"),
+    DISABLED("Deshabilitadas"),
+    INCOMPATIBLE("Incompatibles"),
+    PENDING("Pendientes"),
+    ;
+
+    fun matches(ext: InstalledExtension, state: ExtState): Boolean = when (this) {
+        OK -> state == ExtState.OK && ext.error == null
+        SUSPENDED -> state == ExtState.SUSPENDED
+        ERRORS -> ext.enabled && ext.error == null &&
+            state in setOf(ExtState.CONNECTION, ExtState.TIMEOUT, ExtState.SEARCH_ERROR, ExtState.CHAPTERS_ERROR, ExtState.SOURCE_ERROR)
+        DISABLED -> state == ExtState.USER_DISABLED
+        INCOMPATIBLE -> ext.enabled && (state == ExtState.BINARY || state == ExtState.INIT || (ext.error != null && state != ExtState.SAFE_MODE))
+        PENDING -> ext.error == null && (state == ExtState.UNCHECKED || state == ExtState.SAFE_MODE)
+    }
+}
+
 data class ExtensionsUiState(
     val repos: List<RepoState> = emptyList(),
     val installed: List<InstalledExtension> = emptyList(),
@@ -127,7 +148,26 @@ data class ExtensionsUiState(
     val probing: Boolean = false,
     /** Resultado de «Comprobar el motor» (sonda). */
     val probe: String? = null,
+    /** Búsqueda por nombre y filtro por estado de las instaladas. */
+    val installedQuery: String = "",
+    val installedFilter: InstalledFilter? = null,
+    /** Extensiones que ya ejecutaron su código en esta sesión (las demás solo están listadas). */
+    val initialized: Int = 0,
 ) {
+    /** Estado que se enseña de cada instalada. */
+    val displayState: Map<String, ExtState> by lazy {
+        installed.associate { it.pkg to ExtensionHealth.display(it, health[it.pkg], safeMode) }
+    }
+
+    /** Las instaladas que se ven con la búsqueda y el filtro puestos. */
+    val shownInstalled: List<InstalledExtension> by lazy {
+        val key = installedQuery.trim()
+        installed.filter { ext ->
+            (key.isEmpty() || ext.name.contains(key, ignoreCase = true) || ext.sources.any { it.name.contains(key, ignoreCase = true) }) &&
+                (installedFilter == null || installedFilter.matches(ext, displayState.getValue(ext.pkg)))
+        }
+    }
+
     // Se calculan una sola vez por estado (antes se repetían en cada redibujado, lento con cientos de extensiones).
     private val installedByPkg by lazy { installed.associateBy { it.pkg } }
 
@@ -166,6 +206,8 @@ private data class LocalState(
     val filter: String = "",
     val message: String? = null,
     val addingRepo: Boolean = false,
+    val installedQuery: String = "",
+    val installedFilter: InstalledFilter? = null,
 )
 
 class ExtensionsViewModel(
@@ -194,8 +236,11 @@ class ExtensionsViewModel(
                 checking = l.checking,
                 probing = l.probing,
                 probe = l.probe,
+                installedQuery = l.installedQuery,
+                installedFilter = l.installedFilter,
             )
         }.combine(status) { ui, (health, safe) -> ui.copy(health = health, safeMode = safe) }
+            .combine(manager.initializedCount) { ui, count -> ui.copy(initialized = count) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExtensionsUiState())
 
     /** Vuelve a comprobar una extensión (quita el bloqueo o la pausa del modo seguro y la prueba). */
@@ -327,6 +372,17 @@ class ExtensionsViewModel(
 
     fun setEnabled(pkg: String, enabled: Boolean) = manager.setEnabled(pkg, enabled)
 
+    /** Activa o desactiva todas las que se ven ahora (tras confirmarlo). La biblioteca y el progreso no cambian. */
+    fun setEnabledShown(enabled: Boolean) {
+        val pkgs = state.value.shownInstalled.filter { it.enabled != enabled }.map { it.pkg }
+        manager.setEnabled(pkgs, enabled)
+        say(if (enabled) "${pkgs.size} extensiones activadas." else "${pkgs.size} extensiones desactivadas.")
+    }
+
+    fun setInstalledQuery(text: String) = local.update { it.copy(installedQuery = text) }
+
+    fun setInstalledFilter(filter: InstalledFilter?) = local.update { it.copy(installedFilter = filter) }
+
     fun setShowAdult(show: Boolean) {
         viewModelScope.launch { settings.setAdultContent(show) }
     }
@@ -359,6 +415,7 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
     var askAge by remember { mutableStateOf(false) }
     var confirmInstallAll by remember { mutableStateOf(false) }
     var confirmUninstallAll by remember { mutableStateOf(false) }
+    var bulk by remember { mutableStateOf<Boolean?>(null) }
     val backup = backupManager?.let { rememberBackupActions(it) }
 
     Scaffold(
@@ -481,14 +538,17 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                     }
                 }
                 item(key = "engine") { EngineRow(probing = state.probing, onCheck = viewModel::runProbe) }
-                items(state.installed, key = { "i-" + it.pkg }) { ext ->
+                item(key = "installedTools") {
+                    InstalledTools(state, viewModel, onBulk = { bulk = it })
+                }
+                items(state.shownInstalled, key = { "i-" + it.pkg }) { ext ->
                     val update = state.updates.firstOrNull { it.pkg == ext.pkg }
                     val context = LocalContext.current
                     InstalledRow(
                         ext = ext,
                         update = update,
                         progress = state.installing[ext.pkg],
-                        health = ExtensionHealth.display(ext, state.health[ext.pkg], state.safeMode),
+                        health = state.displayState[ext.pkg] ?: ExtensionHealth.display(ext, state.health[ext.pkg], state.safeMode),
                         record = state.health[ext.pkg],
                         checking = ext.pkg in state.checking,
                         onToggle = { viewModel.setEnabled(ext.pkg, it) },
@@ -611,6 +671,31 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
                 }) { Text("Instalar todas") }
             },
             dismissButton = { TextButton(onClick = { confirmInstallAll = false }) { Text("Cancelar") } },
+        )
+    }
+
+    bulk?.let { enable ->
+        val count = state.shownInstalled.count { it.enabled != enable }
+        AlertDialog(
+            onDismissRequest = { bulk = null },
+            title = { Text(if (enable) "¿Activar $count extensiones?" else "¿Desactivar $count extensiones?") },
+            text = {
+                Text(
+                    if (enable) {
+                        "Se activan las que se ven en la lista (con la búsqueda y el filtro puestos). Se cargan solo cuando se usan."
+                    } else {
+                        "Se desactivan las que se ven en la lista. Dejan de usarse (su código no se ejecuta), pero siguen instaladas: " +
+                            "tu biblioteca, tus fuentes guardadas y tu progreso no cambian."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    bulk = null
+                    viewModel.setEnabledShown(enable)
+                }) { Text(if (enable) "Activar" else "Desactivar") }
+            },
+            dismissButton = { TextButton(onClick = { bulk = null }) { Text("Cancelar") } },
         )
     }
 
@@ -979,6 +1064,56 @@ private fun AvailableRow(ext: AvailableExtension, repoName: String?, progress: F
             CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp))
         } else {
             OutlinedButton(onClick = onInstall) { Text("Instalar") }
+        }
+    }
+}
+
+/** Buscar entre las instaladas, filtrar por estado y activar o desactivar las que se ven. */
+@Composable
+private fun InstalledTools(state: ExtensionsUiState, viewModel: ExtensionsViewModel, onBulk: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Cargadas en esta sesión: ${state.initialized} de ${state.installed.count { it.enabled }} activadas " +
+                "(cada una se carga la primera vez que se usa; las desactivadas nunca).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.installed.size > 5) {
+            OutlinedTextField(
+                value = state.installedQuery,
+                onValueChange = viewModel::setInstalledQuery,
+                placeholder = { Text("Buscar entre las instaladas") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        ) {
+            InstalledFilter.entries.forEach { f ->
+                val n = state.installed.count { f.matches(it, state.displayState.getValue(it.pkg)) }
+                FilterChip(
+                    selected = state.installedFilter == f,
+                    onClick = { viewModel.setInstalledFilter(if (state.installedFilter == f) null else f) },
+                    label = { Text("${f.label} ($n)") },
+                )
+            }
+        }
+        val shown = state.shownInstalled
+        if (shown.size != state.installed.size) {
+            Text(
+                "Se ven ${shown.size} de ${state.installed.size}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (shown.size > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (shown.any { !it.enabled }) TextButton(onClick = { onBulk(true) }) { Text("Activar las que se ven") }
+                if (shown.any { it.enabled }) TextButton(onClick = { onBulk(false) }) { Text("Desactivar las que se ven") }
+            }
         }
     }
 }
