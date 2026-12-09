@@ -352,6 +352,39 @@ class IdentityTest {
         assertEquals(1, PreMigrationCopy.list(context).size)
     }
 
+    /**
+     * Etapa C (copia protegida que no se podía restaurar): los datos de una copia protegida de la v8 se
+     * recuperan uniéndolos con los actuales; la copia no se toca y no se borra nada de lo actual.
+     */
+    @Test fun recoversDataFromAProtectedCopy() = runBlocking {
+        createV8("vieja.db")
+        val copy = PreMigrationCopy.copyIfNeeded(context, "vieja.db", 14)!!
+        val before = copy.readBytes().contentHashCode()
+        val current = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            // Lo que ya hay en el móvil no se pierde.
+            val mine = WorkStore(current).ensure("md-propia", "Mía")
+            current.libraryDao().upsert(com.mangamanhwa.app.data.local.LibraryEntity(mine, "Mía", null, "ko", "READING", 1, 1, sourceId = "md-propia"))
+            val client = okhttp3.OkHttpClient()
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            val backups = com.mangamanhwa.app.data.backup.BackupManager(
+                context, current, SettingsRepository(context),
+                com.mangamanhwa.app.data.extensions.ExtensionManager(context, com.mangamanhwa.app.data.extensions.ExtensionRepoClient(client, json), client),
+            )
+            val data = backups.readDatabaseCopy(copy)
+            assertNull("ni ajustes ni extensiones", data.settings)
+            assertEquals(5, data.library.size)
+            val report = backups.restoreData(data)
+            assertEquals(5, report.library.added)
+            assertEquals(6, current.libraryDao().getAll().size)
+            assertNotNull(current.libraryDao().get(mine))
+            assertEquals("la copia protegida no cambia", before, copy.readBytes().contentHashCode())
+            assertTrue("no queda el duplicado temporal", context.databaseList().none { it.startsWith("recuperar-") })
+        } finally {
+            current.close()
+        }
+    }
+
     /** Una referencia nunca da dos obras, y añadir otra de otra obra no la mueve (no se une nada). */
     @Test fun oneIdentityManyProviders() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()

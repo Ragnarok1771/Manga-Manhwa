@@ -141,8 +141,13 @@ class BackupManager(
             sources = extensions.exportConfig(),
         )
         if (!full) return base
+        return snapshot(db, base.copy(settings = settings.exportAll()))
+    }
+
+    /** Los datos de [source] (biblioteca, progreso, historial, MyAnimeList, identidades...) en [base]. */
+    private suspend fun snapshot(source: AppDatabase, base: ShioriBackup): ShioriBackup {
+        val db = source
         return base.copy(
-            settings = settings.exportAll(),
             library = db.libraryDao().getAll(),
             progress = db.progressDao().getAllProgress(),
             history = db.historyDao().getAll(),
@@ -365,6 +370,41 @@ class BackupManager(
             parts += "Repositorios y extensiones: " + extensions.importConfig(config).summary.replaceFirstChar { it.lowercase() }
         }
         restoreMessage(parts)
+    }
+
+    /**
+     * Recupera los datos de una copia protegida (la base de datos exacta de antes de una migración) y
+     * los **une** con los actuales, como una copia normal: no se sustituye la base de datos ni se borra
+     * nada, y la copia protegida no se toca (se trabaja sobre un duplicado temporal que se pone al día
+     * con las mismas migraciones que la app). Ni ajustes ni extensiones: solo los datos de lectura.
+     */
+    fun importDatabaseCopy(file: java.io.File) = launch("Recuperar copia protegida") {
+        val backup = readDatabaseCopy(file)
+        val report = restoreData(backup)
+        restoreMessage(listOf("Datos de la copia protegida unidos con los actuales (no se ha borrado nada)") + report.lines())
+    }
+
+    suspend fun readDatabaseCopy(file: java.io.File): ShioriBackup = withContext(Dispatchers.IO) {
+        if (!file.isFile) throw IOException("No se encuentra la copia protegida.")
+        val name = "recuperar-${System.nanoTime()}.db"
+        val tmp = context.getDatabasePath(name)
+        tmp.parentFile?.mkdirs()
+        try {
+            file.copyTo(tmp, overwrite = true)
+            val other = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS)
+                .build()
+            try {
+                snapshot(other, ShioriBackup(createdAt = file.lastModified(), appVersion = "copia protegida"))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                throw IOException("No se pudo leer la copia protegida (${e.message ?: e.javaClass.simpleName}). No se ha cambiado nada.")
+            } finally {
+                other.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
     }
 
     /** Une los datos de la copia con los actuales sin perder nada: de cada cosa se queda lo más reciente. */

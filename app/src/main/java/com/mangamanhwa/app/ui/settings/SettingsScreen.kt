@@ -522,8 +522,10 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
                     if (file.restorable) {
                         "${file.name}\n\nSe une con lo que ya tienes: de cada obra y capítulo se queda lo más reciente."
                     } else {
-                        "${file.name}\n\nCopia exacta de la base de datos hecha antes de actualizarla. Se guarda por si " +
-                            "una actualización saliera mal; no se restaura desde aquí y nunca se borra sola."
+                        "${file.name}\n\nCopia exacta de la base de datos hecha antes de actualizarla. Nunca se borra sola.\n\n" +
+                            "«Recuperar datos» une lo que tenía (biblioteca, progreso, historial, MyAnimeList) con lo que tienes " +
+                            "ahora, como una copia normal: de cada cosa se queda lo más reciente y no se borra nada. Los ajustes " +
+                            "y las extensiones no se tocan."
                     },
                 )
             },
@@ -533,6 +535,11 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
                         restoreTarget = null
                         manager.import(file.uri, onlySources = false)
                     }) { Text("Restaurar") }
+                } else if (file.kind == com.mangamanhwa.app.data.backup.BackupKind.PRE_MIGRATION) {
+                    TextButton(onClick = {
+                        restoreTarget = null
+                        file.uri.path?.let { manager.importDatabaseCopy(java.io.File(it)) }
+                    }) { Text("Recuperar datos") }
                 }
             },
             dismissButton = {

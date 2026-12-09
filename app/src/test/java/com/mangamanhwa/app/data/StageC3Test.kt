@@ -235,4 +235,20 @@ class StageC3Test {
             settings.setMal(MalOptions())
         }
     }
+
+    /** §14: la retención solo borra copias automáticas de la misma carpeta; nunca manuales, protegidas ni de archivo. */
+    @Test fun retentionOnlyRemovesAutomaticCopies() {
+        fun f(name: String, t: Long, private: Boolean = true) =
+            com.mangamanhwa.app.data.backup.BackupFile(name, android.net.Uri.parse("file:///c/$name"), 1, t, private)
+        val autos = (1..6).map { f("shiori-auto-$it.json", it * 1000L) }
+        val others = listOf(
+            f("shiori-manual-1.json", 1), f("shiori-copia-1.json", 2), f("shiori-fuentes-1.json", 3),
+            f("shiori-v8-20261201.db", 4).copy(kind = com.mangamanhwa.app.data.backup.BackupKind.PRE_MIGRATION), f("shiori-auto-otra-carpeta.json", 5, private = false),
+        )
+        val newest = autos.last()
+        val gone = com.mangamanhwa.app.data.backup.BackupRetention.toDelete(autos + others, 3, newest)
+        assertEquals(listOf("shiori-auto-3.json", "shiori-auto-2.json", "shiori-auto-1.json"), gone.map { it.name })
+        assertTrue(gone.none { it in others })
+        assertTrue(com.mangamanhwa.app.data.backup.BackupRetention.toDelete(autos, 10, newest).isEmpty())
+    }
 }

@@ -483,7 +483,8 @@ class DetailViewModel(
                 malId = s.identity?.malId ?: s.malLink?.malId,
                 progress = s.readUpTo,
                 activeRef = if (s.library != null) s.library.sourceId else manga.id.takeIf { com.mangamanhwa.app.data.hasReadingSource(it) },
-                activeName = if (ExtIds.isExt(manga.id)) manga.sourceName else "MangaDex",
+                // El nombre de la fuente activa de verdad (la de la biblioteca), no la de la ficha abierta.
+                activeName = activeSourceName(s),
                 libraryLatest = s.library?.latestChapter,
                 lastCheckedAt = s.library?.lastCheckedAt ?: 0,
                 titles = knownTitles(),
@@ -496,6 +497,16 @@ class DetailViewModel(
     }
 
     fun closeDiagnosis() = remote.update { it.copy(diagnosis = null) }
+
+    private fun activeSourceName(s: DetailState): String? {
+        val ref = s.activeRef ?: return null
+        s.identity?.refs?.firstOrNull { it.ref == ref }?.let { if (it.installed) return it.label }
+        return if (ExtIds.isExt(ref)) {
+            ExtIds.sourceId(ref)?.let { repository.extensions.sourceName(it) } ?: "Extensión no instalada"
+        } else {
+            "MangaDex"
+        }
+    }
 
     /** Pasa esta obra a [hit] (si está en la biblioteca, con su estado, progreso y vínculo con MyAnimeList). */
     fun switchSource(hit: SourceHit) {
