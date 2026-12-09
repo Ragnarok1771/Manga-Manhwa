@@ -61,7 +61,26 @@ data class Settings(
     val completion: CompletionMode = CompletionMode.AUTO,
     /** Qué se sincroniza con MyAnimeList (ver docs/myanimelist.md). */
     val mal: MalOptions = MalOptions(),
+    /** Precarga de los capítulos siguientes en el lector (auditoría v1.0.62 §4). */
+    val prefetch: PrefetchOptions = PrefetchOptions(),
 )
+
+/**
+ * Precarga del lector: cuántos capítulos siguientes se preparan (0 = nada; por defecto 1), solo con
+ * Wi-Fi o redes sin límite de datos (por defecto, sí) y el tamaño de la caché temporal de imágenes
+ * (independiente de las descargas, que nunca se borran solas).
+ */
+data class PrefetchOptions(
+    val chapters: Int = 1,
+    val wifiOnly: Boolean = true,
+    val cacheMb: Int = DEFAULT_CACHE_MB,
+) {
+    companion object {
+        val CHAPTER_OPTIONS = listOf(0, 1, 2)
+        val CACHE_OPTIONS = listOf(150, 250, 500, 1000)
+        const val DEFAULT_CACHE_MB = 250
+    }
+}
 
 /** Cuándo se marca un capítulo como leído al llegar a su final. */
 /**
@@ -232,6 +251,9 @@ class SettingsRepository(private val context: Context) {
         val libraryLayout = stringPreferencesKey("library_layout")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
         val completion = stringPreferencesKey("chapter_completion")
+        val prefetchChapters = stringPreferencesKey("prefetch_chapters")
+        val prefetchWifiOnly = booleanPreferencesKey("prefetch_wifi_only")
+        val readerCacheMb = stringPreferencesKey("reader_cache_mb")
         val malChapters = booleanPreferencesKey("mal_send_chapters")
         val malStatus = booleanPreferencesKey("mal_send_status")
         val malScore = booleanPreferencesKey("mal_import_score")
@@ -287,6 +309,11 @@ class SettingsRepository(private val context: Context) {
             autoAdd = this[Keys.malAutoAdd] ?: true,
             pushOnReconnect = this[Keys.malReconnect] ?: true,
             importRemote = this[Keys.malImport] ?: true,
+        ),
+        prefetch = PrefetchOptions(
+            chapters = this[Keys.prefetchChapters]?.toIntOrNull()?.takeIf { it in PrefetchOptions.CHAPTER_OPTIONS } ?: 1,
+            wifiOnly = this[Keys.prefetchWifiOnly] ?: true,
+            cacheMb = this[Keys.readerCacheMb]?.toIntOrNull()?.takeIf { it in PrefetchOptions.CACHE_OPTIONS } ?: PrefetchOptions.DEFAULT_CACHE_MB,
         ),
     )
 
@@ -357,6 +384,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }
     suspend fun setCompletion(mode: CompletionMode) = edit { it[Keys.completion] = mode.name }
+    suspend fun setPrefetchChapters(count: Int) = edit { it[Keys.prefetchChapters] = count.coerceIn(0, 2).toString() }
+    suspend fun setPrefetchWifiOnly(enabled: Boolean) = edit { it[Keys.prefetchWifiOnly] = enabled }
+
+    /**
+     * Tamaño de la caché temporal de imágenes. También se apunta aparte (lectura inmediata al abrir la
+     * app, cuando se crea el cargador de imágenes): el cambio se aplica la próxima vez que se abra.
+     */
+    suspend fun setReaderCacheMb(mb: Int) {
+        val value = mb.takeIf { it in PrefetchOptions.CACHE_OPTIONS } ?: PrefetchOptions.DEFAULT_CACHE_MB
+        edit { it[Keys.readerCacheMb] = value.toString() }
+        ImageCacheSize.save(context, value)
+    }
     suspend fun setMal(options: MalOptions) = edit {
         it[Keys.malChapters] = options.chapters
         it[Keys.malStatus] = options.statuses
@@ -417,7 +456,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     /** Ajustes que dependen de este móvil y no van en las copias. */
-    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder")
+    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb")
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
@@ -433,5 +472,20 @@ enum class SourcePriority(val label: String, val description: String) {
 
     companion object {
         fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: MANGADEX_FIRST
+    }
+}
+
+/** Tamaño de la caché de imágenes, legible sin esperar a DataStore (el cargador se crea al abrir la app). */
+object ImageCacheSize {
+    private const val FILE = "image_cache_size"
+    private const val KEY = "mb"
+
+    fun save(context: Context, mb: Int) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY, mb).apply()
+    }
+
+    fun bytes(context: Context): Long {
+        val mb = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY, PrefetchOptions.DEFAULT_CACHE_MB)
+        return (mb.takeIf { it in PrefetchOptions.CACHE_OPTIONS } ?: PrefetchOptions.DEFAULT_CACHE_MB) * 1024L * 1024L
     }
 }

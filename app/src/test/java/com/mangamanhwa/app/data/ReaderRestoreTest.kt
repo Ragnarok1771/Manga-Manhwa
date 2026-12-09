@@ -332,4 +332,67 @@ class ReaderRestoreTest {
         val text = PageErrors.diagnosis(PageRetry(attempts = 2, failure = PageErrors.describe(java.io.IOException("HTTP error 404")), lastAction = "x"))!!
         assertTrue(text, text.contains("HTTP 404") && text.contains("Reintentos: 2") && !text.contains("http"))
     }
+
+    /**
+     * Auditoría v1.0.62 §4: con Wi-Fi se precarga la lista de páginas del siguiente capítulo; al pasar a
+     * él no se vuelve a pedir (el cambio de capítulo no espera a la fuente). Sin Wi-Fi, con «solo Wi-Fi»,
+     * no se precarga nada.
+     */
+    @Test fun nextChapterPageListIsPrefetchedOnUnmeteredNetworkAndReused() {
+        runBlocking { settings.setPrefetchChapters(1); settings.setPrefetchWifiOnly(true) }
+        val vm = reader("c1")
+        vm.unmetered = { true }
+        vm.awaitChapter("c1")
+        val before = atHome.get()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2_000))
+        waitFor("precarga del capítulo 2") { vm.prefetch.value.any { it.chapterId == "c2" } }
+        assertEquals("una sola petición de la lista de páginas del siguiente", before + 1, atHome.get())
+        assertEquals(1, vm.prefetch.value.size)
+        vm.openChapter("c2")
+        vm.awaitChapter("c2")
+        assertTrue("usa la lista precargada", vm.metrics.pageListFromPrefetch)
+        assertEquals("no se vuelve a pedir", before + 1, atHome.get())
+        assertTrue(vm.metrics.transitionMs != null)
+    }
+
+    @Test fun nothingIsPrefetchedOnMeteredNetworkWithWifiOnly() {
+        runBlocking { settings.setPrefetchChapters(2); settings.setPrefetchWifiOnly(true) }
+        val vm = reader("c1")
+        vm.unmetered = { false }
+        vm.awaitChapter("c1")
+        val before = atHome.get()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3_000))
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertEquals(before, atHome.get())
+        assertTrue(vm.prefetch.value.isEmpty())
+        // Desactivada: tampoco con Wi-Fi.
+        runBlocking { settings.setPrefetchChapters(0) }
+        val off = reader("c3")
+        off.unmetered = { true }
+        off.awaitChapter("c3")
+        val count = atHome.get()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3_000))
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertEquals(count, atHome.get())
+        runBlocking { settings.setPrefetchChapters(1) }
+    }
+
+    /** Con 2 capítulos se preparan los dos siguientes; al cambiar de capítulo se cancela lo anterior. */
+    @Test fun twoChaptersAreQueuedAndChangingChapterCancels() {
+        runBlocking { settings.setPrefetchChapters(2); settings.setPrefetchWifiOnly(false) }
+        val vm = reader("c1")
+        vm.awaitChapter("c1")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2_000))
+        // Entre una lista y la siguiente hay una pausa (no se castiga a la fuente).
+        waitFor("dos capítulos") { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200)); vm.prefetch.value.size == 2 }
+        assertEquals(listOf("c2", "c3"), vm.prefetch.value.map { it.chapterId })
+        vm.openChapter("c4")
+        assertTrue("lo del capítulo anterior se descarta al instante", vm.prefetch.value.isEmpty())
+        vm.awaitChapter("c4")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2_000))
+        waitFor("siguiente de c4") { vm.prefetch.value.isNotEmpty() }
+        assertEquals(listOf("c5"), vm.prefetch.value.map { it.chapterId })
+        assertTrue(vm.prefetch.value.all { it.forChapter == "c4" })
+        runBlocking { settings.setPrefetchChapters(1); settings.setPrefetchWifiOnly(true) }
+    }
 }

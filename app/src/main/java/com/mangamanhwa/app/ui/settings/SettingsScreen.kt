@@ -220,6 +220,66 @@ private fun ReaderPage(settings: Settings, repo: SettingsRepository) {
         }
     }
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Section("Precargar capítulos siguientes")
+    com.mangamanhwa.app.data.PrefetchOptions.CHAPTER_OPTIONS.forEach { count ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { scope.launch { repo.setPrefetchChapters(count) } }
+                .padding(horizontal = 8.dp),
+        ) {
+            RadioButton(selected = settings.prefetch.chapters == count, onClick = null, modifier = Modifier.padding(8.dp))
+            Text(
+                when (count) {
+                    0 -> "Desactivada"
+                    1 -> "El siguiente capítulo (recomendado)"
+                    else -> "Los 2 capítulos siguientes"
+                },
+            )
+        }
+    }
+    Text(
+        "Se prepara mientras lees, sin quitar prioridad a la página actual. Los avisos se saltan y los capítulos " +
+            "descargados no se vuelven a pedir.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    SwitchRow(
+        title = "Precargar solo con Wi-Fi",
+        subtitle = "Con datos móviles solo se carga lo que estás leyendo.",
+        checked = settings.prefetch.wifiOnly,
+        onChange = { scope.launch { repo.setPrefetchWifiOnly(it) } },
+    )
+    var cacheDialog by remember { mutableStateOf(false) }
+    ActionRow(
+        "Caché temporal de imágenes",
+        "${settings.prefetch.cacheMb} MB · aparte de las descargas (que nunca se borran solas). Se aplica al volver a abrir la app.",
+    ) { cacheDialog = true }
+    if (cacheDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { cacheDialog = false },
+            title = { Text("Caché temporal de imágenes") },
+            text = {
+                Column {
+                    com.mangamanhwa.app.data.PrefetchOptions.CACHE_OPTIONS.forEach { mb ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { scope.launch { repo.setReaderCacheMb(mb) }; cacheDialog = false },
+                        ) {
+                            RadioButton(selected = settings.prefetch.cacheMb == mb, onClick = null, modifier = Modifier.padding(8.dp))
+                            Text(if (mb >= 1000) "${mb / 1000} GB" else "$mb MB")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { cacheDialog = false }) { Text("Cerrar") } },
+        )
+    }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
     SwitchRow(
         title = "Ahorro de datos",
         subtitle = "Imágenes comprimidas: cargan antes y ocupan menos, con algo menos de calidad.",

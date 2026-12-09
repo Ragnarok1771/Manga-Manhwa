@@ -164,7 +164,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(IMAGE_CACHE_BYTES)
+                    .maxSizeBytes(com.mangamanhwa.app.data.ImageCacheSize.bytes(context))
                     .build()
             }
             .crossfade(true)

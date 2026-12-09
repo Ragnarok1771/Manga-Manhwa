@@ -27,6 +27,12 @@ data class ChapterMarks(
     val ascending: Boolean = false,
 )
 
+/** Un capítulo siguiente listo para precargar: [chapterId] y sus páginas, preparado desde [forChapter]. */
+data class PrefetchTarget(val forChapter: String, val chapterId: String, val pages: List<String>)
+
+private const val PREFETCH_START_DELAY_MS = 1_500L
+private const val PREFETCH_SPACING_MS = 400L
+
 data class ReaderState(
     val mangaTitle: String = "",
     val chapter: Chapter? = null,
@@ -102,6 +108,33 @@ class ReaderViewModel(
         )
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), ChapterMarks())
 
+    /** Mediciones del lector (lista de páginas, cambio de capítulo, imágenes, precarga). */
+    val metrics = ReaderMetrics()
+
+    /**
+     * Capítulos siguientes preparados para precargar sus imágenes (el lector las pide de una en una,
+     * solo cuando ya están pedidas las del capítulo actual). Vacío al cambiar de capítulo.
+     */
+    private val _prefetch = MutableStateFlow<List<PrefetchTarget>>(emptyList())
+    val prefetch: StateFlow<List<PrefetchTarget>> = _prefetch.asStateFlow()
+
+    /** Imágenes ya precargadas o pedidas (no se repite ninguna). */
+    val prefetchedUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    /** Listas de páginas precargadas (por capítulo) y cuándo se pidieron. */
+    private val pageLists = HashMap<String, Pair<Long, List<String>>>()
+    private var prefetchJob: Job? = null
+
+    /** Lo pone la pantalla: ¿la red actual es Wi-Fi o sin límite de datos? */
+    @Volatile var unmetered: () -> Boolean = { false }
+
+    /** La red permite precargar ahora (con «solo Wi-Fi», solo en redes sin límite de datos). */
+    fun prefetchNetworkOk(options: com.mangamanhwa.app.data.PrefetchOptions): Boolean =
+        options.chapters > 0 && (!options.wifiOnly || unmetered())
+
+    private var readyAt = 0L
+    private var firstImageSeen = false
+
     /** Páginas que no cargaron y sus reintentos (por índice). Se vacía al cambiar de capítulo. */
     val pageRetry = androidx.compose.runtime.mutableStateMapOf<Int, PageRetry>()
 
@@ -150,6 +183,10 @@ class ReaderViewModel(
         saveJob?.cancel()
         flushProgress()
         loadJob?.cancel()
+        // Lo que se precargaba para el capítulo anterior ya no sirve (otro capítulo, o hacia atrás).
+        prefetchJob?.cancel()
+        _prefetch.value = emptyList()
+        val openedAt = System.currentTimeMillis()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList(), alternatives = null, searchingAlternative = false) }
             pageInfo.clear()
@@ -187,7 +224,12 @@ class ReaderViewModel(
                 firstOpen = false
                 val userSettings = settings.current()
                 val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
-                val pages = repository.pageUrls(chapter.id, userSettings.dataSaver)
+                val listStart = System.currentTimeMillis()
+                // Una lista precargada solo si no se ha descargado entretanto (lo descargado va primero).
+                val ready = pageLists.remove(chapter.id)?.takeIf { (at, _) -> PrefetchPlan.fresh(at) }?.second
+                    ?.takeIf { repository.downloads?.localPages(chapter.id) == null }
+                val pages = ready ?: repository.pageUrls(chapter.id, userSettings.dataSaver)
+                metrics.pageList(System.currentTimeMillis() - listStart, fromPrefetch = ready != null)
                 if (pages.isEmpty()) error("Este capítulo no tiene páginas.")
                 val progress = repository.progress(chapter.id)
                 val resumeAt = restore?.takeIf { chapter.id == saved.get<String>(KEY_CHAPTER) }
@@ -224,6 +266,10 @@ class ReaderViewModel(
                     )
                 }
                 markActive()
+                readyAt = System.currentTimeMillis()
+                firstImageSeen = false
+                metrics.transition(readyAt - openedAt)
+                startPrefetch(chapter)
                 // Abierto directamente en su última página (o de una sola página): no se marca solo.
                 if (atEnd) reachEnd(chapter, start, offset, pages.size, natural = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -235,6 +281,42 @@ class ReaderViewModel(
     }
 
     fun retry() = openChapter(requestedChapterId)
+
+    /**
+     * Prepara los capítulos siguientes (§4): primero su lista de páginas, de uno en uno y con pausa
+     * entre peticiones; sus imágenes las pide la pantalla cuando ya están pedidas las del actual. Los
+     * descargados no se precargan (ya están en el móvil) y los avisos se saltan.
+     */
+    private fun startPrefetch(current: Chapter) {
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            // Primero, que el capítulo actual empiece a cargar sus imágenes.
+            kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
+            val userSettings = settings.current()
+            val options = userSettings.prefetch
+            val targets = PrefetchPlan.targets(chapters, current, options.chapters)
+            val out = ArrayList<PrefetchTarget>()
+            for (target in targets) {
+                if (!prefetchNetworkOk(options)) break
+                if (repository.downloads?.localPages(target.id) != null) continue
+                val cached = pageLists[target.id]?.takeIf { (at, _) -> PrefetchPlan.fresh(at) }?.second
+                val pages = cached ?: try {
+                    repository.remotePageUrls(target.id, userSettings.dataSaver).also {
+                        pageLists[target.id] = System.currentTimeMillis() to it
+                        metrics.prefetchedList()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    break // La fuente no responde: no se insiste (se pedirá al abrirlo).
+                }
+                if (pages.isEmpty()) continue
+                out += PrefetchTarget(current.id, target.id, pages)
+                _prefetch.value = out.toList()
+                kotlinx.coroutines.delay(PREFETCH_SPACING_MS)
+            }
+        }
+    }
 
     /**
      * El capítulo no cargó: se busca el mismo en las otras fuentes vinculadas a la obra (mismo número,
@@ -288,6 +370,10 @@ class ReaderViewModel(
     /** La página [index] cargó bien. */
     fun onPageLoaded(index: Int) {
         if (index in pageRetry) pageRetry.remove(index)
+        if (!firstImageSeen && readyAt > 0) {
+            firstImageSeen = true
+            metrics.firstImage(System.currentTimeMillis() - readyAt)
+        }
     }
 
     /**
@@ -496,6 +582,8 @@ class ReaderViewModel(
     }
 
     fun setMode(mode: ReaderMode) {
+        // Otro modo, otro orden de lectura: lo que se precargaba se vuelve a pedir desde aquí.
+        _state.value.chapter?.let { if (mode != _state.value.selectedMode) startPrefetch(it) }
         _state.update {
             it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = it.currentOffset)
         }

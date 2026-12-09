@@ -121,6 +121,14 @@ fun ReaderScreen(
             state.sourceName, state.chapter?.displayName, page, state.pages.size,
             url?.let { viewModel.pageInfo[it] }.takeIf { failure == null }, host, screenWidth,
         ).let { if (failure != null) it.replace("Esta página aún no se ha cargado en el modo vertical.", failure) else it }
+            .let { base ->
+                val loader = SingletonImageLoader.get(LocalContext.current)
+                val runtime = Runtime.getRuntime()
+                base + "\n\n" + viewModel.metrics.describe(
+                    loader.diskCache?.size, loader.diskCache?.maxSize,
+                    runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
+                )
+            }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { diagnose = false },
@@ -151,21 +159,81 @@ fun ReaderScreen(
     LaunchedEffect(chapterId, atEnd) { if (atEnd) overlay = true }
 
     // Precarga las próximas páginas solo al disco (no a la memoria): no hay esperas al pasar
-    // página y la RAM no se llena con un capítulo entero de golpe.
+    // página y la RAM no se llena con un capítulo entero de golpe. Cada petición se guarda para poder
+    // cancelarla: antes se quedaban en cola al cambiar de capítulo o saltar páginas y competían con la
+    // página que se estaba leyendo (la lentitud que iba creciendo, auditoría v1.0.62 §4).
     val context = LocalContext.current
-    val prefetched = remember(chapterId) { HashSet<Int>() }
+    val requests = remember(chapterId) { HashMap<Int, coil3.request.Disposable>() }
+    DisposableEffect(chapterId) {
+        onDispose {
+            requests.values.forEach { it.dispose() }
+            requests.clear()
+        }
+    }
     LaunchedEffect(chapterId, ready, state.currentPage) {
         if (ready) {
             val loader = SingletonImageLoader.get(context)
             val from = state.currentPage + 1
-            (from until (from + PREFETCH_AHEAD).coerceAtMost(state.pages.size)).forEach { index ->
-                if (prefetched.add(index)) {
-                    loader.enqueue(
+            val window = from until (from + PREFETCH_AHEAD).coerceAtMost(state.pages.size)
+            // Las que quedaron atrás o lejos (se saltó de página) y siguen pendientes, se cancelan.
+            requests.entries.removeAll { (index, request) ->
+                val stale = index < state.currentPage - 1 || index > state.currentPage + PREFETCH_AHEAD
+                if (stale) request.dispose()
+                stale
+            }
+            window.forEach { index ->
+                if (index !in requests) {
+                    requests[index] = loader.enqueue(
                         ImageRequest.Builder(context)
                             .data(state.pages[index])
                             .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                             .build(),
                     )
+                }
+            }
+            viewModel.metrics.pending = requests.values.count { !it.job.isCompleted }
+        }
+    }
+
+    // Capítulos siguientes (§4): de una en una, solo al disco y solo cuando ya están pedidas todas las
+    // páginas que quedan del actual. Se cancela al cambiar de capítulo o de modo; nada se repite.
+    val upcoming by viewModel.prefetch.collectAsStateWithLifecycle()
+    val imagesAllowed = ready && PrefetchPlan.imagesAllowed(state.currentPage, state.pages.size, PREFETCH_AHEAD)
+    DisposableEffect(Unit) {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+        viewModel.unmetered = {
+            runCatching {
+                connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+                    ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+            }.getOrDefault(false)
+        }
+        onDispose { viewModel.unmetered = { false } }
+    }
+    LaunchedEffect(chapterId, state.mode, imagesAllowed, upcoming) {
+        if (!imagesAllowed) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        for (target in upcoming.filter { it.forChapter == chapterId }) {
+            for (url in target.pages) {
+                if (!viewModel.prefetchedUrls.add(url)) continue
+                val started = System.currentTimeMillis()
+                val result = try {
+                    loader.execute(
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                            .build(),
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    viewModel.prefetchedUrls.remove(url) // A medias: se podrá pedir otra vez.
+                    throw e
+                }
+                if (result is coil3.request.SuccessResult) {
+                    viewModel.metrics.prefetchedPage()
+                    viewModel.metrics.imageLoaded(System.currentTimeMillis() - started)
+                } else {
+                    // Falló (la fuente limita o no responde): se deja para cuando se abra; no se insiste.
+                    viewModel.prefetchedUrls.remove(url)
+                    return@LaunchedEffect
                 }
             }
         }
