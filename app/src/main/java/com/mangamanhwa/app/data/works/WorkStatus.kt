@@ -167,8 +167,18 @@ object TitleQueries {
         val outside = PARENS.replace(t, " ").replace(Regex("\\s+"), " ").trim()
         // Sin apóstrofos ni signos ("The Esper's Game" → "The Espers Game"): algunas webs no encuentran nada con ellos.
         val noSigns = outside.replace(Regex("['’`´]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-        return (listOf(t, outside, noSigns) + inside).filter { it.length >= 3 }.distinctBy { it.lowercase() }
+        // El título tal cual siempre (aunque sea corto o un número: «86» es un título); las variantes, con 3 letras o más.
+        return (listOf(t) + (listOf(outside, noSigns) + inside).filter { it.length >= 3 }).distinctBy { it.lowercase() }
     }
+
+    /**
+     * Consultas para buscar una obra por sus títulos (etapa C.1 §11), las mismas en la búsqueda de una obra
+     * («Buscar en otras fuentes») y en la masiva (importar de MyAnimeList, «Buscar fuente»): por orden, las
+     * [perTitle] primeras variantes de cada título de [titles] (original, en español, internacional,
+     * romanizado, alias…), sin repetir las que son iguales sin tildes ni signos, y como mucho [max].
+     */
+    fun plan(titles: List<String>, max: Int, perTitle: Int = 2): List<String> =
+        titles.flatMap { variants(it).take(perTitle) }.filter { it.isNotBlank() }.distinctBy(::simple).take(max)
 
     /** Sin tildes ni signos, en minúsculas y con los espacios (MyAnimeList busca por palabras). */
     fun simple(text: String): String =

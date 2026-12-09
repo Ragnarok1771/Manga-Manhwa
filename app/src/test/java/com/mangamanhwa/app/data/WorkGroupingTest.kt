@@ -99,4 +99,21 @@ class WorkGroupingTest {
         assertTrue(!WorkGrouper.distinctive("the horizon"))
         assertTrue(!WorkGrouper.distinctive("berserkberserk"))
     }
+
+    /** §11: las mismas consultas en la búsqueda de una obra y en la masiva; los títulos numéricos valen. */
+    @Test fun titleQueryPlanCoversTheRegressionCases() {
+        val plan = com.mangamanhwa.app.data.works.TitleQueries::plan
+        assertEquals(listOf("86"), plan(listOf("86"), 3, 2))
+        // «86 -Eighty Six-» y «86 Eighty Six» son la misma consulta (sin signos): se pide una vez.
+        assertEquals(listOf("86", "86 -Eighty Six-"), plan(listOf("86", "86 -Eighty Six-"), 3, 2))
+        assertEquals(listOf("The Novel's Extra", "The Novels Extra"), plan(listOf("The Novel's Extra"), 3, 2))
+        assertEquals(listOf("Latna Saga (Survival of a Sword King)", "Latna Saga"), plan(listOf("Latna Saga (Survival of a Sword King)"), 2, 2))
+        // En español primero (lo que dan las webs en español), luego el internacional; sin repetir.
+        assertEquals(
+            listOf("Campo de Batalla Superhumano", "Superhuman Battlefield", "I Killed the Main Player"),
+            plan(listOf("Campo de Batalla Superhumano", "campo de batalla superhumano!", "Superhuman Battlefield", "I Killed the Main Player"), 3, 2),
+        )
+        assertEquals(listOf("The Legend of the Northern Blade", "Land of the Lustrous", "Houseki no Kuni"),
+            plan(listOf("The Legend of the Northern Blade", "Land of the Lustrous", "Houseki no Kuni", "The Horizon"), 3, 1))
+    }
 }

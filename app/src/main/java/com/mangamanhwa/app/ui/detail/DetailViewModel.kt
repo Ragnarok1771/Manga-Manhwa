@@ -380,9 +380,10 @@ class DetailViewModel(
             remote.update { it.copy(otherSources = emptyList(), otherSearching = true, otherProgress = null, otherFailed = emptyList()) }
             val known = knownTitles()
             val custom = typed.isNotEmpty() && known.none { normalizeTitle(it) == normalizeTitle(typed) }
-            val queries = (if (custom) listOf(typed) else listOfNotNull(typed.ifEmpty { null }) + known)
-                .flatMap { com.mangamanhwa.app.data.works.TitleQueries.variants(it).take(2) }
-                .distinctBy { it.lowercase() }.take(if (custom) 2 else MAX_OTHER_QUERIES)
+            val queries = com.mangamanhwa.app.data.works.TitleQueries.plan(
+                if (custom) listOf(typed) else listOfNotNull(typed.ifEmpty { null }) + known,
+                max = if (custom) 2 else MAX_OTHER_QUERIES,
+            )
             if (queries.isEmpty()) {
                 remote.update { it.copy(otherSearching = false) }
                 return@launch

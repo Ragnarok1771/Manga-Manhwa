@@ -66,8 +66,7 @@ class SourceDiagnostics(private val repository: MangaRepository) {
         val all = runCatching { repository.extensionSourcesByUse() }.getOrDefault(emptyList())
         // Con muchas extensiones, las más usadas en tu biblioteca (para no hacer cientos de consultas).
         val sources = all.take(MAX_SOURCES)
-        val queries = input.titles.flatMap { TitleQueries.variants(it).take(2) }.distinctBy { it.lowercase() }
-            .take(if (sources.size > 10) 2 else MAX_QUERIES)
+        val queries = TitleQueries.plan(input.titles, max = if (sources.size > 10) 2 else MAX_QUERIES)
         val names = input.titles.map(::normalizeTitle).filter { it.isNotEmpty() }.toSet()
         line("Títulos usados para buscar: ${queries.joinToString { "«$it»" }}")
         if (sources.isEmpty()) {

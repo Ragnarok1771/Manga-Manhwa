@@ -266,7 +266,8 @@ class MalSync(
 
         // 1) MyAnimeList directamente, con las variantes del texto y los títulos guardados.
         var searches = 0
-        for (q in (TitleQueries.variants(text) + saved).distinctBy(TitleQueries::simple)) {
+        // MyAnimeList no busca textos de menos de 3 letras («86»): esos se buscan por MangaDex (paso 2).
+        for (q in (TitleQueries.variants(text) + saved).filter { it.trim().length >= 3 }.distinctBy(TitleQueries::simple)) {
             if (searches >= MAX_LINK_SEARCHES) break
             val found = try {
                 client.search(q, nsfw)
@@ -793,9 +794,7 @@ class MalSync(
             md?.let { listOf(it.manga.title) + it.manga.altTitles + it.spanishTitles }.orEmpty()
         val names = WorkMatcher.names(titles)
         val authors = entry.authors + md?.manga?.authors.orEmpty()
-        val queries = (md?.spanishTitles.orEmpty().take(2) + listOfNotNull(entry.altTitles.firstOrNull(), entry.title))
-            .flatMap { TitleQueries.variants(it).take(2) }
-            .filter { it.isNotBlank() }.distinctBy(TitleQueries::simple).take(3)
+        val queries = TitleQueries.plan(md?.spanishTitles.orEmpty().take(2) + listOfNotNull(entry.altTitles.firstOrNull(), entry.title), max = 3)
         val tried = HashSet<String>()
         val asked = HashSet<Long>()
         var best: Hit? = null
