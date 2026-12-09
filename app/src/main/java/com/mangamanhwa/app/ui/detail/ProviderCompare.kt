@@ -74,7 +74,16 @@ object CoverageText {
                 val c = counted.coverage
                 if (c.languages.isNotEmpty()) add(c.languages.map(::language).distinct().sorted().joinToString("/"))
                 if (c.first != null && c.first > 1.0) add("empieza en el ${number(c.first)}")
-                add(if (c.gaps.isEmpty()) "sin huecos" else "faltan ${c.missing} (${c.gapsText()})")
+                when {
+                    c.restartedNumbering -> add("numeración por volumen")
+                    c.gaps.isEmpty() -> add("sin huecos")
+                    else -> add("faltan ${c.missing} (${c.gapsText()})")
+                }
+                if (c.incompleteSplits.isNotEmpty()) {
+                    val n = c.incompleteSplits.size
+                    add("$n ${if (n == 1) "capítulo partido incompleto" else "capítulos partidos incompletos"} (${c.incompleteSplits.sorted().take(3).joinToString(", ")})")
+                }
+                if (c.ineligible > 0) add("${c.ineligible} en otros idiomas (no cuentan)")
                 if (c.extras > 0) add("${c.extras} ${if (c.extras == 1) "extra" else "extras"}")
                 if (c.excluded > 0) add("${c.excluded} ${if (c.excluded == 1) "aviso" else "avisos"} fuera")
                 if (c.unknown > 0 && c.narrative > 0) add("${c.unknown} sin clasificar")
@@ -88,7 +97,9 @@ object CoverageText {
     fun next(state: CoverageState?, next: Double?): Pair<String, Boolean>? {
         val counted = state as? CoverageState.Counted ?: return null
         val n = next ?: return null
-        return if (counted.coverage.has(n)) {
+        return if (counted.coverage.has(n) && !counted.coverage.hasComplete(n)) {
+            "Solo tiene parte de tu siguiente capítulo (${number(n)})" to false
+        } else if (counted.coverage.has(n)) {
             "Tiene tu siguiente capítulo (${number(n)})" to true
         } else {
             "No tiene tu siguiente capítulo (${number(n)})" to false

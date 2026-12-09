@@ -76,6 +76,9 @@ data class ProviderCoverageEntity(
                 unknown = unknown,
                 languages = languages.split(",").filter { it.isNotEmpty() }.toSet(),
                 storyNumbers = numbers.split(",").mapNotNull { it.toDoubleOrNull() }.toSet(),
+                incompleteSplits = extra("inc")?.split(" ")?.mapNotNull { it.toIntOrNull() }?.toSet().orEmpty(),
+                ineligible = extra("inel")?.toIntOrNull() ?: 0,
+                restartedNumbering = extra("restart") == "1",
             ),
             checkedAt,
             tookMs,
@@ -83,6 +86,14 @@ data class ProviderCoverageEntity(
         TIMEOUT -> CoverageState.TimedOut(checkedAt)
         else -> CoverageState.Failed(message ?: "Error", checkedAt)
     }
+
+    /**
+     * Datos de cobertura añadidos en la v1.0.62 (partes que faltan, idiomas no legibles, numeración por
+     * volumen), guardados en [message] de las comprobadas («inc=140 141;inel=3;restart=1»): sin migrar
+     * la base de datos. Las comprobaciones anteriores no los tienen (se completan al volver a comprobar).
+     */
+    private fun extra(key: String): String? =
+        if (state != COUNTED) null else message?.split(';')?.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
 
     companion object {
         const val COUNTED = "COUNTED"
@@ -104,6 +115,11 @@ data class ProviderCoverageEntity(
                     unknown = c.unknown,
                     languages = c.languages.sorted().joinToString(","),
                     numbers = c.storyNumbers.sorted().joinToString(",") { n -> if (n % 1.0 == 0.0) n.toLong().toString() else n.toString() },
+                    message = buildList {
+                        if (c.incompleteSplits.isNotEmpty()) add("inc=" + c.incompleteSplits.sorted().joinToString(" "))
+                        if (c.ineligible > 0) add("inel=${c.ineligible}")
+                        if (c.restartedNumbering) add("restart=1")
+                    }.joinToString(";").ifEmpty { null },
                     tookMs = state.tookMs,
                     checkedAt = state.checkedAt,
                 )
@@ -158,11 +174,13 @@ data class Recommendation(val best: String?, val complete: Boolean, val text: St
 object ProviderRanking {
     fun comparator(next: Double?, active: String?): Comparator<ProviderCandidate> =
         compareBy<ProviderCandidate> { it.level.ordinal }
+            .thenByDescending { c -> next != null && c.coverage()?.hasComplete(next) == true }
             .thenByDescending { c -> next != null && c.coverage()?.has(next) == true }
             .thenBy { it.otherEdition }
             .thenByDescending { it.coverage()?.narrative ?: -1 }
             .thenByDescending { it.coverage()?.last ?: -1.0 }
             .thenBy { it.coverage()?.missing ?: Int.MAX_VALUE }
+            .thenBy { it.coverage()?.incompleteSplits?.size ?: Int.MAX_VALUE }
             .thenBy { it.failures }
             .thenBy { (it.state as? CoverageState.Counted)?.tookMs ?: Long.MAX_VALUE }
             .thenByDescending { it.coverage()?.extras ?: 0 }

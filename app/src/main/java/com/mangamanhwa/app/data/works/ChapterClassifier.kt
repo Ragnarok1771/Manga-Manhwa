@@ -58,7 +58,12 @@ object ChapterClassifier {
         }
     }
 
-    fun classifyOne(c: Chapter): Classified {
+    fun classifyOne(c: Chapter): Classified =
+        // Corrección del usuario (auditoría v1.0.62 §7): manda sobre las reglas.
+        ChapterKindOverrides.of(c.id)?.let { Classified(c, it, sure = true, reason = "Corregido a mano") } ?: byRules(c)
+
+    /** Solo con las reglas (sin las correcciones del usuario). */
+    fun byRules(c: Chapter): Classified {
         val title = clean(c.title.orEmpty())
         val number = c.numberValue
         excludedKind(title)?.let { (kind, why) ->
@@ -137,7 +142,12 @@ object ChapterClassifier {
 /**
  * Lo que de verdad tiene una fuente de la historia: capítulos distintos (otra traducción del mismo
  * número no cuenta dos veces; las partes de un capítulo partido cuentan como uno), el último, los
- * huecos y lo que se ha dejado fuera.
+ * huecos y lo que se ha dejado fuera. Auditoría v1.0.62 §7:
+ * - «140.1» y «140.2» sin un «140» entero son partes del 140 (I Killed the Main Player): cuentan una vez.
+ * - Un capítulo partido al que le falta una parte conocida («(1/2)» sin «(2/2)», parte 1 y 3 sin la 2, o
+ *   «141.1» solo cuando la fuente parte así sus capítulos) no está completo ([incompleteSplits]).
+ * - Numeración que vuelve a empezar en cada volumen: se cuenta por volumen y número ([restartedNumbering]).
+ * - Los capítulos en idiomas que no se pueden leer no cuentan ([ineligible]).
  */
 data class Coverage(
     /** Capítulos distintos de la historia (por número; los partidos, una vez). */
@@ -154,13 +164,22 @@ data class Coverage(
     /** Entradas que no se pudieron clasificar (no cuentan, pero se avisa de la duda). */
     val unknown: Int,
     val languages: Set<String>,
-    /** Números de la historia (para saber si tiene un capítulo concreto). */
+    /** Números de la historia (los de la fuente y el capítulo entero de cada parte). */
     val storyNumbers: Set<Double>,
+    /** Capítulos partidos a los que les falta una parte que se sabe que existe. */
+    val incompleteSplits: Set<Int> = emptySet(),
+    /** Capítulos de la historia en idiomas que no se pueden leer (no cuentan). */
+    val ineligible: Int = 0,
+    /** La numeración vuelve a empezar en cada volumen (sin huecos calculables). */
+    val restartedNumbering: Boolean = false,
 ) {
     val missing: Int get() = gaps.sumOf { it.last - it.first + 1 }
 
     /** ¿Tiene el capítulo [n] (o una parte de él)? */
     fun has(n: Double): Boolean = n in storyNumbers
+
+    /** ¿Lo tiene entero? (no solo una parte de un capítulo partido incompleto). */
+    fun hasComplete(n: Double): Boolean = has(n) && floor(n).toInt() !in incompleteSplits
 
     fun gapsText(max: Int = 3): String =
         gaps.take(max).joinToString(", ") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" } +
@@ -169,20 +188,30 @@ data class Coverage(
     companion object {
         val EMPTY = Coverage(0, null, null, emptyList(), 0, 0, 0, 0, emptySet(), emptySet())
 
+        /** Idiomas que Shiori lee: español (de España o de Latinoamérica) o sin indicar. */
+        fun readableLanguage(code: String): Boolean = code.isBlank() || code.lowercase().startsWith("es")
+
         fun of(chapters: List<Chapter>): Coverage = from(ChapterClassifier.classify(chapters))
 
-        fun from(classified: List<Classified>): Coverage {
-            val story = classified.filter { it.kind.narrative }
-            // Un capítulo partido (10 parte 1, 10 parte 2) cuenta como el 10.
-            val numbers = story.mapNotNull { c ->
-                val n = c.chapter.numberValue ?: return@mapNotNull null
-                if (c.kind == ChapterKind.SPLIT && n % 1.0 != 0.0) floor(n) else n
-            }.toSet()
-            val integers = numbers.map { floor(it).toInt() }.toSortedSet()
-            val first = numbers.minOrNull()
-            val last = numbers.maxOrNull()
+        fun from(classified: List<Classified>, readable: (String) -> Boolean = ::readableLanguage): Coverage {
+            val allStory = classified.filter { it.kind.narrative }
+            val story = allStory.filter { readable(it.chapter.language) }
+            val decimalParts = decimalPartBases(story)
+            val restarted = restartedNumbering(story)
+            fun base(c: Classified): Double? {
+                val n = c.chapter.numberValue ?: return null
+                return if ((c.kind == ChapterKind.SPLIT || floor(n).toInt() in decimalParts.keys) && n % 1.0 != 0.0) floor(n) else n
+            }
+            val bases = story.mapNotNull { base(it) }.toSet()
+            val units = if (restarted) {
+                story.mapNotNull { c -> base(c)?.let { "${c.chapter.volume}|$it" } }.toSet().size
+            } else {
+                bases.size
+            }
+            val raw = story.mapNotNull { it.chapter.numberValue }.toSet()
+            val integers = bases.map { floor(it).toInt() }.toSortedSet()
             val gaps = ArrayList<IntRange>()
-            if (integers.size >= 2) {
+            if (!restarted && integers.size >= 2) {
                 var prev = integers.first()
                 for (n in integers.drop(1)) {
                     if (n > prev + 1) gaps += (prev + 1)..(n - 1)
@@ -190,17 +219,103 @@ data class Coverage(
                 }
             }
             return Coverage(
-                narrative = numbers.size,
-                first = first,
-                last = last,
+                narrative = units,
+                first = bases.minOrNull(),
+                last = bases.maxOrNull(),
                 gaps = gaps,
                 extras = classified.count { it.kind.extra },
                 excluded = classified.count { it.kind.excluded },
                 duplicates = classified.count { it.kind == ChapterKind.DUPLICATE },
                 unknown = classified.count { it.kind == ChapterKind.UNKNOWN },
                 languages = story.map { it.chapter.language }.toSet(),
-                storyNumbers = numbers,
+                storyNumbers = raw + bases,
+                incompleteSplits = incompleteSplits(story, decimalParts),
+                ineligible = allStory.size - story.size,
+                restartedNumbering = restarted,
             )
         }
+
+        /**
+         * Números enteros que la fuente parte en decimales (140.1, 140.2…) sin dar el entero: su base y
+         * las partes que tiene. Hace falta ver el patrón (.1 y .2) en algún capítulo; con él, un «141.1»
+         * suelto también es una parte (y le falta la siguiente). Un «10.5» suelto sigue siendo intermedio.
+         */
+        private fun decimalPartBases(story: List<Classified>): Map<Int, Set<Int>> {
+            val numbers = story.mapNotNull { it.chapter.numberValue }.toSet()
+            val byBase = HashMap<Int, MutableSet<Int>>()
+            for (n in numbers) {
+                if (n % 1.0 == 0.0) continue
+                val tenths = Math.round((n - floor(n)) * 10).toInt()
+                // Solo una cifra decimal (140.1, no 140.15) y entre .1 y .9.
+                if (Math.abs((n - floor(n)) * 10 - tenths) > 1e-6 || tenths !in 1..9) continue
+                byBase.getOrPut(floor(n).toInt()) { HashSet() } += tenths
+            }
+            val wholes = numbers.filter { it % 1.0 == 0.0 }.map { it.toInt() }.toSet()
+            val candidates = byBase.filterKeys { it !in wholes }
+            val pattern = candidates.values.any { 1 in it && 2 in it }
+            if (!pattern) return emptyMap()
+            return candidates.filterValues { 1 in it }
+        }
+
+        private val TOTAL_PARTS = Regex("\\(\\s*(\\d+)\\s*/\\s*(\\d+)\\s*\\)")
+        private val PART = Regex("(?:parte|part|pt\\.?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
+
+        /** Capítulos partidos a los que les falta una parte que se sabe que existe. */
+        private fun incompleteSplits(story: List<Classified>, decimalParts: Map<Int, Set<Int>>): Set<Int> {
+            val out = HashSet<Int>()
+            // Partes decimales: deben ser 1..N seguidas; con el patrón visto, una sola parte (.1) está incompleta.
+            decimalParts.forEach { (base, parts) -> if (parts.size < 2 || parts != (1..parts.max()).toSet()) out += base }
+            // Partes por título: «(k/N)» dice cuántas son; «Parte k» solo deja ver huecos (1 y 3 sin la 2).
+            val titled = story.filter { it.kind == ChapterKind.SPLIT }.groupBy { c -> c.chapter.numberValue?.let { floor(it).toInt() } ?: -1 }
+            titled.forEach { (base, entries) ->
+                if (base < 0) return@forEach
+                val totals = entries.mapNotNull { TOTAL_PARTS.find(it.chapter.title.orEmpty())?.groupValues?.get(2)?.toIntOrNull() }
+                val parts = entries.mapNotNull { e ->
+                    val t = e.chapter.title.orEmpty()
+                    TOTAL_PARTS.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: PART.find(t)?.groupValues?.get(1)?.toIntOrNull()
+                }.toSet()
+                val total = totals.maxOrNull()
+                if (total != null && parts != (1..total).toSet()) out += base
+                if (total == null && parts.isNotEmpty() && parts != (1..parts.max()).toSet()) out += base
+            }
+            return out
+        }
+
+        /** Varios volúmenes empiezan por el mismo número (vol. 1 cap. 1, vol. 2 cap. 1…). */
+        private fun restartedNumbering(story: List<Classified>): Boolean {
+            val withVolume = story.filter { it.chapter.volume != null && it.chapter.numberValue != null }
+            val volumes = withVolume.mapNotNull { it.chapter.volume }.toSet()
+            if (volumes.size < 2) return false
+            val first = withVolume.minOf { it.chapter.numberValue!! }
+            return withVolume.filter { it.chapter.numberValue == first }.mapNotNull { it.chapter.volume }.toSet().size >= 2
+        }
     }
+}
+
+/**
+ * Correcciones del usuario a la clasificación de una entrada (por su id): «esto es un aviso», «esto sí
+ * es un capítulo»… Se guardan en el móvil (sin tocar la base de datos) y mandan sobre las reglas.
+ */
+object ChapterKindOverrides {
+    private const val FILE = "chapter_kind_overrides"
+    private var prefs: android.content.SharedPreferences? = null
+    private val _map = kotlinx.coroutines.flow.MutableStateFlow<Map<String, ChapterKind>>(emptyMap())
+    val map: kotlinx.coroutines.flow.StateFlow<Map<String, ChapterKind>> = _map
+
+    fun init(context: android.content.Context) {
+        val p = context.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
+        prefs = p
+        _map.value = p.all.mapNotNull { (k, v) -> (v as? String)?.let { name -> ChapterKind.entries.firstOrNull { it.name == name } }?.let { k to it } }.toMap()
+    }
+
+    fun of(chapterId: String): ChapterKind? = _map.value[chapterId]
+
+    /** [kind] null = volver a la clasificación automática. */
+    fun set(chapterId: String, kind: ChapterKind?) {
+        _map.value = if (kind == null) _map.value - chapterId else _map.value + (chapterId to kind)
+        prefs?.edit()?.apply { if (kind == null) remove(chapterId) else putString(chapterId, kind.name) }?.apply()
+    }
+
+    /** Las clases que el usuario puede elegir a mano. */
+    val CHOICES = listOf(ChapterKind.NARRATIVE, ChapterKind.SPLIT, ChapterKind.SIDE_STORY, ChapterKind.NOTICE)
 }

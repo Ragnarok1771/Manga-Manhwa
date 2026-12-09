@@ -689,6 +689,7 @@ private fun ChapterRow(
     onMarkPrevious: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var classify by remember { mutableStateOf(false) }
     val read = progress?.completed == true
     // Resaltado un momento al localizarlo (se desvanece solo).
     val highlight by androidx.compose.animation.animateColorAsState(
@@ -717,7 +718,8 @@ private fun ChapterRow(
                 overflow = TextOverflow.Ellipsis,
             )
             // Qué es la entrada si no es un capítulo normal (los avisos se pueden abrir, pero no cuentan).
-            val kind = remember(chapter) { com.mangamanhwa.app.data.works.ChapterClassifier.classifyOne(chapter) }
+            val overrides by com.mangamanhwa.app.data.works.ChapterKindOverrides.map.collectAsStateWithLifecycle()
+            val kind = remember(chapter, overrides[chapter.id]) { com.mangamanhwa.app.data.works.ChapterClassifier.classifyOne(chapter) }
             val details = buildList {
                 when {
                     kind.kind.excluded -> add("${kind.kind.label} (no cuenta)")
@@ -748,8 +750,62 @@ private fun ChapterRow(
                 text = { Text("Marcar anteriores como leídos") },
                 onClick = { menu = false; onMarkPrevious() },
             )
+            DropdownMenuItem(
+                text = { Text("Corregir clasificación…") },
+                onClick = { menu = false; classify = true },
+            )
         }
+        if (classify) ChapterKindDialog(chapter, onDismiss = { classify = false })
     }
+}
+
+internal fun chapterKindTag(kind: com.mangamanhwa.app.data.works.ChapterKind?) = "chapter-kind:${kind?.name ?: "AUTO"}"
+
+/**
+ * Corregir a mano qué es una entrada (auditoría v1.0.62 §7): «esto es un aviso», «esto sí es un
+ * capítulo»… Manda sobre las reglas en esta y las próximas comprobaciones; «Automática» la devuelve
+ * a las reglas. No borra ni cambia lo leído.
+ */
+@Composable
+internal fun ChapterKindDialog(chapter: Chapter, onDismiss: () -> Unit) {
+    val overrides by com.mangamanhwa.app.data.works.ChapterKindOverrides.map.collectAsStateWithLifecycle()
+    val current = overrides[chapter.id]
+    val auto = remember(chapter) { com.mangamanhwa.app.data.works.ChapterClassifier.byRules(chapter) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("¿Qué es «${chapter.displayName}»?") },
+        text = {
+            Column {
+                Text(
+                    "Según las reglas: ${auto.kind.label} (${auto.reason.replaceFirstChar { it.lowercase() }}). Tu corrección cuenta al " +
+                        "comparar fuentes y en los capítulos nuevos; las fuentes ya comprobadas se actualizan al volver a comprobarlas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val options = listOf<com.mangamanhwa.app.data.works.ChapterKind?>(null) + com.mangamanhwa.app.data.works.ChapterKindOverrides.CHOICES
+                options.forEach { option ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(chapterKindTag(option))
+                            .clickable { com.mangamanhwa.app.data.works.ChapterKindOverrides.set(chapter.id, option); onDismiss() },
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = current == option, onClick = null, modifier = Modifier.padding(8.dp))
+                        Text(
+                            when (option) {
+                                null -> "Automática (${auto.kind.label.lowercase()})"
+                                com.mangamanhwa.app.data.works.ChapterKind.NARRATIVE -> "Capítulo de la historia"
+                                com.mangamanhwa.app.data.works.ChapterKind.NOTICE -> "Aviso o anuncio (no cuenta)"
+                                else -> option.label
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
 }
 
 /** Botón de descarga de un capítulo: descargar, en cola, progreso, descargado o reintentar. */

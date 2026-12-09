@@ -98,6 +98,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        com.mangamanhwa.app.data.works.ChapterKindOverrides.init(this)
         SafeMode.init(this)
         CrashReporter.install(this)
         // Antes que nada: las extensiones piden sus dependencias a Injekt al crearse.
