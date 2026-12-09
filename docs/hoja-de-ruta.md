@@ -7,8 +7,9 @@ aún no se ha empezado.
 
 ## Siguiente paso
 
-1. **Etapa A** (estabilidad de extensiones, autorizada): entregada en la v1.0.54. Esperando la
-   comprobación del usuario en su móvil.
+1. **Etapa A** (estabilidad de extensiones): entregada en la v1.0.54 y comprobada por el usuario en
+   su móvil (sonda OK; buscar «86» con MangaMillion y Comiwa ya no cierra la app). Pendiente de la
+   evaluación del auditor.
 2. Después, solo con su aprobación, la etapa B y luego la C.
 
 ## Etapa B: optimización y gestión de extensiones (pendiente de autorización)
@@ -85,6 +86,19 @@ aún no se ha empezado.
 - **C7. Notificaciones.** `checkUpdates()` revisa solo la fuente activa: documentarlo y conservar los
   avisos. No avisar de comunicados como capítulos nuevos. Mantener la deduplicación sin impedir avisos
   futuros de la misma obra. Calendario, hiatus y temporadas quedan para sus fases.
+
+## Propuestas nuevas del usuario (9-12-2026, pendientes de aprobación)
+
+- **Número de capítulos en las tarjetas de obras de extensiones** (las de MangaDex ya lo muestran).
+  Ojo: averiguarlo exige consultar los capítulos de cada obra; encaja con B2 (sin consultas masivas
+  desde Explorar: caché y bajo demanda) y con C1 (contar solo capítulos narrativos).
+- **Ocultar obras sin capítulos o sin portada** en Explorar y en las búsquedas (sin tocar la
+  biblioteca ni el historial).
+- **Unir obras repetidas** (mismo título o títulos equivalentes, p. ej. dos «86») en una sola
+  tarjeta, eligiendo la mejor versión y dejando elegir otra, como en el proyecto Repisa con los juegos
+  repetidos en varias plataformas. Debe respetar C4: no unir secuelas, spin-offs, novelas ni remakes
+  por parecido (por ejemplo, «86 Operation High School» o «86 Mahou Shoujo» no son la obra
+  principal). Relacionado con C2 y C3.
 
 ## Aprobado para fases posteriores
 

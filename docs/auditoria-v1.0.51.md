@@ -242,11 +242,37 @@ atribuibles a extensiones (el modo seguro ya cubre que la app pueda abrirse en e
 | # | Tarea | Estado |
 |---|---|---|
 | A1 | Reglas de R8 y comprobación del ABI | Implementado. Comprobación del ABI: 0 diferencias en la compilación release local y en la CI |
-| A2 | Prueba de regresión | Probado automáticamente y simulado (31 pruebas nuevas). **Probado en emulador** (Android 14, APK release con R8): SONDA: OK (13 pruebas). **Pendiente de comprobación** en el móvil («Comprobar» el motor; buscar con MangaMillion y Comiwa) |
-| A3 | Contención | Implementado y probado (simulado). Aislamiento en otro proceso: evaluado, no implementado. **Pendiente de comprobación** en el móvil |
-| A4 | Estado por extensión | Implementado y probado (simulado). **Pendiente de comprobación** en el móvil |
-| A5 | Modo seguro | Implementado y probado (simulado). **Pendiente de comprobación**: no se puede provocar a propósito sin una extensión que cierre la app; se comprobará si vuelve a ocurrir un cierre |
+| A2 | Prueba de regresión | Probado automáticamente y simulado (31 pruebas nuevas). **Probado en emulador** (Android 14, APK release con R8): SONDA: OK (13 pruebas). **Verificado en dispositivo** (v1.0.54, Galaxy A53, Android 16): «Comprobar» el motor da SONDA: OK (13 pruebas) |
+| A3 | Contención | Implementado y probado (simulado). **Verificado en dispositivo** (v1.0.54): con ~210 extensiones, MangaMillion y Comiwa activadas, buscar «86» ya no cierra la app. Aislamiento en otro proceso: evaluado, no implementado |
+| A4 | Estado por extensión | Implementado y probado (simulado). **Verificado en dispositivo** (v1.0.54): se ven los estados con su motivo (error de búsqueda al cargar la lista, error de la fuente al leer la ficha, tiempo agotado al buscar…) y «Volver a comprobar» deja operativas a algunas. MangaMillion: operativa. Comiwa: «Error de la fuente» al leer la ficha (fallo de la web o de la extensión, no incompatibilidad). **Pendiente**: el informe de alguna extensión en «Incompatibilidad binaria», si la hay |
+| A5 | Modo seguro | Implementado y probado (simulado). **Pendiente de comprobación**: no se puede provocar a propósito; no ha habido cierres con la v1.0.54 |
 | A6 | Avisos de Lint | WebView corregido; QuickJS 16 KB documentado como limitación |
+
+## Comprobación en el móvil (v1.0.54, 9-12-2026)
+
+Lo que el usuario comprobó:
+
+- SONDA: OK (13 pruebas) en «Motor de extensiones».
+- Búsqueda de «86» en Explorar con MangaMillion y Comiwa activadas: **sin cierre**.
+- Estados visibles en Extensiones, por ejemplo: «Error de búsqueda · al cargar la lista» (Aquellos que
+  traducen scan, Bloom Scans, Infrafandub…), «Error de la fuente · al leer la ficha» (Comiwa),
+  «Error de búsqueda · al cargar la ficha», «Tiempo agotado · al buscar» (House of Otaku, Ikigai
+  Mangas). Varias pasan a «Operativa» con «Volver a comprobar»; otras siguen fallando.
+- Biblioteca, lector, MyAnimeList y copias: sin cambios apreciables.
+
+Cómo leer esos estados: son fallos de la web o de la extensión (web caída o cambiada, Cloudflare,
+lentitud), no incompatibilidades. **No desactivan la extensión**; solo los tiempos agotados o fallos de
+conexión, tras 4 seguidos, la apartan 30 minutos de las búsquedas en muchas fuentes. Solo
+«Incompatibilidad binaria» la desactiva sola.
+
+Observaciones que no son de la etapa A (ver la hoja de ruta):
+
+- Con ~210 extensiones, Explorar tarda 15–20 s en cargar la primera pantalla (etapa B1–B3).
+- Obras sin tipo (manga, manhwa, manhua), +18 que se cuelan con el botón apagado y cómics
+  (etapas B4–B6).
+- Propuestas nuevas, pendientes de aprobación: número de capítulos en las tarjetas de obras de
+  extensiones; ocultar obras sin capítulos o sin portada; unir obras repetidas en una sola con la
+  mejor versión y la posibilidad de elegir otra.
 
 ## Riesgos y limitaciones
 
