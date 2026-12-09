@@ -232,6 +232,9 @@ interface LibraryDao {
     @Query("UPDATE library SET originalLanguage = NULL WHERE sourceId LIKE 'ext:%' AND originalLanguage = 'ja'")
     suspend fun forgetJapaneseExtOrigins(): Int
 
+    @Query("UPDATE library SET newMarkAt = :at, newMarkCount = :count WHERE mangaId = :mangaId")
+    suspend fun setNewMark(mangaId: String, at: Long?, count: Int)
+
     /** Al abrir la obra, los capítulos nuevos pasan a "vistos" (la etiqueta "NUEVO" sigue hasta medianoche). */
     @Query("UPDATE library SET knownChapter = latestChapter, newCount = 0 WHERE mangaId = :mangaId")
     suspend fun markSeen(mangaId: String)

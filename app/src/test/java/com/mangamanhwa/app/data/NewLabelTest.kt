@@ -105,6 +105,14 @@ class NewLabelTest {
         repository.checkUpdates()
         assertEquals(2, NewLabel.countNow(db.libraryDao().get(workId)!!))
 
+        // La ficha ve el capítulo 14 antes que la revisión de fondo: la etiqueta se pone igual.
+        feeds["md-a"] = feeds["md-a"]!! + Triple(14, "", old)
+        val listed = repository.chapters("md-a", refresh = true)
+        repository.markSeen("md-a", 14.0, listed)
+        assertEquals(3, NewLabel.countNow(db.libraryDao().get(workId)!!))
+        repository.checkUpdates()
+        assertEquals(3, NewLabel.countNow(db.libraryDao().get(workId)!!))
+
         // Mañana ya no hay etiqueta (sin tocar nada guardado).
         val zone = ZoneId.systemDefault()
         assertEquals(0, NewLabel.count(db.libraryDao().get(workId)!!, LocalDate.now(zone).plusDays(1), zone))

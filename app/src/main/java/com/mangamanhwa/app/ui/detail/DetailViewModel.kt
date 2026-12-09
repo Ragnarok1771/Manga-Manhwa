@@ -328,8 +328,8 @@ class DetailViewModel(
             runCatching { repository.chapters(mangaId, refresh) }
                 .onSuccess { chapters ->
                     remote.update { it.copy(chapters = chapters, chaptersLoading = false) }
-                    // Al ver la lista de capítulos, desaparece la etiqueta "NUEVO" de la biblioteca.
-                    repository.markSeen(mangaId, ChapterClassifier.narrativeNumbers(chapters).maxOrNull())
+                    // Al ver la lista, los capítulos dejan de estar "sin ver"; la etiqueta "NUEVO" sigue hasta medianoche.
+                    repository.markSeen(mangaId, ChapterClassifier.narrativeNumbers(chapters).maxOrNull(), chapters)
                     // Lo leído en MyAnimeList se marca también aquí (solo avanza).
                     runCatching { mal?.applyProgress(mangaId, chapters) }
                 }

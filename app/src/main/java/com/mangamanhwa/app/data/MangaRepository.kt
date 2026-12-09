@@ -841,10 +841,19 @@ class MangaRepository(
      * El usuario ya ha visto la lista de capítulos: dejan de contar como "sin ver". La etiqueta "NUEVO"
      * no se quita (dura hasta medianoche, ver [NewLabel]).
      */
-    suspend fun markSeen(id: String, latestNumber: Double? = null) {
+    suspend fun markSeen(id: String, latestNumber: Double? = null, chapters: List<Chapter> = emptyList()) {
         val workId = works.workIdOf(id) ?: return
         // Solo con los capítulos de su fuente activa.
-        if (!WorkIds.isWork(id) && db.libraryDao().get(workId)?.sourceId != id) return
+        val entry = db.libraryDao().get(workId)
+        if (!WorkIds.isWork(id) && entry?.sourceId != id) return
+        // Si la ficha ve capítulos nuevos antes que la revisión de fondo, la etiqueta "NUEVO" se pone igual
+        // (si no, al subir aquí el último capítulo, la revisión ya no los vería como nuevos).
+        val previous = entry?.latestChapter
+        if (entry != null && previous != null && latestNumber != null && latestNumber > previous && chapters.isNotEmpty()) {
+            val zone = java.time.ZoneId.systemDefault()
+            val (at, count) = NewLabel.afterCheck(entry, chapters, previous, java.time.Instant.now(), zone)
+            if (at != entry.newMarkAt || count != entry.newMarkCount) db.libraryDao().setNewMark(workId, at, count)
+        }
         if (latestNumber != null) db.libraryDao().markSeenUpTo(workId, latestNumber) else db.libraryDao().markSeen(workId)
     }
 
