@@ -23,8 +23,8 @@ class WorkGroupingTest {
     @Test fun sameWorkInSeveralProvidersIsOneCardWithItsCount() {
         val groups = group(
             m("md1", "The Legend of the Northern Blade", origin = "ko", authors = listOf("Woo-Gak")) to "MangaDex",
-            m("ext:1:/a", "The Legend of the Northern Blade") to "Fuente A",
-            m("ext:2:/b", "the legend of the northern blade!") to "Fuente B",
+            m("ext:1:/a", "The Legend of the Northern Blade", origin = "ko") to "Fuente A",
+            m("ext:2:/b", "the legend of the northern blade!", origin = "ko") to "Fuente B",
         )
         assertEquals(1, groups.size)
         assertEquals(listOf("MangaDex", "Fuente A", "Fuente B"), groups.single().sources)
@@ -38,8 +38,8 @@ class WorkGroupingTest {
         val groups = group(
             m("md86", "86 -Eighty Six-", alt = listOf("86"), origin = "ja") to "MangaDex",
             m("ext:1:/86", "86") to "Fuente A",
-            m("ext:1:/ohs", "86: Operation High School") to "Fuente A",
-            m("ext:2:/ohs", "86 Operation High School") to "Fuente B",
+            m("ext:1:/ohs", "86: Operation High School", origin = "ja") to "Fuente A",
+            m("ext:2:/ohs", "86 Operation High School", origin = "ja") to "Fuente B",
         )
         val ohs = groups.single { it.members.any { m -> m.manga.id == "ext:1:/ohs" } }
         assertEquals(setOf("ext:1:/ohs", "ext:2:/ohs"), ohs.members.map { it.manga.id }.toSet())
@@ -79,14 +79,14 @@ class WorkGroupingTest {
     /** Los títulos de MangaDex en varios idiomas sirven de puente entre fuentes en español y en inglés. */
     @Test fun mangaDexAliasesBridgeLanguages() {
         val aliases = listOf(listOf("Land of the Lustrous", "Houseki no Kuni", "La tierra de las gemas"))
-        val groups = group(m("ext:1:/a", "La tierra de las gemas") to "A", m("ext:2:/b", "Land of the Lustrous") to "B", aliases = aliases)
+        val groups = group(m("ext:1:/a", "La tierra de las gemas", origin = "ja") to "A", m("ext:2:/b", "Land of the Lustrous", origin = "ja") to "B", aliases = aliases)
         assertEquals(1, groups.size)
     }
 
     @Test fun resultGroupsRememberTheOtherProviders() {
         val groups = group(
-            m("ext:1:/x", "Una obra con nombre largo") to "A",
-            m("ext:2:/y", "Una obra con nombre largo") to "B",
+            m("ext:1:/x", "Una obra con nombre largo", origin = "ko") to "A",
+            m("ext:2:/y", "Una obra con nombre largo", origin = "ko") to "B",
         )
         ResultGroups.remember(groups)
         assertEquals(listOf("ext:2:/y"), ResultGroups.othersOf("ext:1:/x").map { it.manga.id })
@@ -125,5 +125,41 @@ class WorkGroupingTest {
         val saved = mapOf("ext:2:/b" to (WorkFormat.MANGA to true))
         assertEquals(WorkFormat.MANGA, com.mangamanhwa.app.data.FormatStore.resolveAny(listOf("ext:1:/a", "ext:2:/b"), WorkFormat.MANHWA, emptyMap(), saved))
         assertEquals(WorkFormat.MANHWA, com.mangamanhwa.app.data.FormatStore.resolveAny(listOf("ext:1:/a"), WorkFormat.MANHWA, emptyMap(), emptyMap()))
+    }
+
+    /** Auditoría v1.0.62 §6: un título largo igual no basta; la novela, las ediciones, los remakes y los spin-offs van aparte. */
+    @Test fun longTitleAloneIsNotEnough() {
+        // Sin país, autores, año ni formato: aunque el título sea largo, quedan separadas (con la duda, no se junta).
+        assertEquals(2, group(m("ext:1:/a", "The Legend of the Northern Blade") to "A", m("ext:2:/b", "The Legend of the Northern Blade") to "B").size)
+        // El mismo año lo corrobora.
+        val y = { id: String -> Manga(id, "The Legend of the Northern Blade", null, "", null, 2019, null, emptyList(), emptyList()) }
+        assertEquals(1, group(y("ext:1:/a") to "A", y("ext:2:/b") to "B").size)
+        // El mismo formato comprobado lo corrobora; formatos distintos las separan.
+        val f1 = WorkGrouper(formatOf = { WorkFormat.MANHWA })
+        f1.add(m("ext:1:/a", "The Legend of the Northern Blade"), "A"); f1.add(m("ext:2:/b", "The Legend of the Northern Blade"), "B")
+        assertEquals(1, f1.groups().size)
+        val f2 = WorkGrouper(formatOf = { if (it == "ext:1:/a") WorkFormat.MANHWA else WorkFormat.MANGA })
+        f2.add(m("ext:1:/a", "The Legend of the Northern Blade", origin = "ko"), "A"); f2.add(m("ext:2:/b", "The Legend of the Northern Blade", origin = "ko"), "B")
+        assertEquals(2, f2.groups().size)
+    }
+
+    @Test fun novelsEditionsRemakesAndSpinOffsStayApart() {
+        fun pair(a: String, b: String) = group(m("ext:1:/a", a, origin = "ko", authors = listOf("Autor")) to "A", m("ext:2:/b", b, origin = "ko", authors = listOf("Autor")) to "B").size
+        assertEquals(2, pair("El mejor de la academia", "El mejor de la academia (Novela)"))
+        assertEquals(2, pair("Solo Leveling", "Solo Leveling [Full Color]"))
+        assertEquals(2, pair("The Novel's Extra", "The Novel's Extra (Remake)"))
+        assertEquals(2, pair("Omniscient Reader", "Omniscient Reader: Side Story"))
+        assertEquals(1, pair("Solo Leveling", "Solo Leveling"))
+    }
+
+    @Test fun groupCardShowsBestCheckedCoverage() {
+        fun counted(last: Int) = com.mangamanhwa.app.data.works.CoverageState.Counted(
+            com.mangamanhwa.app.data.works.Coverage.of((1..last).map { Chapter("c$it", "s", "$it", null, null, "es", listOf("g"), 0, null) }), 0L,
+        )
+        val note = { s: List<com.mangamanhwa.app.data.works.CoverageState?> -> com.mangamanhwa.app.data.works.groupCoverageNote(s) }
+        assertEquals("hasta 120", note(listOf(counted(80), counted(120))))
+        assertEquals("hasta 120 · incompleta", note(listOf(counted(120), null)))
+        assertEquals("hasta 120 · incompleta", note(listOf(counted(120), com.mangamanhwa.app.data.works.CoverageState.TimedOut(0L))))
+        assertEquals(null, note(listOf(null, null)))
     }
 }

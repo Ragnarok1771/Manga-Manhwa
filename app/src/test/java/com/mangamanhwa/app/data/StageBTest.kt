@@ -347,7 +347,7 @@ class StageBTest {
     }
 
     @Test fun newResultsAreAppendedWithoutMovingWhatIsShown() {
-        fun m(id: String, title: String = id): Pair<Manga, Readability?> = Manga(id, title, null, "", null, null, null, emptyList(), emptyList()) to null
+        fun m(id: String, title: String = id): Pair<Manga, Readability?> = Manga(id, title, null, "", null, null, "ko", emptyList(), emptyList()) to null
         val long = "Una obra con un titulo largo"
         val items = mutableListOf(m("x1", long), m("x2"))
         val captions = HashMap<String, String>()

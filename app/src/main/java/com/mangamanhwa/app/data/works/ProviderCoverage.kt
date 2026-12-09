@@ -294,6 +294,8 @@ object Editions {
         "color" to Regex("(?<![\\p{L}])(?:full ?colou?r|a color|colou?r(?:ed|eado)?|en color)(?![\\p{L}])", RegexOption.IGNORE_CASE),
         "remasterizada" to Regex("(?<![\\p{L}])(?:remaster(?:ed|izad[oa])?)(?![\\p{L}])", RegexOption.IGNORE_CASE),
         "novela" to Regex("(?<![\\p{L}])(?:novela ligera|light novel|web ?novel|\\(novela\\)|\\(novel\\)|\\bln\\b|\\bwn\\b)", RegexOption.IGNORE_CASE),
+        "remake" to Regex("(?<![\\p{L}])(?:remake|reboot|reinicio)(?![\\p{L}])", RegexOption.IGNORE_CASE),
+        "spin-off" to Regex("(?<![\\p{L}])(?:spin[- ]?off|side stor(?:y|ies)|gaiden|historia paralela|historias? secundarias?)(?![\\p{L}])", RegexOption.IGNORE_CASE),
     )
 
     fun of(title: String): String? = TAGS.firstOrNull { (_, r) -> r.containsMatchIn(title) }?.first

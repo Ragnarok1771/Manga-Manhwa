@@ -1,6 +1,7 @@
 package com.mangamanhwa.app.data.works
 
 import com.mangamanhwa.app.data.Manga
+import com.mangamanhwa.app.data.WorkFormat
 import java.text.Normalizer
 
 /** Una obra tal como la da un proveedor, dentro de un grupo de resultados equivalentes. */
@@ -20,17 +21,21 @@ data class WorkGroup(val shown: Manga, val members: List<GroupMember>) {
  * 1. La misma identidad de Shiori (referencias ya vinculadas) o el mismo número de MyAnimeList: la misma.
  *    Identidades o números de MyAnimeList distintos: obras distintas.
  * 2. Algo que las contradice las separa: país de origen distinto, o autores conocidos sin ninguno en común.
- * 3. Sin contradicciones, comparten un título exacto (en cualquier idioma, sin tildes ni signos) y además:
- *    algún autor en común, o el título es distintivo (largo, de varias palabras). Un título corto o
- *    genérico («86», «Horizon», «Berserk») no basta: con la duda, quedan como resultados separados.
- * Secuelas, spin-offs, remakes y adaptaciones tienen otro título («86: Operation High School» no es «86»),
- * así que nunca se juntan con la obra principal; las novelas ni siquiera se muestran (formato incompatible).
+ * 3. La novela y su adaptación, ediciones distintas (color, remasterizada), remakes y spin-offs marcados
+ *    en el título, o formatos comprobados distintos (manga frente a manhwa): obras distintas.
+ * 4. Sin contradicciones, comparten un título exacto (en cualquier idioma, sin tildes ni signos) y además
+ *    algún autor en común; o el título es distintivo (largo, de varias palabras) y algo más lo corrobora:
+ *    el mismo país de origen conocido, el mismo formato comprobado o el mismo año. Un título largo solo
+ *    no basta (auditoría v1.0.62 §6), ni un título corto o genérico («86», «Horizon», «Berserk»): con la
+ *    duda, quedan como resultados separados.
  */
 class WorkGrouper(
     /** Identidad de Shiori de una referencia ya conocida (null si no se ha vinculado nunca). */
     private val identityOf: (String) -> String? = { null },
     /** Títulos de una misma obra según MangaDex (en varios idiomas): sirven de puente entre proveedores. */
     aliases: List<List<String>> = emptyList(),
+    /** Formato ya comprobado de una referencia (sin preguntar a la red); null = no se sabe. */
+    private val formatOf: (String) -> WorkFormat? = { null },
 ) {
     private val groups = mutableListOf<MutableGroup>()
     private val byId = HashMap<String, MutableGroup>()
@@ -106,11 +111,17 @@ class WorkGrouper(
         val wb = identityOf(b.id)
         if (wa != null && wb != null) return if (wa == wb) Match.SAME else Match.DIFFERENT
         if (a.malId != null && b.malId != null) return if (a.malId == b.malId) Match.SAME else Match.DIFFERENT
+        if (Editions.isNovel(a.title) != Editions.isNovel(b.title) || Editions.differ(a.title, b.title)) return Match.DIFFERENT
+        val fa = formatOf(a.id)?.takeIf { it.known }
+        val fb = formatOf(b.id)?.takeIf { it.known }
+        if (fa != null && fb != null && fa != fb) return Match.DIFFERENT
         if (contradicts(a, b)) return Match.DIFFERENT
         val shared = titlesOf(a) intersect titlesOf(b)
         if (shared.isEmpty()) return Match.DIFFERENT
         if (sharesAuthor(a, b)) return Match.SAME
-        return if (shared.any(::distinctive)) Match.SAME else Match.UNSURE
+        if (!shared.any(::distinctive)) return Match.UNSURE
+        val corroborated = sameKnownOrigin(a, b) || (fa != null && fa == fb) || (a.year != null && a.year == b.year)
+        return if (corroborated) Match.SAME else Match.UNSURE
     }
 
     companion object {
@@ -138,6 +149,12 @@ class WorkGrouper(
             val authorsA = authorKeys(a)
             val authorsB = authorKeys(b)
             return authorsA.isNotEmpty() && authorsB.isNotEmpty() && authorsA.none { it in authorsB }
+        }
+
+        /** Las dos dicen de qué país son, y es el mismo. */
+        fun sameKnownOrigin(a: Manga, b: Manga): Boolean {
+            val oa = a.originalLanguage?.let(::originKey) ?: return false
+            return oa == b.originalLanguage?.let(::originKey)
         }
 
         fun sharesAuthor(a: Manga, b: Manga): Boolean {
@@ -173,6 +190,18 @@ class WorkGrouper(
             return result
         }
     }
+}
+
+/**
+ * La mejor cobertura ya comprobada de un grupo (auditoría v1.0.62 §6), sin consultar nada nuevo: lo que
+ * quedó guardado de comparaciones anteriores. «hasta 120» si hay alguna comprobada; «· incompleta» si
+ * a alguna del grupo le falta comprobarse (o falló). null si no hay ninguna comprobada con capítulos.
+ */
+fun groupCoverageNote(states: List<CoverageState?>): String? {
+    val best = states.filterIsInstance<CoverageState.Counted>().mapNotNull { it.coverage.last }.maxOrNull() ?: return null
+    val number = if (best % 1.0 == 0.0) best.toLong().toString() else best.toString()
+    val incomplete = states.any { it !is CoverageState.Counted }
+    return "hasta $number" + if (incomplete) " · incompleta" else ""
 }
 
 /** Lo que se ve bajo la tarjeta: la fuente, o cuántas la tienen ("3 fuentes"). null = solo MangaDex. */

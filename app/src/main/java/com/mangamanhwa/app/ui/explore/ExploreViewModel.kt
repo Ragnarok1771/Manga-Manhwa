@@ -69,6 +69,8 @@ data class ExploreState(
     val readable: Map<String, Readability> = emptyMap(),
     /** Texto bajo la portada para obras de extensiones o encontradas en varias fuentes. */
     val captions: Map<String, String> = emptyMap(),
+    /** Mejor cobertura ya comprobada de cada tarjeta agrupada («hasta 120 · incompleta»), sin consultas nuevas. */
+    val groupNotes: Map<String, String> = emptyMap(),
     /** Posición en los resultados de MangaDex (incluye las obras ocultas por no tener capítulos). */
     val nextOffset: Int = 0,
     val loading: Boolean = false,
@@ -223,8 +225,36 @@ class ExploreViewModel(
     @Volatile private var refIndex: Map<String, String> = emptyMap()
     private val identityOf: (String) -> String? = { refIndex[it] }
 
+    /** Formato ya comprobado (con las correcciones del usuario), para no juntar manga y manhwa del mismo título. */
+    private val formatOf: (String) -> com.mangamanhwa.app.data.WorkFormat? = { id ->
+        repository.formats.resolve(id, repository.extMeta.known.value[id]?.format).takeIf { it.known }
+    }
+
     /** Agrupa lo que se va cargando al explorar sin búsqueda (se reinicia en cada carga nueva). */
-    private var browseGrouper = WorkGrouper(identityOf)
+    private var browseGrouper = WorkGrouper(identityOf, formatOf = formatOf)
+
+    private var notesJob: Job? = null
+
+    /**
+     * La mejor cobertura ya comprobada de cada tarjeta agrupada: solo lo guardado (memoria y base de
+     * datos), nunca una consulta nueva por cada resultado (auditoría v1.0.62 §6).
+     */
+    private fun refreshGroupNotes() {
+        val items = _state.value.items
+        notesJob?.cancel()
+        notesJob = viewModelScope.launch {
+            val groups = items.mapNotNull { m ->
+                val others = ResultGroups.othersOf(m.id)
+                if (others.isEmpty()) null else m.id to (listOf(m.id) + others.map { it.manga.id })
+            }
+            if (groups.isEmpty()) return@launch
+            val cached = runCatching { repository.coverage.cached(groups.flatMap { it.second }.distinct()) }.getOrDefault(emptyMap())
+            val notes = groups.mapNotNull { (id, refs) ->
+                com.mangamanhwa.app.data.works.groupCoverageNote(refs.map { cached[it] })?.let { id to it }
+            }.toMap()
+            _state.update { it.copy(groupNotes = notes) }
+        }
+    }
 
     /** Cambia con cada búsqueda nueva, para no mezclar resultados parciales de una anterior. */
     private var generation = 0
@@ -539,6 +569,7 @@ class ExploreViewModel(
                     items = emptyList(),
                     readable = emptyMap(),
                     captions = emptyMap(),
+                    groupNotes = emptyMap(),
                     hasMore = false,
                     nextOffset = 0,
                     count = FanoutCount(),
@@ -644,6 +675,7 @@ class ExploreViewModel(
      * y como mucho [MAX_BACKGROUND_CHECKS] por búsqueda.
      */
     private fun queueChecks(items: List<Manga>) {
+        refreshGroupNotes()
         val s = _state.value
         // «Solo +18» también: una obra sin comprobar no se muestra hasta saber que es para adultos.
         val needMeta = (s.strict && !s.adultNow) || (s.adultNow && s.onlyAdult) || s.quality.hideUnknownFormat
@@ -765,7 +797,7 @@ class ExploreViewModel(
                 lastPublish = System.currentTimeMillis()
                 val snapshotMd = md
                 val snapshotExt = ext.toList()
-                publish(withContext(Dispatchers.Default) { mergeAll(query, snapshotMd, snapshotExt, identityOf) }, counted())
+                publish(withContext(Dispatchers.Default) { mergeAll(query, snapshotMd, snapshotExt, identityOf, formatOf) }, counted())
             }
         }
         val mangaDex = launch {
@@ -806,7 +838,7 @@ class ExploreViewModel(
         mangaDex.join()
         noteOutcomes(outcomes)
 
-        val result = withContext(Dispatchers.Default) { mergeAll(query, md, ext, identityOf) }
+        val result = withContext(Dispatchers.Default) { mergeAll(query, md, ext, identityOf, formatOf) }
         if (result.items.isEmpty() && md?.isSuccess != true && ext.none { it.second.isSuccess }) {
             throw md?.exceptionOrNull() ?: ext.firstNotNullOfOrNull { it.second.exceptionOrNull() }
                 ?: java.io.IOException("Ninguna fuente respondió a tiempo.")
@@ -832,7 +864,7 @@ class ExploreViewModel(
         val groups = browseOrder.chunked(BROWSE_GROUP)
         val slots = groups.size.coerceAtLeast(1)
         // Lo ya mostrado no se repite: la misma obra en otra fuente suma una fuente a su tarjeta.
-        if (offset == 0) browseGrouper = WorkGrouper(identityOf)
+        if (offset == 0) browseGrouper = WorkGrouper(identityOf, formatOf = formatOf)
         val items = mutableListOf<Pair<Manga, Readability?>>()
         val captions = HashMap<String, String>()
         val arrived = ArrayList<Pair<String, List<Pair<Manga, Readability?>>>>()
@@ -1084,8 +1116,9 @@ internal fun mergeAll(
     md: Result<Batch>?,
     ext: List<Pair<SourceInfo, Result<ExtPage>>>,
     identityOf: (String) -> String? = { null },
+    formatOf: (String) -> com.mangamanhwa.app.data.WorkFormat? = { null },
 ): Batch {
-    val grouper = WorkGrouper(identityOf, md?.getOrNull()?.aliases.orEmpty())
+    val grouper = WorkGrouper(identityOf, md?.getOrNull()?.aliases.orEmpty(), formatOf)
     val readability = HashMap<String, Readability?>()
     md?.getOrNull()?.items?.forEach { (m, r) -> if (grouper.add(m, "MangaDex")?.isNew == true) readability[m.id] = r }
     ext.forEach { (src, result) -> result.getOrNull()?.items?.forEach { grouper.add(it, src.name) } }

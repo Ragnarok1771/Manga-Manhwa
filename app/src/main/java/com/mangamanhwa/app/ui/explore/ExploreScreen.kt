@@ -367,6 +367,7 @@ fun ExploreScreen(
                         caption = listOfNotNull(
                             chaptersLabel(card.chapters, state.readable[manga.id], chapterStatus[manga.id]),
                             state.captions[manga.id] ?: if (!isExt) "MangaDex" else null,
+                            state.groupNotes[manga.id],
                         ).joinToString(" · "),
                         onCoverError = { viewModel.onCoverError(manga.id) },
                         obscured = LocalFilters.coverPending(manga, meta, state.adultNow, manga.id in failedChecks),
