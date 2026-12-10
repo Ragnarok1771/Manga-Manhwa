@@ -56,6 +56,14 @@ class ScreenshotTour {
     private val container get() = rule.activity.appContainer
 
     @Test fun tour() {
+        // Robolectric no declara internet en la red activa: sin esto, la ficha cree que no hay conexión y
+        // no abre el lector (el recorrido sí usa la red de verdad).
+        run {
+            val cm = rule.activity.getSystemService(android.net.ConnectivityManager::class.java)
+            val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+            org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            org.robolectric.Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        }
         // En pruebas no hay GPU: imágenes en memoria normal.
         val client = container.httpClient
         SingletonImageLoader.setUnsafe { ctx ->

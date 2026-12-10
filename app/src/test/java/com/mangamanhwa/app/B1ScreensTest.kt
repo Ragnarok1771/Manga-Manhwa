@@ -184,7 +184,7 @@ class B1ScreensTest {
         }
         shot("actualizacion-y-pagina-fallida")
         rule.onNodeWithText("Cancelar").performClick()
-        rule.onNodeWithText("Reintentar").performClick()
+        rule.onNodeWithText("Reintentar página").performClick()
         assertTrue(cancelled)
         assertEquals(1, retried)
     }
