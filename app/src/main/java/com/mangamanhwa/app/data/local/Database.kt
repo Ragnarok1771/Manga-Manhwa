@@ -361,6 +361,7 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_workId` ON `publication_events` (`workId`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_state` ON `publication_events` (`state`)")
+                db.execSQL("ALTER TABLE ext_meta ADD COLUMN `malRated` INTEGER NOT NULL DEFAULT 0")
             }
         }
 

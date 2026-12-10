@@ -41,6 +41,8 @@ object LocalFilters {
         onlyAdult: Boolean = false,
         /** No tiene portada (ni la de la fuente ni otra de MangaDex) o no carga. */
         coverMissing: Boolean = false,
+        /** Si es +18 según MyAnimeList (por el número de MangaDex de la obra); null = no se sabe. */
+        malAdult: Boolean? = null,
     ): Boolean {
         val resolved = format ?: autoFormat(manga, meta)
         // Solo manga, manhwa y manhua: los cómics occidentales y las novelas nunca (tampoco con +18).
@@ -52,8 +54,9 @@ object LocalFilters {
         if (quality.hideUnchecked && chapters == null) return false
         if (quality.hideNoCover && coverMissing) return false
         // «Solo +18»: solo las clasificadas como para adultos con seguridad (nunca las desconocidas).
-        if (adultNow && onlyAdult && !isSurelyAdult(manga, meta)) return false
-        if (!ExtIds.isExt(manga.id)) return true
+        if (adultNow && onlyAdult && !isSurelyAdult(manga, meta, malAdult)) return false
+        // MangaDex ya filtra en su servidor; si MyAnimeList dice que es +18, también se oculta sin el +18.
+        if (!ExtIds.isExt(manga.id)) return adultNow || malAdult != true
         // +18: las clasificadas como adultas con seguridad se ocultan; las desconocidas, solo en modo estricto.
         if (!adultNow) {
             val rating = meta?.rating ?: AdultRating.UNKNOWN
@@ -72,12 +75,15 @@ object LocalFilters {
     }
 
     /**
-     * La obra es para adultos con seguridad: en MangaDex por su clasificación (erótica o pornográfica);
+     * La obra es para adultos con seguridad: en MangaDex por MyAnimeList si se sabe, y si no, por su
+     * clasificación (erótica o pornográfica);
      * en las extensiones, por lo comprobado (géneros de adultos o la clasificación de MangaDex). Romance,
      * ecchi o violencia por sí solos no la hacen +18 (ver [com.mangamanhwa.app.data.extensions.isAdultGenres]).
      */
-    fun isSurelyAdult(manga: Manga, meta: ExtMeta?): Boolean =
-        if (ExtIds.isExt(manga.id)) meta?.rating == AdultRating.YES else manga.adult
+    fun isSurelyAdult(manga: Manga, meta: ExtMeta?, malAdult: Boolean? = null): Boolean =
+        // MyAnimeList manda sobre MangaDex (auditoría v1.0.74 §4): «erótica» en MangaDex con MyAnimeList
+        // diciendo que no es sexual explícita (Berserk, Vagabond) no es +18.
+        if (ExtIds.isExt(manga.id)) meta?.rating == AdultRating.YES else malAdult ?: manga.adult
 
     /** Portada de una tarjeta: la dirección (si hay), si falta de verdad y si aún se está buscando. */
     data class CardCover(val url: String?, val missing: Boolean, val pending: Boolean)

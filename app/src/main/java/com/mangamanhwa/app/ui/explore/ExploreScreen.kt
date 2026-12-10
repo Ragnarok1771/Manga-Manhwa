@@ -92,6 +92,7 @@ fun ExploreScreen(
     val coverLookup by viewModel.extMeta.coverLookup.collectAsStateWithLifecycle()
     val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
     val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
+    val malMetas by viewModel.malMeta.known.collectAsStateWithLifecycle()
     // Tipo, géneros, estado y +18 también valen para las obras de extensiones, con lo que se sabe de cada una.
     val genreNames = remember(state.genres, state.selectedGenres) {
         state.genres.filter { it.id in state.selectedGenres }.map { it.name }
@@ -108,13 +109,14 @@ fun ExploreScreen(
             m.id to CardInfo(format, chapters, cover.url, coverMissing = cover.missing, coverPending = cover.pending)
         }
     }
-    val items = remember(state.items, cards, metas, state.kind, genreNames, state.status, state.adultNow, state.onlyAdult, state.strict, state.quality) {
+    val items = remember(state.items, cards, metas, malMetas, state.kind, genreNames, state.status, state.adultNow, state.onlyAdult, state.strict, state.quality) {
         state.items.filter { m ->
             val card = cards.getValue(m.id)
             LocalFilters.keep(
                 m, metas[m.id], state.kind, genreNames, state.status, state.adultNow,
                 format = card.format, strict = state.strict, quality = state.quality,
                 chapters = card.chapters, coverMissing = card.coverMissing, onlyAdult = state.onlyAdult,
+                malAdult = m.malId?.takeIf { !ExtIds.isExt(m.id) }?.let { malMetas[it] }?.let(com.mangamanhwa.app.data.mal.MalAdult::isAdult),
             )
         }
     }

@@ -50,7 +50,10 @@ class AdultV062Test {
     private val berserkLike = listOf("Acción", "Aventura", "Drama", "Fantasía", "Gore", "Seinen", "Adulto")
     private val vagabondLike = listOf("Acción", "Artes Marciales", "Histórico", "Seinen", "+18")
     private val explicit = listOf("Romance", "Hentai")
-    private val genericSexual = listOf("Romance", "Ecchi", "Adulto")
+    private val genericSexual = listOf("Romance", "Sexo", "Adulto")
+
+    /** Auditoría v1.0.74 §5: ecchi o desnudos con «Adulto» no prueban contenido sexual explícito. */
+    private val ecchiAdult = listOf("Romance", "Ecchi", "Adulto")
     private val genericAlone = listOf("+19")
 
     @Test fun genericLabelsNeedContextOrMangaDex() {
@@ -70,6 +73,7 @@ class AdultV062Test {
         assertEquals(AdultRating.YES, AdultRating.of(null, genericSexual))
         assertEquals(AdultRating.YES, AdultRating.of(null, genericAlone))
         assertEquals(AdultRating.NO, AdultRating.of("suggestive", genericSexual))
+        assertEquals(AdultRating.UNKNOWN, AdultRating.of(null, ecchiAdult))
         // Advertencias que no son etiquetas de adultos: nada.
         assertEquals(AdultRating.UNKNOWN, AdultRating.of(null, listOf("Gore", "Violencia sexual", "Psicológico")))
         assertEquals(AdultRating.NO, AdultRating.of("safe", listOf("Gore")))
@@ -90,7 +94,7 @@ class AdultV062Test {
             "berserk-sin-md" to meta(berserkLike, null),
             "vagabond" to meta(vagabondLike, "safe"),
             "hentai" to meta(explicit, null),
-            "ecchi-adulto" to meta(genericSexual, null),
+            "sexo-adulto" to meta(genericSexual, null),
             "normal" to meta(listOf("Acción"), "safe"),
         )
         fun shown(filter: AdultFilter, strict: Boolean = false) =
@@ -102,7 +106,7 @@ class AdultV062Test {
         // Excluir +18 y Solo +18 se reparten todas, sin repetir ninguna.
         assertEquals(all, exclude + only)
         assertTrue((exclude intersect only).isEmpty())
-        assertEquals(setOf("hentai", "ecchi-adulto"), only)
+        assertEquals(setOf("hentai", "sexo-adulto"), only)
         assertTrue("berserk-md" in exclude && "vagabond" in exclude && "berserk-sin-md" in exclude)
         // El modo estricto oculta además las no clasificadas (Berserk sin MangaDex), nunca las clasificadas.
         assertEquals(setOf("berserk-md", "vagabond", "normal"), shown(AdultFilter.EXCLUDE, strict = true))

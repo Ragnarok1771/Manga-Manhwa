@@ -48,9 +48,24 @@ internal fun technicalText(identity: WorkIdentity): String = buildString {
     appendLine("Identificador de Shiori: ${identity.workId}")
     appendLine("MyAnimeList: ${identity.malId?.let { "nº $it" } ?: "sin vincular"}")
     if (identity.refs.isEmpty()) appendLine("Referencias de proveedores: ninguna (obra sin fuente)")
+    malMetaText(identity.malMeta)?.let { appendLine(it) }
     identity.refs.forEach { appendLine("${it.label}${if (it.active) " (activa)" else ""}: ${it.ref}") }
     if (identity.aliases.isNotEmpty()) appendLine("Otros títulos guardados: ${identity.aliases.joinToString(" · ")}")
 }.trimEnd()
+
+/** Los metadatos de MyAnimeList en una línea, con su origen y fecha (null si no se saben). */
+internal fun malMetaText(meta: com.mangamanhwa.app.data.mal.MalMetaEntity?): String? {
+    meta ?: return null
+    val date = java.time.Instant.ofEpochMilli(meta.fetchedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    return buildList {
+        meta.mediaType?.let { add("tipo $it") }
+        if (meta.genreList.isNotEmpty()) add("géneros ${meta.genreList.joinToString(", ")}")
+        add(com.mangamanhwa.app.data.mal.MalAdult.reason(meta).removePrefix("MyAnimeList: ").replaceFirstChar { it.lowercase() })
+        if (meta.authorList.isNotEmpty()) add("autores ${meta.authorList.joinToString(", ")}")
+        if (meta.numChapters > 0) add("${meta.numChapters} capítulos en MyAnimeList (no cambia los de tus fuentes)")
+        if (meta.altTitleList.isNotEmpty()) add("también «${meta.altTitleList.take(3).joinToString("», «")}»")
+    }.joinToString(" · ", prefix = "Datos de MyAnimeList (consultados el ${date.dayOfMonth}/${date.monthValue}/${date.year}): ")
+}
 
 /**
  * "Información técnica" de la ficha (plegada): el identificador permanente de Shiori, el número de
@@ -91,6 +106,9 @@ internal fun TechnicalInfo(identity: WorkIdentity, diagnosing: String?, onDiagno
                         "Número de la obra en MyAnimeList (solo para el seguimiento).",
                         onCopy = identity.malId?.let { id -> { copy("MyAnimeList", id.toString()) } },
                     )
+                    malMetaText(identity.malMeta)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("mal_meta"))
+                    }
                     Text("Referencias de proveedores", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     if (identity.refs.isEmpty()) {
                         Text("Ninguna: la obra no tiene fuente.", style = MaterialTheme.typography.bodySmall)

@@ -90,6 +90,8 @@ class AppContainer(context: Context) {
     ).also { sync ->
         // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
         repository.onLibraryChanged = { ids -> sync.schedulePush(ids) }
+        // Metadatos de MyAnimeList por número conocido: con la cuenta o, sin ella, con el Client ID.
+        repository.malMeta.fetcher = { id -> mal.metadata(id) }
         // Capítulos nuevos detectados por cualquier vía: se avisan; vistos en la ficha, se quita su aviso.
         repository.onPublications = { LibraryUpdateWorker.deliver(context) }
         repository.onSeen = { workId -> com.mangamanhwa.app.data.update.PublicationNotifier.cancel(context, workId) }
@@ -145,6 +147,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
                 runCatching { container.repository.extMeta.reviseGenericAdultRatings() }
                     .onSuccess { repairs.edit { putBoolean(REPAIR_GENERIC_ADULT, true) } }
             }
+            if (!repairs.getBoolean(REPAIR_ADULT_SIGNALS, false)) {
+                runCatching { container.repository.extMeta.reviseAdultRatingsV1074() }
+                    .onSuccess { repairs.edit { putBoolean(REPAIR_ADULT_SIGNALS, true) } }
+            }
         }
         // Si la app se cerró con descargas pendientes, siguen solas.
         ProcessScope.launch { runCatching { container.downloads.resume() } }
@@ -189,6 +195,7 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         const val IMAGE_CACHE_BYTES = 200L * 1024 * 1024
         private const val REPAIR_ORIGINS = "origins_from_source_names"
         private const val REPAIR_GENERIC_ADULT = "adult_generic_labels_v1062"
+        private const val REPAIR_ADULT_SIGNALS = "adult_signals_mal_v1074"
     }
 }
 

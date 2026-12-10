@@ -185,6 +185,8 @@ data class WorkIdentity(
     val malId: Int?,
     val refs: List<WorkRef>,
     val aliases: List<String> = emptyList(),
+    /** Metadatos de MyAnimeList guardados de [malId] (null = aún no se saben). */
+    val malMeta: com.mangamanhwa.app.data.mal.MalMetaEntity? = null,
 ) {
     /** Los 8 primeros caracteres (para reconocerla de un vistazo). */
     val code: String get() = workId.removePrefix(com.mangamanhwa.app.data.works.WorkIds.PREFIX).take(8)
@@ -259,6 +261,19 @@ class DetailViewModel(
                 .collect { (workId, active) ->
                     val identity = workId?.let { identityOf(it, active) }
                     remote.update { it.copy(identity = identity) }
+                    // MyAnimeList como referencia de metadatos (auditoría v1.0.74 §4): por el número vinculado,
+                    // lo guardado al momento y, si es antiguo o falta, una consulta (una vez, sin cuenta también).
+                    val malId = identity?.malId
+                    if (malId != null && identity.malMeta?.let(repository.malMeta::isFresh) != true) {
+                        launch {
+                            val meta = runCatching { repository.malMeta.get(malId) }.getOrNull() ?: return@launch
+                            remote.update { s -> s.copy(identity = s.identity?.takeIf { it.malId == malId }?.copy(malMeta = meta) ?: s.identity) }
+                            // Su tipo en MyAnimeList es fiable para el formato de la obra (sin pisar una corrección manual).
+                            com.mangamanhwa.app.data.WorkFormat.fromMalType(meta.mediaType)?.let { f ->
+                                runCatching { repository.formats.recordAuto(identity.workId, f) }
+                            }
+                        }
+                    }
                 }
         }
         viewModelScope.launch {
@@ -301,7 +316,8 @@ class DetailViewModel(
         }.distinctBy { it.ref }
         val aliases = runCatching { repository.workTitles(workId) }.getOrDefault(emptyList())
             .filter { it.kind == com.mangamanhwa.app.data.works.WorkTitleEntity.USER }.map { it.title }
-        return WorkIdentity(workId, malId, refs, aliases)
+        val malMeta = malId?.let { runCatching { repository.malMeta.cached(it) }.getOrNull() }
+        return WorkIdentity(workId, malId, refs, aliases, malMeta)
     }
 
     fun load(refresh: Boolean = true) {

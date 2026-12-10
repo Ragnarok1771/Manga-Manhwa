@@ -199,6 +199,7 @@ class ExploreViewModel(
 
     /** Formatos corregidos a mano o guardados en la identidad de las obras. */
     val formats get() = repository.formats
+    val malMeta get() = repository.malMeta
 
     /**
      * Cómo responde cada fuente en esta sesión: las que fallan o se pasan de tiempo dos veces
@@ -684,6 +685,16 @@ class ExploreViewModel(
         // «Solo +18» también: una obra sin comprobar no se muestra hasta saber que es para adultos.
         val needMeta = (s.strict && !s.adultNow) || (s.adultNow && s.onlyAdult) || s.quality.hideUnknownFormat
         val needChapters = s.quality.hideUnchecked
+        // «Solo +18» con obras de MangaDex «eróticas»: MyAnimeList decide (por su número, pocas y una vez).
+        if (s.adultNow && s.onlyAdult) {
+            items.asSequence()
+                .filter { !ExtIds.isExt(it.id) && it.adult && it.malId != null && "mal:${it.malId}" !in queued }
+                .take((MAX_BACKGROUND_CHECKS - queued.size).coerceAtLeast(0))
+                .forEach { m ->
+                    queued += "mal:${m.malId}"
+                    background.launch { runCatching { repository.malMeta.get(m.malId!!) } }
+                }
+        }
         if (!needMeta && !needChapters) return
         items.asSequence()
             .filter { ExtIds.isExt(it.id) && it.id !in queued }

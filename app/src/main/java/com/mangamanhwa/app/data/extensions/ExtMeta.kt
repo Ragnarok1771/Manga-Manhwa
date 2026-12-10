@@ -56,11 +56,23 @@ object AdultRating {
         "sexual", "contenido sexual", "contenido para adultos",
     )
 
-    /** Indicios sexuales que, junto a una etiqueta genérica, la hacen +18. */
-    private val SEXUAL_HINTS = setOf(
-        "sexual", "contenido sexual", "ecchi", "desnudos", "desnudo", "desnudez", "nudity", "nudez", "sexo",
-        "lolicon", "shotacon", "yaoi", "yuri", "mature romance",
+    /** Indicios sexuales claros que, junto a una etiqueta genérica, la hacen +18. */
+    private val SEXUAL_HINTS = setOf("sexual", "contenido sexual", "sexo", "lolicon", "shotacon")
+
+    /**
+     * Indicios sugerentes (auditoría v1.0.74 §5): ecchi, desnudos o romance adulto no prueban contenido
+     * sexual explícito. Con una etiqueta genérica dejan la obra sin clasificar (no +18).
+     */
+    private val SUGGESTIVE = setOf(
+        "ecchi", "desnudos", "desnudo", "desnudez", "nudity", "nudez", "fan service", "fanservice", "mature romance",
+        "romance adulto", "yaoi", "yuri", "boys love", "girls love", "harem",
     )
+
+    /** Demografías: no son clasificaciones de contenido. */
+    private val DEMOGRAPHIC = setOf("seinen", "josei", "shounen", "shonen", "shoujo", "shojo")
+
+    /** Violencia gráfica. */
+    private val VIOLENCE = setOf("gore", "violencia", "violento", "violence", "sangre", "violencia grafica", "graphic violence")
 
     /** Advertencias de madurez, violencia o temas duros (no sexuales). */
     private val MATURE_CONTEXT = setOf(
@@ -73,15 +85,42 @@ object AdultRating {
     /** Qué dicen las etiquetas de la fuente sobre el contenido para adultos. */
     enum class Evidence { EXPLICIT, GENERIC_SEXUAL, GENERIC_MATURE, NONE }
 
+    /**
+     * Lo que indica cada etiqueta, por separado (auditoría v1.0.74 §5): sexual explícito, erótica fiable
+     * (de MangaDex o MyAnimeList), sugerente, violencia gráfica, madurez general, demografía o nada.
+     * Solo lo sexual explícito y la erótica fiable hacen una obra +18.
+     */
+    enum class Signal(val label: String) {
+        EXPLICIT_SEXUAL("Sexual explícito"),
+        RELIABLE_EROTICA("Erótica según una clasificación fiable"),
+        SUGGESTIVE("Sugerente (ecchi, desnudos…)"),
+        GRAPHIC_VIOLENCE("Violencia gráfica"),
+        GENERAL_MATURE("Madurez general («Adulto», «+18», temas duros)"),
+        DEMOGRAPHIC("Demografía (seinen, josei…)"),
+    }
+
+    fun signals(genres: List<String>, mangaDexRating: String? = null, malAdult: Boolean? = null): Set<Signal> {
+        val tags = genres.mapTo(HashSet()) { simple(it) }
+        return buildSet {
+            if (tags.any { it in EXPLICIT } || mangaDexRating == "pornographic") add(Signal.EXPLICIT_SEXUAL)
+            if (mangaDexRating == "erotica" || malAdult == true) add(Signal.RELIABLE_EROTICA)
+            if (tags.any { it in SUGGESTIVE } || mangaDexRating == "suggestive") add(Signal.SUGGESTIVE)
+            if (tags.any { it in VIOLENCE }) add(Signal.GRAPHIC_VIOLENCE)
+            if (tags.any { it in GENERIC || it in MATURE_CONTEXT && it !in VIOLENCE && it !in DEMOGRAPHIC }) add(Signal.GENERAL_MATURE)
+            if (tags.any { it in DEMOGRAPHIC }) add(Signal.DEMOGRAPHIC)
+        }
+    }
+
     fun evidence(genres: List<String>): Evidence {
         val tags = genres.mapTo(HashSet()) { simple(it) }
         if (tags.any { it in EXPLICIT }) return Evidence.EXPLICIT
         if (tags.none { it in GENERIC }) return Evidence.NONE
         // «Sexual» o «Contenido sexual» ya son indicios sexuales por sí mismos.
         if (tags.any { it in SEXUAL_HINTS }) return Evidence.GENERIC_SEXUAL
-        // «Adulto» con violencia, seinen, psicológico… y ningún indicio sexual: madurez, no sexo explícito.
-        if (tags.any { it in MATURE_CONTEXT }) return Evidence.GENERIC_MATURE
-        // «Adulto» sin más contexto: por prudencia, +18 (salvo que MangaDex diga otra cosa).
+        // «Adulto» con ecchi o desnudos (sugerente), violencia, seinen, psicológico… y ningún indicio sexual
+        // claro: madurez, no sexo explícito (Berserk, Vagabond).
+        if (tags.any { it in SUGGESTIVE || it in MATURE_CONTEXT || it in DEMOGRAPHIC }) return Evidence.GENERIC_MATURE
+        // «Adulto» sin más contexto: por prudencia, +18 (salvo que MangaDex o MyAnimeList digan otra cosa).
         return Evidence.GENERIC_SEXUAL
     }
 
@@ -132,6 +171,8 @@ data class ExtMeta(
     /** Entradas (capítulos) en español según la fuente; -1 = sin comprobar. */
     val chapters: Int = -1,
     val chaptersAt: Long = 0,
+    /** [rating] lo decidió MyAnimeList (auditoría v1.0.74 §4): una etiqueta genérica no lo cambia. */
+    val malRated: Boolean = false,
 ) {
     /** Se oculta con el botón +18 apagado. */
     val isAdult: Boolean get() = rating == AdultRating.YES
@@ -169,6 +210,7 @@ data class ExtMetaEntity(
     /** Entradas (capítulos) en español que da la fuente; -1 = sin comprobar. */
     @ColumnInfo(defaultValue = "-1") val chapters: Int = -1,
     @ColumnInfo(defaultValue = "0") val chaptersAt: Long = 0,
+    @ColumnInfo(defaultValue = "0") val malRated: Boolean = false,
 ) {
     fun toMeta() = ExtMeta(
         adult,
@@ -182,6 +224,7 @@ data class ExtMetaEntity(
         mdCover = mdCover,
         chapters = chapters,
         chaptersAt = chaptersAt,
+        malRated = malRated,
     )
 }
 
@@ -252,6 +295,7 @@ class ExtMetaStore(
     private val catalog: ExtensionCatalog,
     private val api: MangaDexApi,
     private val formats: com.mangamanhwa.app.data.FormatStore? = null,
+    private val malMeta: com.mangamanhwa.app.data.mal.MalMetaStore? = null,
 ) {
     private val dao get() = db.extMetaDao()
     private val _known = MutableStateFlow<Map<String, ExtMeta>>(emptyMap())
@@ -331,10 +375,17 @@ class ExtMetaStore(
     suspend fun check(manga: Manga): ExtMeta? {
         if (!ExtIds.isExt(manga.id)) return null
         val previous = saved(manga.id)
-        if (previous != null && !needsMangaDex(previous)) return previous
+        if (previous != null && !needsMangaDex(previous)) {
+            // Ya comprobada: si es +18 o desconocida por las etiquetas y se sabe su número de MyAnimeList,
+            // decide MyAnimeList (lo guardado o una consulta limitada).
+            if (!needsMal(previous)) return previous
+            val rated = withMal(previous)
+            if (rated != previous) store(manga.id, rated)
+            return rated
+        }
         if (!running.add(manga.id)) return previous
         return try {
-            val meta = gate.withPermit { fetch(manga, previous) }
+            val meta = gate.withPermit { fetch(manga, previous) }?.let { withMal(it) }
             if (meta != null) store(manga.id, meta)
             // Sin respuesta de la fuente o de MangaDex: queda sin clasificar en esta sesión (no se espera más).
             _failed.update { if (meta == null || needsMangaDex(meta)) it + manga.id else it - manga.id }
@@ -351,11 +402,36 @@ class ExtMetaStore(
      * lo comprobado (una caché): ni la biblioteca ni el progreso. Devuelve cuántas se revisan.
      */
     suspend fun reviseGenericAdultRatings(): Int {
-        val stale = dao.adultRated().filter { AdultRating.evidence(it.genres.split('|')) != AdultRating.Evidence.EXPLICIT }
+        val stale = dao.adultRated().filter { !it.malRated && AdultRating.evidence(it.genres.split('|')) != AdultRating.Evidence.EXPLICIT }
         stale.forEach { dao.upsert(it.copy(rating = AdultRating.UNKNOWN, mdChecked = false)) }
         if (stale.isNotEmpty()) _known.update { map -> map - stale.map { it.mangaId }.toSet() }
         return stale.size
     }
+
+    /**
+     * MyAnimeList puede decidir si es +18 (auditoría v1.0.74 §4-5): se conoce su número, aún no lo decidió,
+     * y lo que hay no es seguro (+18 solo por etiquetas genéricas o por MangaDex, o desconocida). Las
+     * etiquetas explícitas de la propia fuente (hentai, porno…) mandan siempre.
+     */
+    fun needsMal(meta: ExtMeta): Boolean =
+        malMeta != null && meta.malId != null && !meta.malRated && meta.rating != AdultRating.NO &&
+            AdultRating.evidence(meta.genres) != AdultRating.Evidence.EXPLICIT
+
+    /** La clasificación de MyAnimeList, si se sabe (sin red si [network] es false). */
+    private suspend fun withMal(meta: ExtMeta, network: Boolean = true): ExtMeta {
+        if (!needsMal(meta)) return meta
+        val id = meta.malId ?: return meta
+        val store = malMeta ?: return meta
+        val m = (if (network) store.get(id) else store.cached(id)) ?: return meta
+        return meta.copy(rating = com.mangamanhwa.app.data.mal.MalAdult.rating(m), malRated = true)
+    }
+
+    /**
+     * Arreglo de una sola vez (auditoría v1.0.74 §5): con las reglas nuevas, ecchi o desnudos junto a
+     * «Adulto» ya no hacen +18; las +18 sin etiqueta explícita vuelven a comprobarse (MangaDex y, si se
+     * sabe su número, MyAnimeList). Solo cambia lo comprobado (una caché).
+     */
+    suspend fun reviseAdultRatingsV1074(): Int = reviseGenericAdultRatings()
 
     /** Falta saber si es para adultos o su formato, y aún no se preguntó a MangaDex. */
     fun needsMangaDex(meta: ExtMeta) =
@@ -374,7 +450,8 @@ class ExtMetaStore(
             // Lo que ya se sabía (p. ej. por MangaDex) no se pierde; una etiqueta explícita lo hace +18.
             rating = when {
                 AdultRating.evidence(manga.genres) == AdultRating.Evidence.EXPLICIT -> AdultRating.YES
-                // Lo que dijo MangaDex no lo cambia una etiqueta genérica («Adulto», «+18»).
+                // Lo que dijeron MyAnimeList o MangaDex no lo cambia una etiqueta genérica («Adulto», «+18»).
+                previous != null && previous.malRated -> previous.rating
                 previous != null && previous.mdChecked && previous.rating != AdultRating.UNKNOWN -> previous.rating
                 fromGenres != AdultRating.UNKNOWN -> fromGenres
                 else -> previous?.rating ?: AdultRating.UNKNOWN
@@ -384,6 +461,7 @@ class ExtMetaStore(
             mdCover = previous?.mdCover,
             chapters = previous?.chapters ?: -1,
             chaptersAt = previous?.chaptersAt ?: 0,
+            malRated = previous?.malRated == true && AdultRating.evidence(manga.genres) != AdultRating.Evidence.EXPLICIT,
         )
         // Sin país ni clasificación no se guarda: así la comprobación completa (con MangaDex) aún lo averigua.
         if (meta.originalLanguage == null && meta.rating == AdultRating.UNKNOWN && !meta.format.known) return
@@ -497,7 +575,7 @@ class ExtMetaStore(
             ExtMetaEntity(
                 mangaId, meta.adult, meta.originalLanguage, meta.genres.joinToString("|"), meta.malId,
                 System.currentTimeMillis(), meta.rating, meta.mdOrigin, meta.mdChecked, meta.mdCover,
-                meta.chapters, meta.chaptersAt,
+                meta.chapters, meta.chaptersAt, meta.malRated,
             ),
         )
         formats?.recordAuto(mangaId, meta.format)

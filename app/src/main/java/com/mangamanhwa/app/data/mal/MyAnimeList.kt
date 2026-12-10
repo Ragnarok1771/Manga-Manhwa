@@ -60,6 +60,7 @@ private data class MalMangaNode(
     val authors: List<MalAuthorRef> = emptyList(),
     val genres: List<MalGenre> = emptyList(),
     val nsfw: String? = null,
+    val status: String? = null,
 )
 
 @Serializable
@@ -110,6 +111,8 @@ data class MalEntry(
     val authors: List<String> = emptyList(),
     /** Géneros en inglés ("Action", "Romance"…). */
     val genres: List<String> = emptyList(),
+    /** white, gray o black (si se pidió). */
+    val nsfw: String? = null,
 ) {
     /** Las novelas no son cómics: Shiori no las lee. */
     val isNovel: Boolean get() = mediaType == "novel" || mediaType == "light_novel"
@@ -380,6 +383,52 @@ class MalClient(
         return MalListItem(node).toEntry()
     }
 
+    /** Se pueden pedir datos públicos de MyAnimeList: con la cuenta conectada o, sin ella, con el Client ID. */
+    val canQueryPublic: Boolean get() = connected || configured
+
+    /**
+     * Metadatos de una obra por su número (auditoría v1.0.74 §4): tipo, títulos, autores, géneros,
+     * clasificación (nsfw), capítulos y estado. Con la cuenta conectada va con ella; sin cuenta, con el
+     * Client ID de la app (solo datos públicos: nunca toca la lista del usuario). Falla con
+     * "Esa obra no existe en MyAnimeList." si el número no existe.
+     */
+    suspend fun metadata(malId: Int, now: Long = System.currentTimeMillis()): MalMetaEntity {
+        require(malId > 0)
+        val url = "$API/manga/$malId".toHttpUrl().newBuilder()
+            .addQueryParameter("fields", "alternative_titles,media_type,genres,nsfw,authors{first_name,last_name},num_chapters,status")
+            .build().toString()
+        val body = if (connected) {
+            send { token -> Request.Builder().url(url).header("Authorization", "Bearer $token").build() }
+        } else {
+            if (!configured) throw IOException("MyAnimeList no está disponible en esta versión.")
+            withContext(Dispatchers.IO) {
+                client.newCall(Request.Builder().url(url).header("X-MAL-CLIENT-ID", BuildConfig.MAL_CLIENT_ID).build()).execute().use { r ->
+                    val text = r.body.string()
+                    when {
+                        r.isSuccessful -> text
+                        r.code == 404 -> throw IOException("Esa obra no existe en MyAnimeList.")
+                        r.code == 429 -> throw IOException("MyAnimeList pide esperar un poco. Inténtalo en unos minutos.")
+                        else -> throw IOException("MyAnimeList respondió con un error (${r.code}).")
+                    }
+                }
+            }
+        }
+        val node = json.decodeFromString<MalMangaNode>(body)
+        val entry = MalListItem(node).toEntry()
+        return MalMetaEntity(
+            malId = node.id,
+            title = node.title,
+            altTitles = entry.altTitles.joinToString("|") { it.replace('|', '/') },
+            mediaType = node.mediaType,
+            genres = entry.genres.joinToString("|"),
+            nsfw = node.nsfw,
+            authors = entry.authors.joinToString("|"),
+            numChapters = node.numChapters,
+            status = node.status,
+            fetchedAt = now,
+        )
+    }
+
     /** Toda la lista de mangas del usuario. */
     suspend fun myList(): List<MalEntry> {
         val result = mutableListOf<MalEntry>()
@@ -431,6 +480,7 @@ class MalClient(
             a.node?.let { "${it.firstName} ${it.lastName}".trim() }?.takeIf { it.isNotEmpty() }
         },
         genres = node.genres.map { it.name }.filter { it.isNotBlank() },
+        nsfw = node.nsfw,
         updatedAt = listStatus?.updatedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0,
     )
 

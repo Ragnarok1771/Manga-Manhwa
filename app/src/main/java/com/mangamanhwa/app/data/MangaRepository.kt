@@ -120,7 +120,10 @@ class MangaRepository(
     val formats = FormatStore(db, works)
 
     /** Lo comprobado de las obras de extensiones (+18, país, formato, géneros, capítulos, número de MyAnimeList). */
-    val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats)
+    val extMeta by lazy { com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats, malMeta) }
+
+    /** Metadatos de MyAnimeList guardados (tipo, géneros, clasificación…), pedidos por número conocido. */
+    val malMeta = com.mangamanhwa.app.data.mal.MalMetaStore(db)
 
     /** Capítulos nuevos detectados por cualquier vía, pendientes de avisar o ya avisados (auditoría v1.0.74 §3). */
     val publications = com.mangamanhwa.app.data.update.PublicationLog(db)
