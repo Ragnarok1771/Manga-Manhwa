@@ -217,7 +217,15 @@ fun ReaderScreen(
         val loader = SingletonImageLoader.get(context)
         for (target in upcoming.filter { it.forChapter == chapterId }) {
             for (url in target.pages) {
-                if (!viewModel.prefetchedUrls.add(url)) continue
+                // Ya pedida: solo se salta si sigue en la caché (la caché pudo descartarla por su límite).
+                if (!viewModel.prefetched.claim(url)) {
+                    if (inDiskCache(loader, url)) continue
+                }
+                // Se perdió el Wi-Fi con «solo Wi-Fi»: no se gastan datos móviles.
+                if (!viewModel.prefetchAllowedNow()) {
+                    viewModel.prefetched.release(url)
+                    return@LaunchedEffect
+                }
                 val started = System.currentTimeMillis()
                 val result = try {
                     loader.execute(
@@ -227,7 +235,7 @@ fun ReaderScreen(
                             .build(),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    viewModel.prefetchedUrls.remove(url) // A medias: se podrá pedir otra vez.
+                    viewModel.prefetched.release(url) // A medias: se podrá pedir otra vez.
                     throw e
                 }
                 if (result is coil3.request.SuccessResult) {
@@ -235,7 +243,7 @@ fun ReaderScreen(
                     viewModel.metrics.imageLoaded(System.currentTimeMillis() - started)
                 } else {
                     // Falló (la fuente limita o no responde): se deja para cuando se abra; no se insiste.
-                    viewModel.prefetchedUrls.remove(url)
+                    viewModel.prefetched.release(url)
                     return@LaunchedEffect
                 }
             }
@@ -300,7 +308,12 @@ fun ReaderScreen(
         }
 
         state.pageAlternative?.takeIf { it.chapterId == state.chapter?.id }?.let { alt ->
-            PageAlternativeDialog(alt, onOpen = { viewModel.dismissPageAlternative(); viewModel.openAlternative(it) }, onDismiss = viewModel::dismissPageAlternative)
+            PageAlternativeDialog(
+                alt,
+                onOpen = { viewModel.dismissPageAlternative(); viewModel.openAlternative(it) },
+                onDismiss = viewModel::dismissPageAlternative,
+                onWiden = viewModel::widenPageAlternative,
+            )
         }
 
         state.endOffer?.let { offer ->
@@ -705,6 +718,8 @@ const val ALTERNATIVE_TAG = "reader-alternative"
  * Cada una dice de dónde es; se lee entera desde ahí (no se mezclan páginas de dos fuentes).
  */
 internal const val PAGE_ALTERNATIVE_DIALOG_TAG = "page-alternative-dialog"
+internal const val PAGE_ALTERNATIVE_SUMMARY_TAG = "page-alternative-summary"
+internal const val PAGE_ALTERNATIVE_WIDEN_TAG = "page-alternative-widen"
 
 /**
  * Resultado de «Buscar alternativa» desde una página (§5). Se ofrece el capítulo entero en la otra
@@ -717,6 +732,7 @@ internal fun PageAlternativeDialog(
     alt: PageAlternative,
     onOpen: (com.mangamanhwa.app.data.works.AlternativeChapter) -> Unit,
     onDismiss: () -> Unit,
+    onWiden: () -> Unit = {},
 ) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -754,9 +770,22 @@ internal fun PageAlternativeDialog(
                             "en la búsqueda ampliada (o no respondieron). Prueba «Reintentar página» más tarde.",
                     )
                 }
+                // Lo revisado (auditoría v1.0.74 §7): una búsqueda parcial nunca dice que ninguna fuente lo tenga.
+                val search = alt.search
+                if (!alt.searching && linked.isEmpty() && search != null) {
+                    Text(
+                        search.summary(),
+                        modifier = Modifier.testTag(PAGE_ALTERNATIVE_SUMMARY_TAG),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        dismissButton = alt.search?.takeIf { !alt.searching && alt.linked.orEmpty().isEmpty() && it.canWiden }?.let {
+            { TextButton(onClick = onWiden, modifier = Modifier.testTag(PAGE_ALTERNATIVE_WIDEN_TAG)) { Text("Ampliar búsqueda") } }
+        },
     )
 }
 
@@ -793,3 +822,9 @@ internal fun AlternativeBox(
     }
 }
 
+
+/** ¿Sigue [url] en la caché de disco? (una imagen precargada puede haberse descartado por el límite). */
+private suspend fun inDiskCache(loader: coil3.ImageLoader, url: String): Boolean =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { loader.diskCache?.openSnapshot(url)?.use { true } == true }.getOrDefault(false)
+    }

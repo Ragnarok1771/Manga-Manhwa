@@ -1,5 +1,6 @@
 package com.mangamanhwa.app.data
 
+import com.mangamanhwa.app.data.works.ExtendedSearch
 import com.mangamanhwa.app.data.local.AppDatabase
 import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.ChapterReadEntity
@@ -207,21 +208,24 @@ class MangaRepository(
         titles: List<String>,
         workFormat: WorkFormat?,
         exclude: Set<String>,
-        maxSources: Int = 12,
-        maxQueries: Int = 2,
-        maxCandidates: Int = 4,
+        wide: Boolean = false,
+        maxSources: Int = if (wide) ExtendedSearch.WIDE_SOURCES else ExtendedSearch.QUICK_SOURCES,
+        maxQueries: Int = if (wide) ExtendedSearch.WIDE_QUERIES else ExtendedSearch.QUICK_QUERIES,
+        maxCandidates: Int = if (wide) ExtendedSearch.WIDE_CANDIDATES else ExtendedSearch.QUICK_CANDIDATES,
         onStep: (String) -> Unit = {},
-    ): List<com.mangamanhwa.app.data.works.AlternativeChapter> {
+    ): ExtendedSearch {
         val names = titles.map(com.mangamanhwa.app.data.works.WorkGrouper::titleKey).filter { it.isNotEmpty() }.toSet()
-        if (names.isEmpty()) return emptyList()
+        if (names.isEmpty()) return ExtendedSearch(wide = wide)
         val queries = com.mangamanhwa.app.data.works.TitleQueries.plan(titles, max = maxQueries)
         val excludedSources = exclude.mapNotNull(ExtIds::sourceId).toSet()
-        val sources = extensionSourcesByUse()
+        val available = extensionSourcesByUse()
             .filter { it.id !in excludedSources && (!it.adult || ContentPrefs.adultNow) }
-            .take(maxSources)
-        if (sources.isEmpty()) return emptyList()
+        val sources = available.take(maxSources)
+        if (sources.isEmpty()) return ExtendedSearch(wide = wide)
         val candidates = LinkedHashMap<String, Pair<String, Manga>>()
+        var queried = 0
         for (q in queries) {
+            queried++
             onStep("Búsqueda ampliada: «$q» en ${sources.size} fuentes…")
             searchSources(sources, q, perSourceMs = 12_000).forEach { (src, items) ->
                 items.orEmpty().filter { m ->
@@ -232,7 +236,9 @@ class MangaRepository(
         }
         val out = ArrayList<com.mangamanhwa.app.data.works.AlternativeChapter>()
         val reference = cachedChapters(chapter.mangaId)?.let { com.mangamanhwa.app.data.works.Coverage.of(it).last }
+        var checked = 0
         for ((name, manga) in candidates.values.take(maxCandidates)) {
+            checked++
             if (com.mangamanhwa.app.data.works.Editions.isNovel(manga.title)) continue
             onStep("Comprobando ${name}…")
             val meta = runCatching { extMeta.check(manga) }.getOrNull()
@@ -258,7 +264,7 @@ class MangaRepository(
             com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, own)
                 ?.let { out += com.mangamanhwa.app.data.works.AlternativeChapter(manga.id, name, it, confirmed = false) }
         }
-        return out
+        return ExtendedSearch(out, sources.size, available.size, queried, checked, wide)
     }
 
     /**

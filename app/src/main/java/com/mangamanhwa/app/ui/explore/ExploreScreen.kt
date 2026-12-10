@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Explicit
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material3.Surface
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -584,7 +585,7 @@ internal fun adultFilterIcon(filter: com.mangamanhwa.app.data.AdultFilter): andr
     when (filter) {
         com.mangamanhwa.app.data.AdultFilter.EXCLUDE -> androidx.compose.material.icons.Icons.Default.Block
         com.mangamanhwa.app.data.AdultFilter.ALL -> androidx.compose.material.icons.Icons.Default.DoneAll
-        com.mangamanhwa.app.data.AdultFilter.ONLY -> androidx.compose.material.icons.Icons.Default.Explicit
+        com.mangamanhwa.app.data.AdultFilter.ONLY -> androidx.compose.material.icons.Icons.Default.FilterAlt
     }
 
 /**
@@ -607,12 +608,14 @@ internal fun AdultFilterSelector(current: com.mangamanhwa.app.data.AdultFilter, 
                 .testTag(ADULT_SELECTOR_TAG)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { open = true }
-                .semantics { contentDescription = "Filtro +18: ${current.label}. Toca para cambiarlo." },
+                // El nombre completo y lo que hace quedan para la accesibilidad y el desplegable.
+                .semantics { contentDescription = "Filtro +18: ${current.label}. ${current.description} Toca para cambiarlo." },
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp)) {
+            // Compacto (auditoría v1.0.74 §6): solo el icono del modo y «+18»; el color dice el modo.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, end = 2.dp)) {
                 Icon(adultFilterIcon(current), contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(current.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(4.dp))
+                Text("+18", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }

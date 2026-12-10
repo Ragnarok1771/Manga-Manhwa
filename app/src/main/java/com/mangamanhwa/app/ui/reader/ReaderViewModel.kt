@@ -76,6 +76,8 @@ data class PageAlternative(
     val step: String? = null,
     val linked: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
     val extended: List<com.mangamanhwa.app.data.works.AlternativeChapter>? = null,
+    /** Cuánto revisó la búsqueda ampliada (para decirlo si no encontró nada y ofrecer ampliarla). */
+    val search: com.mangamanhwa.app.data.works.ExtendedSearch? = null,
 ) {
     val searching: Boolean get() = step != null
 }
@@ -135,12 +137,15 @@ class ReaderViewModel(
     private val _prefetch = MutableStateFlow<List<PrefetchTarget>>(emptyList())
     val prefetch: StateFlow<List<PrefetchTarget>> = _prefetch.asStateFlow()
 
-    /** Imágenes ya precargadas o pedidas (no se repite ninguna). */
-    val prefetchedUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
-
-    /** Listas de páginas precargadas (por capítulo) y cuándo se pidieron. */
-    private val pageLists = HashMap<String, Pair<Long, List<String>>>()
+    /**
+     * Listas de páginas precargadas e imágenes ya pedidas, solo de los capítulos de la ventana actual
+     * (lo de capítulos ya pasados se olvida: no crece en sesiones largas).
+     */
+    val prefetched = PrefetchMemory()
     private var prefetchJob: Job? = null
+
+    /** Opciones de precarga con las que se preparó la ventana actual (para volver a mirar la red). */
+    @Volatile private var prefetchOptions: com.mangamanhwa.app.data.PrefetchOptions? = null
 
     /** Lo pone la pantalla: ¿la red actual es Wi-Fi o sin límite de datos? */
     @Volatile var unmetered: () -> Boolean = { false }
@@ -148,6 +153,12 @@ class ReaderViewModel(
     /** La red permite precargar ahora (con «solo Wi-Fi», solo en redes sin límite de datos). */
     fun prefetchNetworkOk(options: com.mangamanhwa.app.data.PrefetchOptions): Boolean =
         options.chapters > 0 && (!options.wifiOnly || unmetered())
+
+    /**
+     * ¿Se puede pedir ahora la siguiente imagen precargada? Se mira antes de cada una: si se pierde el
+     * Wi-Fi con «solo Wi-Fi» activado, la precarga se para y no usa datos móviles.
+     */
+    fun prefetchAllowedNow(): Boolean = prefetchOptions?.let { prefetchNetworkOk(it) } == true
 
     private var readyAt = 0L
     private var firstImageSeen = false
@@ -246,7 +257,7 @@ class ReaderViewModel(
                 val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
                 val listStart = System.currentTimeMillis()
                 // Una lista precargada solo si no se ha descargado entretanto (lo descargado va primero).
-                val ready = pageLists.remove(chapter.id)?.takeIf { (at, _) -> PrefetchPlan.fresh(at) }?.second
+                val ready = prefetched.take(chapter.id)
                     ?.takeIf { repository.downloads?.localPages(chapter.id) == null }
                 val pages = ready ?: repository.pageUrls(chapter.id, userSettings.dataSaver)
                 metrics.pageList(System.currentTimeMillis() - listStart, fromPrefetch = ready != null)
@@ -314,15 +325,18 @@ class ReaderViewModel(
             kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
             val userSettings = settings.current()
             val options = userSettings.prefetch
+            prefetchOptions = options
             val targets = PrefetchPlan.targets(chapters, current, options.chapters)
+            // Lo de capítulos fuera de la nueva ventana (ya leídos, o de otra fuente) se olvida.
+            prefetched.keepOnly(targets.mapTo(HashSet()) { it.id })
             val out = ArrayList<PrefetchTarget>()
             for (target in targets) {
                 if (!prefetchNetworkOk(options)) break
                 if (repository.downloads?.localPages(target.id) != null) continue
-                val cached = pageLists[target.id]?.takeIf { (at, _) -> PrefetchPlan.fresh(at) }?.second
+                val cached = prefetched.list(target.id)
                 val pages = cached ?: try {
                     repository.remotePageUrls(target.id, userSettings.dataSaver).also {
-                        pageLists[target.id] = System.currentTimeMillis() to it
+                        prefetched.put(target.id, it)
                         metrics.prefetchedList()
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -382,7 +396,7 @@ class ReaderViewModel(
      * título, novela, formato, número, estructura e idioma). Un resultado que llega tarde no toca un
      * capítulo que se abrió entretanto (se descarta).
      */
-    fun findPageAlternative(page: Int) {
+    fun findPageAlternative(page: Int, wide: Boolean = false) {
         val chapterId = _state.value.chapter?.id ?: return
         if (_state.value.pageAlternative?.let { it.chapterId == chapterId && it.searching } == true) return
         pageAltJob?.cancel()
@@ -392,13 +406,22 @@ class ReaderViewModel(
                 if (s.chapter?.id != chapterId || current == null || current.chapterId != chapterId) s
                 else s.copy(pageAlternative = block(current))
             }
-            _state.update { it.copy(pageAlternative = PageAlternative(chapterId, page, step = "Buscando en tus otras fuentes de esta obra…")) }
+            _state.update {
+                it.copy(
+                    pageAlternative = PageAlternative(
+                        chapterId,
+                        page,
+                        step = if (wide) "Ampliando la búsqueda en más fuentes…" else "Buscando en tus otras fuentes de esta obra…",
+                    ),
+                )
+            }
             val failed = failedChapter() ?: _state.value.chapter
             if (failed == null) {
                 put { it.copy(step = null, linked = emptyList(), extended = emptyList()) }
                 return@launch
             }
-            val linked = try {
+            // Al ampliar, las vinculadas ya se miraron (no estaba): se va directo a las demás fuentes.
+            val linked = if (wide) emptyList() else try {
                 repository.alternativesFor(failed)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -409,22 +432,29 @@ class ReaderViewModel(
                 put { it.copy(step = null, linked = linked) }
                 return@launch
             }
-            put { it.copy(linked = emptyList(), step = "Búsqueda ampliada en tus extensiones…") }
+            put { it.copy(linked = emptyList(), step = if (wide) "Ampliando la búsqueda en más fuentes…" else "Búsqueda ampliada en tus extensiones…") }
             val workId = repository.works.workIdOf(mangaId)
             val linkedRefs = workId?.let { id -> repository.works.refs(id).map { it.ref } }.orEmpty().toSet() + failed.mangaId
             val titles = listOfNotNull(manga?.title?.takeIf { it.isNotBlank() }, _state.value.mangaTitle.takeIf { it.isNotBlank() }) +
                 manga?.altTitles.orEmpty()
             val sourceId = manga?.id ?: mangaId
             val workFormat = repository.formats.resolve(sourceId, repository.extMeta.known.value[sourceId]?.format)
-            val extended = try {
-                repository.extendedAlternatives(failed, titles.distinct(), workFormat, linkedRefs) { step -> put { it.copy(step = step) } }
+            val search = try {
+                repository.extendedAlternatives(failed, titles.distinct(), workFormat, linkedRefs, wide = wide) { step -> put { it.copy(step = step) } }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
-                emptyList()
+                null
             }
-            put { it.copy(step = null, extended = extended) }
+            put { it.copy(step = null, extended = search?.results.orEmpty(), search = search) }
         }
+    }
+
+    /** «Ampliar búsqueda»: la misma página, con más fuentes, títulos y candidatas (solo si se pide). */
+    fun widenPageAlternative() {
+        val current = _state.value.pageAlternative ?: return
+        if (current.searching) return
+        findPageAlternative(current.page, wide = true)
     }
 
     fun dismissPageAlternative() {

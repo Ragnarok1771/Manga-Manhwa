@@ -71,6 +71,14 @@ data class ShioriBackup(
      * el número de formato: las versiones que no lo conocen lo ignoran.
      */
     val formatOverrides: List<com.mangamanhwa.app.data.FormatOverrideEntity> = emptyList(),
+    /**
+     * Tipos de capítulo corregidos a mano (id del capítulo → tipo: aviso, extra, novela...). Auditoría
+     * v1.0.74 §8: añadido sin cambiar el número de formato; las versiones que no lo conocen lo ignoran y
+     * las copias anteriores, sin él, se restauran igual.
+     */
+    val chapterKinds: Map<String, String> = emptyMap(),
+    /** Lo que dijo el usuario de cada fuente («Sí es esta obra» / «No es»): referencia → veredicto. */
+    val sourceVerdicts: Map<String, String> = emptyMap(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -158,6 +166,8 @@ class BackupManager(
             workRefs = db.workDao().allRefs(),
             workTitles = db.workTitleDao().all(),
             formatOverrides = db.formatDao().overrides(),
+            chapterKinds = com.mangamanhwa.app.data.works.ChapterKindOverrides.all(),
+            sourceVerdicts = runCatching { com.mangamanhwa.app.data.works.RefMetaStore(db).verdicts() }.getOrDefault(emptyMap()),
         )
     }
 
@@ -415,6 +425,7 @@ class BackupManager(
         val historyTally = Tally(backup.history.size)
         val linksTally = Tally(backup.malLinks.size)
         var separated = 0
+        var corrections = 0
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
             val identity = BackupIdentity(db)
@@ -483,10 +494,14 @@ class BackupManager(
             val formatDao = db.formatDao()
             val currentFormats = formatDao.overrides().mapTo(HashSet()) { it.mangaId }
             formatDao.upsert(backup.formatOverrides.map { it.copy(mangaId = ids[it.mangaId] ?: it.mangaId) }.filter { it.mangaId !in currentFormats })
+            // «Sí es» / «No es» de cada fuente: se añaden los que falten (los del móvil mandan).
+            corrections += com.mangamanhwa.app.data.works.RefMetaStore(db).mergeVerdicts(backup.sourceVerdicts)
         }
+        // Tipos de capítulo corregidos: igual, sin pisar los del móvil.
+        corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally, separated)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -650,7 +665,15 @@ class Tally(val found: Int) {
 }
 
 /** Resultado de restaurar los datos de una copia (lo examinado no se presenta como restaurado). */
-data class RestoreReport(val library: Tally, val progress: Tally, val history: Tally, val malLinks: Tally, val separated: Int = 0) {
+data class RestoreReport(
+    val library: Tally,
+    val progress: Tally,
+    val history: Tally,
+    val malLinks: Tally,
+    val separated: Int = 0,
+    /** Correcciones recuperadas (tipos de capítulo y «Sí es» / «No es» de fuentes) que no estaban en el móvil. */
+    val corrections: Int = 0,
+) {
     fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
         progress.line("Capítulos con progreso", feminine = false),
@@ -659,6 +682,9 @@ data class RestoreReport(val library: Tally, val progress: Tally, val history: T
         separated.takeIf { it > 0 }?.let {
             "$it ${if (it == 1) "obra de la copia tenía" else "obras de la copia tenían"} referencias que no encajaban con las de " +
                 "este móvil: se mantuvieron separadas, sin unir nada (revísalas en su ficha)"
+        },
+        corrections.takeIf { it > 0 }?.let {
+            if (it == 1) "1 corrección tuya (tipo de capítulo o fuente) recuperada" else "$it correcciones tuyas (tipos de capítulo y fuentes) recuperadas"
         },
     )
 }

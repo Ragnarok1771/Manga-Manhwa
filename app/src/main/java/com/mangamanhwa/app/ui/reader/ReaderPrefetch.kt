@@ -42,6 +42,52 @@ object PrefetchPlan {
 }
 
 /**
+ * Lo que el lector recuerda de la precarga (auditoría v1.0.74 §6), acotado a la ventana actual: las
+ * listas de páginas de los capítulos que se van a precargar y las imágenes ya pedidas de esos
+ * capítulos. Al avanzar, lo que queda fuera de la ventana se olvida, así que en una sesión larga no
+ * crece con los capítulos leídos (como mucho, [PrefetchOptions.chapters] listas y sus imágenes).
+ */
+class PrefetchMemory(private val now: () -> Long = System::currentTimeMillis) {
+    private val lists = HashMap<String, Pair<Long, List<String>>>()
+    private val urls = HashSet<String>()
+
+    /** La lista de páginas de [chapterId] si sigue fresca (sin quitarla). */
+    @Synchronized fun list(chapterId: String): List<String>? =
+        lists[chapterId]?.takeIf { (at, _) -> PrefetchPlan.fresh(at, now()) }?.second
+
+    /** Saca la lista de [chapterId] para abrirlo (si sigue fresca). */
+    @Synchronized fun take(chapterId: String): List<String>? =
+        lists.remove(chapterId)?.takeIf { (at, _) -> PrefetchPlan.fresh(at, now()) }?.second
+
+    @Synchronized fun put(chapterId: String, pages: List<String>) {
+        lists[chapterId] = now() to pages
+    }
+
+    /** Se olvida todo lo que no sea de [chapterIds] (la ventana de precarga actual). */
+    @Synchronized fun keepOnly(chapterIds: Set<String>) {
+        lists.keys.retainAll(chapterIds)
+        val inWindow = lists.values.flatMapTo(HashSet()) { it.second }
+        urls.retainAll(inWindow)
+    }
+
+    /** Marca [url] como pedida; false si ya lo estaba. */
+    @Synchronized fun claim(url: String): Boolean = urls.add(url)
+
+    /** La petición no terminó o la imagen ya no está en la caché: se podrá pedir otra vez. */
+    @Synchronized fun release(url: String) {
+        urls.remove(url)
+    }
+
+    @Synchronized fun clear() {
+        lists.clear()
+        urls.clear()
+    }
+
+    val listCount: Int @Synchronized get() = lists.size
+    val urlCount: Int @Synchronized get() = urls.size
+}
+
+/**
  * Mediciones del lector, por separado (§4: investigar la lentitud que va creciendo): lista de páginas,
  * primera imagen, cambio de capítulo, peticiones pendientes, caché y memoria. Solo en memoria; se ven
  * en el diagnóstico de la página.

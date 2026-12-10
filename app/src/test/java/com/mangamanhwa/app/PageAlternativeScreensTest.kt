@@ -8,6 +8,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -100,6 +102,35 @@ class PageAlternativeScreensTest {
             MaterialTheme { PageAlternativeDialog(PageAlternative("c12", 0, linked = emptyList(), extended = emptyList()), onOpen = {}, onDismiss = {}) }
         }
         rule.onNodeWithText("No se encontró este capítulo", substring = true).assertIsDisplayed()
+    }
+
+    /**
+     * Auditoría v1.0.74 §7: sin resultados, dice cuántas fuentes y candidatas revisó (sin afirmar que
+     * ninguna lo tenga) y ofrece «Ampliar búsqueda»; tras ampliarla ya no se ofrece otra vez.
+     */
+    @Test fun dialogSaysWhatWasCheckedAndOffersToWiden() {
+        val quick = com.mangamanhwa.app.data.works.ExtendedSearch(emptyList(), 12, 30, 2, 3)
+        var alt by androidx.compose.runtime.mutableStateOf(PageAlternative("c12", 0, linked = emptyList(), extended = emptyList(), search = quick))
+        var widened = 0
+        rule.setContent {
+            MaterialTheme { PageAlternativeDialog(alt, onOpen = {}, onDismiss = {}, onWiden = { widened++ }) }
+        }
+        rule.onNodeWithText("Se revisaron 12 de 30 fuentes con 2 títulos y se comprobaron 3 obras candidatas", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("no quiere decir que ninguna otra fuente lo tenga", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.reader.PAGE_ALTERNATIVE_WIDEN_TAG).assertIsDisplayed().performClick()
+        assertEquals(1, widened)
+        alt = alt.copy(search = com.mangamanhwa.app.data.works.ExtendedSearch(emptyList(), 30, 30, 4, 7, wide = true))
+        rule.waitForIdle()
+        rule.onNodeWithText("Se revisaron 30 de 30 fuentes con 4 títulos y se comprobaron 7", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.reader.PAGE_ALTERNATIVE_WIDEN_TAG).assertDoesNotExist()
+    }
+
+    @Test fun extendedSearchLimitsStayQuickByDefault() {
+        val s = com.mangamanhwa.app.data.works.ExtendedSearch
+        assertEquals(listOf(12, 2, 4), listOf(s.QUICK_SOURCES, s.QUICK_QUERIES, s.QUICK_CANDIDATES))
+        assertEquals(true, com.mangamanhwa.app.data.works.ExtendedSearch(sourcesAvailable = 5).canWiden)
+        assertEquals(false, com.mangamanhwa.app.data.works.ExtendedSearch(sourcesAvailable = 0).canWiden)
+        assertEquals("No tienes otras extensiones en las que buscar.", com.mangamanhwa.app.data.works.ExtendedSearch().summary())
     }
 
     /** Solo se ofrece el capítulo en un idioma legible (no el inglés si falló uno en español). */

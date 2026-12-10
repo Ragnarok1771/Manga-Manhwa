@@ -182,6 +182,53 @@ class BackupTest {
     }
 
     /**
+     * Auditoría v1.0.74 §8: los tipos de capítulo corregidos a mano y el «Sí es» / «No es» de cada fuente
+     * van en la copia. Al restaurar se añaden los que faltan (los del móvil mandan) y una copia de antes,
+     * sin esos campos, se sigue restaurando igual.
+     */
+    @Test fun chapterAndSourceCorrectionsTravelInTheBackup() = runBlocking {
+        val kinds = com.mangamanhwa.app.data.works.ChapterKindOverrides
+        val refs = com.mangamanhwa.app.data.works.RefMetaStore(db)
+        context.getSharedPreferences("chapter_kind_overrides", 0).edit().clear().commit()
+        kinds.init(context)
+        val backups = BackupManager(context, db, SettingsRepository(context), manager())
+        kinds.set("ext:1:/cap-142", com.mangamanhwa.app.data.works.ChapterKind.TEXT)
+        kinds.set("ext:1:/aviso", com.mangamanhwa.app.data.works.ChapterKind.NOTICE)
+        refs.setVerdict("ext:2:/novela", com.mangamanhwa.app.data.works.MatchLevel.INCOMPATIBLE)
+        refs.setVerdict("ext:3:/comic", com.mangamanhwa.app.data.works.MatchLevel.CONFIRMED)
+        val copy = backups.decode(backups.encode(backups.build(full = true)))
+        assertEquals(mapOf("ext:1:/cap-142" to "TEXT", "ext:1:/aviso" to "NOTICE"), copy.chapterKinds)
+        assertEquals(mapOf("ext:2:/novela" to "INCOMPATIBLE", "ext:3:/comic" to "CONFIRMED"), copy.sourceVerdicts)
+
+        // Otro móvil: ya tiene una corrección propia de ese aviso y de esa fuente (mandan las suyas).
+        db.clearAllTables()
+        context.getSharedPreferences("chapter_kind_overrides", 0).edit().clear().commit()
+        kinds.init(context)
+        kinds.set("ext:1:/aviso", com.mangamanhwa.app.data.works.ChapterKind.NARRATIVE)
+        refs.setVerdict("ext:3:/comic", com.mangamanhwa.app.data.works.MatchLevel.UNCERTAIN)
+        val report = backups.restoreData(copy)
+        assertEquals(com.mangamanhwa.app.data.works.ChapterKind.TEXT, kinds.of("ext:1:/cap-142"))
+        assertEquals(com.mangamanhwa.app.data.works.ChapterKind.NARRATIVE, kinds.of("ext:1:/aviso"))
+        assertEquals(mapOf("ext:2:/novela" to "INCOMPATIBLE", "ext:3:/comic" to "UNCERTAIN"), refs.verdicts())
+        assertEquals(2, report.corrections)
+        assertTrue(report.lines().toString(), report.lines().any { it.startsWith("2 correcciones tuyas") })
+        // Persisten al reiniciar (se releen del móvil).
+        kinds.init(context)
+        assertEquals(com.mangamanhwa.app.data.works.ChapterKind.TEXT, kinds.of("ext:1:/cap-142"))
+
+        // Restaurarla otra vez no cambia nada; una copia de antes (sin los campos) se sigue leyendo.
+        assertEquals(0, backups.restoreData(copy).corrections)
+        val tree = kotlinx.serialization.json.JsonObject(
+            (json.parseToJsonElement(backups.encode(copy)) as kotlinx.serialization.json.JsonObject) - "chapterKinds" - "sourceVerdicts",
+        )
+        val old = backups.decode(tree.toString())
+        assertTrue(old.chapterKinds.isEmpty() && old.sourceVerdicts.isEmpty())
+        assertEquals(0, backups.restoreData(old).corrections)
+        context.getSharedPreferences("chapter_kind_overrides", 0).edit().clear().commit()
+        kinds.init(context)
+    }
+
+    /**
      * Prueba 14: una copia nueva (formato 3, con identidades) en un móvil donde la obra ya existe con
      * otra identidad: se reconoce por sus referencias, sin duplicar; restaurarla dos veces no cambia
      * nada. Una copia de una versión futura se rechaza sin tocar nada.
