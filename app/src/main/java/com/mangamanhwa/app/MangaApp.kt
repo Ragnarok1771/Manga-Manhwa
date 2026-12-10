@@ -1,5 +1,6 @@
 package com.mangamanhwa.app
 
+import androidx.core.content.edit
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
@@ -135,11 +136,11 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             val repairs = getSharedPreferences("repairs", MODE_PRIVATE)
             if (!repairs.getBoolean(REPAIR_ORIGINS, false)) {
                 runCatching { container.repository.repairGuessedOrigins() }
-                    .onSuccess { repairs.edit().putBoolean(REPAIR_ORIGINS, true).apply() }
+                    .onSuccess { repairs.edit { putBoolean(REPAIR_ORIGINS, true) } }
             }
             if (!repairs.getBoolean(REPAIR_GENERIC_ADULT, false)) {
                 runCatching { container.repository.extMeta.reviseGenericAdultRatings() }
-                    .onSuccess { repairs.edit().putBoolean(REPAIR_GENERIC_ADULT, true).apply() }
+                    .onSuccess { repairs.edit { putBoolean(REPAIR_GENERIC_ADULT, true) } }
             }
         }
         // Si la app se cerró con descargas pendientes, siguen solas.

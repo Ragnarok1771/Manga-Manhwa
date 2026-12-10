@@ -35,6 +35,17 @@ release en el Android emulado de la CI), **Verificado en dispositivo** (lo confi
 | §12 Avisos desde otras fuentes | `checkUpdates()` solo mira la fuente activa | **No se cambia en esta entrega** (la auditoría lo deja como opcional): consultar también las fuentes vinculadas multiplica las peticiones y necesita su propia deduplicación. Queda pendiente para la fase de avisos | — | `NotificationsTest` (sin cambios) | Pendiente |
 | Icono | Petición del usuario | Página de manga con pétalo; adaptativo, con versión temática (Android 13+) | `45b281e` | — | Implementado |
 
+## Pruebas y Lint de esta entrega
+
+- Pruebas unitarias y de pantalla (JVM con Robolectric): **357 pruebas en 50 clases, 0 fallos, 1
+  omitida** (en la v1.0.62: 308 en 41). Al pasar la batería completa salieron dos fallos de las propias
+  pruebas, ya corregidos: `B1ScreensTest` buscaba el texto antiguo «Reintentar» (ahora «Reintentar
+  página»), y el recorrido de capturas (`ScreenshotTour`, con red real) no abría el lector porque
+  Robolectric no declara internet en la red activa (fallo de la prueba desde la v1.0.60, no de la app).
+- Android Lint (debug): **0 errores, 33 advertencias** (en la v1.0.62: 0 y 34). Ninguna nueva.
+- `NavGuardTest` y la alineación del selector +18 se comprobaron también al revés: sin la corrección,
+  fallan.
+
 ## Investigaciones
 
 ### Berserk y Vagabond salían como +18
