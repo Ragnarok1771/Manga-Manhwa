@@ -1,7 +1,7 @@
 # Hoja de ruta de Shiori
 
 Estado de las auditorías y de cada corrección: `docs/auditoria-v1.0.37.md` (primera),
-`docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera, con la revisión de la v1.0.74). Aquí, lo aprobado para fases posteriores. **Nada de esto se
+`docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera, con la revisión de la v1.0.74). El documento maestro está en `docs/documento-maestro.md`. Aquí, lo aprobado para fases posteriores. **Nada de esto se
 implementa hasta que lo autorice el usuario.** Este documento no sustituye al documento maestro, que
 aún no se ha empezado.
 
@@ -32,9 +32,26 @@ aún no se ha empezado.
    juzga por sus propios datos (novelas), registro único de avisos, MyAnimeList como referencia de
    metadatos, +18 solo por lo sexual, selector +18 compacto, precarga acotada, «Ampliar búsqueda» y
    correcciones del usuario en las copias. Entregada en la v1.0.80. Detalle en
-   `docs/auditoria-v1.0.62.md`. **Desarrollo detenido** para las pruebas en el móvil y la aprobación
-   del cierre de la etapa C (después, el documento maestro).
-6. El documento maestro no se empieza todavía (hasta aprobar el cierre de la etapa C).
+   `docs/auditoria-v1.0.62.md`. **Etapa C aprobada funcionalmente** (revisión externa de la v1.0.80,
+   8,8/10). Siguen pendientes las comprobaciones de abajo.
+7. **Documento maestro empezado** (`docs/documento-maestro.md`): bloques M1 a M11 y auditoría final.
+   Solo está autorizado **M1 (descargas automáticas por obra)**; se hará cuando haya uso disponible, y
+   el trabajo se detiene al terminarlo. No se empieza M2 sin aprobación.
+
+### Comprobaciones pendientes de la etapa C (no se borran)
+
+- MyAnimeList sin cuenta conectada contra el servicio real (la compilación publicada recibe el Client
+  ID del secreto `MAL_CLIENT_ID` de GitHub; falta ver en el móvil «Datos de MyAnimeList» en la
+  información técnica de una ficha).
+- Rendimiento de la precarga en sesiones largas.
+- Pérdida del Wi-Fi durante la precarga.
+- «Ampliar búsqueda» de la alternativa de página.
+- Restaurar una copia con correcciones manuales.
+- Avisos durante un periodo largo.
+
+Verificado en el móvil por el usuario (v1.0.80): Berserk y Vagabond fuera de «Solo +18» y visibles
+con el +18 excluido (búsqueda exhaustiva); selector +18 compacto; aviso de fuentes con una cantidad
+sospechosa de capítulos; avisos de «Lector Omnisciente».
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
 
@@ -218,10 +235,18 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 
 ### Documento maestro
 
-- Mejoras estéticas y funciones del documento maestro: no se empiezan hasta cerrar la auditoría ni
-  hasta que el usuario lo pida.
+- Empezado tras aprobar la etapa C: orden de bloques, requisitos de M1 (descargas automáticas), M10
+  (bienvenida y centro de tutoriales) y M11 (presentación en GitHub) en `docs/documento-maestro.md`.
+  Todo lo de esta sección «Aprobado para fases posteriores» sigue vigente y se reparte en esos bloques.
+
+### Propuestas del usuario aprobadas con la v1.0.80
+
+1. Descargas automáticas por obra, estilo Spotify → **M1**.
+2. Bienvenida inicial y centro completo de tutoriales → **M10**.
+3. Rediseño público del repositorio de GitHub → **M11**.
 
 ### GitHub
 
 - Revisión posterior de las versiones publicadas en GitHub: qué versiones se quedan; durante el
   desarrollo no se borra ninguna.
+- Presentación pública del repositorio para usuarios nuevos: ver M11 en `docs/documento-maestro.md`.

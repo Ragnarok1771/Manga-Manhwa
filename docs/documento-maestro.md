@@ -1,0 +1,173 @@
+# Documento maestro de Shiori
+
+Empezado al aprobarse el cierre funcional de la etapa C (v1.0.80, revisión externa con 8,8/10). Ordena
+en bloques lo que queda por hacer. **Esta numeración organiza los bloques, pero no sustituye ni elimina
+los requisitos aprobados antes** (ver «Aprobado para fases posteriores» en `docs/hoja-de-ruta.md`).
+Cada bloque necesita la autorización del usuario: **solo M1 está autorizado**. No se empieza M2 ni los
+siguientes hasta recibir la aprobación.
+
+## Orden de los bloques
+
+| Bloque | Contenido | Estado |
+|---|---|---|
+| M1 | Descargas automáticas por obra | **Autorizado** (pendiente de empezar) |
+| M2 | Lector avanzado | Sin autorizar |
+| M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
+| M4 | Colecciones manuales e inteligentes | Sin autorizar |
+| M5 | Inicio, Explorar y Descubrir | Sin autorizar |
+| M6 | AniList | Sin autorizar |
+| M7 | Estadísticas y objetivos | Sin autorizar |
+| M8 | Calendario y notificaciones avanzadas | Sin autorizar |
+| M9 | Personalización | Sin autorizar |
+| M10 | Bienvenida y centro de tutoriales | Sin autorizar (requisitos registrados abajo) |
+| M11 | Presentación pública en GitHub | Sin autorizar (requisitos registrados abajo) |
+| — | Auditoría final | — |
+
+Forma de trabajo: un bloque cada vez, en cambios diferenciados, con sus pruebas, su documentación y una
+compilación publicada propia. Al terminar un bloque se entrega: resumen de cambios, archivos
+modificados, pruebas automáticas, Lint, compilación release, capturas de las funciones nuevas,
+limitaciones y comprobaciones pendientes para el móvil; y se detiene el trabajo. Si el límite de uso
+interrumpe un bloque, se deja documentado su estado real, sin dar por hecho lo que no se ha probado.
+
+Se conserva en todos los bloques: identidad permanente, progreso sin conexión, restauración del
+lector, precarga, gestión de proveedores, MyAnimeList, notificaciones, copias de seguridad, seguridad
+y contención de extensiones, compatibilidad ABI, R8 y modo seguro. No se cambia nada aprobado sin una
+causa justificada. Sin servidores de pago, root, Shizuku ni dependencias de aplicaciones externas.
+Shiori sigue siendo una app para teléfonos Android. El nombre y el icono no cambian.
+
+## M1 — Descargas automáticas por obra (autorizado)
+
+### Botón en la ficha
+
+- Botón de descarga automática en la ficha de cada obra, junto a «Orden» y «Localizar capítulo
+  actual». Dice claramente si está activada o desactivada: icono reconocible, color de estado y
+  descripción accesible. No se confunde con la descarga manual de un capítulo.
+- Se activa obra por obra. En una instalación nueva, ninguna obra la tiene activada.
+- Al activarla por primera vez se informa de la modalidad configurada y se pide confirmación antes de
+  empezar una descarga grande.
+
+### Ajustes → Descargas automáticas
+
+- Solo dos modalidades (sin «solo nuevos» ni «próximos 3/5/10/20»):
+  - **Obra completa**: todos los capítulos de la historia compatibles disponibles y los que se
+    publiquen.
+  - **Capítulos pendientes**: los capítulos de la historia disponibles que aún no se han terminado, y
+    los que se publiquen.
+- La modalidad general se aplica a las obras con la descarga automática activada.
+- «Solo Wi-Fi», activado por defecto; al desactivarlo se permiten datos móviles.
+- Las preferencias se conservan al cerrar Shiori, reiniciar el teléfono y actualizar la app.
+
+### Publicaciones nuevas
+
+- Se usa el registro existente (`PublicationLog`, `publication_events`). Un capítulo nuevo de una obra
+  con descarga automática entra en la cola, la detecte la revisión periódica, la actualización manual
+  de la Biblioteca, Inicio, Calendario o la ficha.
+- Tres consecuencias independientes: etiqueta «Nuevo», notificación y descarga automática. Un evento
+  visto (p. ej. detectado al abrir la ficha) también descarga: no depende del estado PENDING de la
+  notificación. Desactivar las notificaciones, abrir la ficha, consultar la publicación o quitar la
+  notificación no impiden la descarga.
+- Además de reaccionar a lo nuevo, se **reconcilia** lo pendiente al activar la función y al
+  recuperarse las condiciones (conexión, espacio): los capítulos que ya existían también se descargan
+  según la modalidad.
+
+### Cola y condiciones
+
+- Se reutiliza el sistema de descargas existente (sin una segunda arquitectura si no hace falta), con
+  WorkManager y las restricciones de Android en segundo plano.
+- Cola persistente que sobrevive al reinicio; concurrencia limitada; respeto de los límites de cada
+  proveedor; reintentos acotados; pausa sin conexión y reanudación con una conexión permitida; pausa si
+  falta espacio; sin duplicados; se conservan las descargas completas y el progreso.
+- No se promete descarga instantánea: ocurre cuando Shiori detecta la novedad y puede ejecutar la tarea.
+- Con «Solo Wi-Fi», si se pierde el Wi-Fi se pausan las descargas automáticas: nunca datos móviles sin
+  permiso. No se descarga de proveedores que no lo permitan.
+
+### Qué se descarga
+
+- Solo capítulos de la adaptación ilustrada compatible y en el idioma que corresponde.
+- Se excluyen avisos, comunicados, anuncios, reseñas, capítulos de novela (texto) identificados y
+  duplicados. Capítulos partidos y especiales con su tratamiento de siempre: la deduplicación
+  narrativa no impide descargar las partes de un capítulo partido. Un capítulo no cuenta como
+  descargado si le faltan partes o imágenes.
+- Se usa la fuente elegida por el usuario; nunca se cambia de proveedor en silencio. Si el usuario
+  cambia de fuente, la cola se reevalúa sin mezclar traducciones ni ediciones.
+
+### Pantalla de Descargas
+
+- Las automáticas se ven en la pantalla de Descargas existente, con su estado: pendiente, descargando,
+  pausada por conexión, pausada por espacio, completada o error. Se pueden consultar y cancelar.
+- Desactivar la descarga automática de una obra cancela sus trabajos automáticos pendientes, conserva
+  los archivos ya descargados y no toca las descargas manuales.
+- Leer un capítulo no borra su descarga. Si el usuario borra a mano un capítulo descargado, no se
+  vuelve a descargar de inmediato: queda **excluido** hasta que el usuario pida descargarlo otra vez.
+- El progreso sigue compartido entre Biblioteca, Descargas e Historial. Las descargas permanentes se
+  distinguen claramente de la caché temporal de la precarga.
+
+### Copias de seguridad
+
+- Incluyen las obras con descarga automática, la modalidad, la preferencia de conexión y las
+  exclusiones manuales. Compatibles con las copias anteriores. Sin migraciones destructivas.
+- No incluyen los archivos descargados (salvo una opción que lo habilite).
+- Al restaurar, se avisa antes de empezar descargas grandes derivadas de las preferencias recuperadas.
+
+### Pruebas de aceptación
+
+Con datos de prueba controlados y fuentes autorizadas; nunca pruebas masivas contra proveedores reales.
+
+1. Activar y desactivar por obra.
+2. Descarga de obra completa.
+3. Descarga de capítulos pendientes.
+4. Publicación futura detectada.
+5. Publicación detectada al abrir la ficha.
+6. Notificaciones desactivadas con la descarga automática activa.
+7. Reinicio de la app.
+8. Recuperación de la conexión.
+9. Pérdida del Wi-Fi.
+10. Sin duplicados.
+11. Falta de espacio.
+12. Capítulos partidos.
+13. Avisos y novelas excluidos.
+14. Cancelación de las automáticas.
+15. Las descargas manuales se conservan.
+16. Borrado manual sin redescarga inmediata.
+17. Preferencias restauradas desde una copia.
+
+## M10 — Bienvenida y centro de tutoriales (registrado, sin autorizar)
+
+- Objetivo: que alguien que nunca ha visto Shiori pueda usarla bien.
+- Primera instalación: un mensaje de bienvenida que presenta el centro de tutoriales, con «Abrir» u
+  «Omitir». No se repite al abrir, reiniciar ni actualizar.
+- Acceso permanente desde Inicio y Ajustes.
+- Por categorías, cada apartado se puede consultar por separado: primeros pasos y configuración;
+  extensiones, fuentes y repositorios compatibles; búsqueda rápida, ampliada y exhaustiva; géneros,
+  formatos y filtros; selector +18 y modos; Biblioteca, estados y vistas; agrupación y comparación de
+  proveedores; vincular y cambiar de fuente; ordenar y localizar capítulos; lector, gestos y
+  navegación; terminar capítulos; precarga y recuperación de errores; descargas manuales y automáticas;
+  lectura sin conexión; MyAnimeList; Calendario y notificaciones; copias de seguridad y restauración;
+  personalización; diagnóstico y solución de problemas; actualizaciones de Shiori. Más adelante:
+  AniList, Descubrir, valoraciones, colecciones, estadísticas y lo demás que se apruebe.
+- Capturas reales, pasos uno a uno y accesos directos a las pantallas cuando se pueda. Funciona sin
+  conexión. Se actualiza junto con las funciones.
+- No se hace durante M1: se desarrolla poco a poco cuando se autorice.
+
+## M11 — Presentación pública en GitHub (registrado, sin autorizar)
+
+- GitHub como presentación oficial para usuarios nuevos. El README principal presenta: nombre Shiori,
+  icono definitivo, descripción, funciones reales, capturas actuales, descarga de la última versión,
+  instalación, primeros pasos, tutoriales, configuración de fuentes, preguntas frecuentes, privacidad
+  e historial de versiones.
+- La documentación técnica y las auditorías, separadas de lo dirigido a usuarios; se conservan todos
+  los informes de auditoría.
+- Un apartado de fuentes recomendadas por el creador, con idioma, compatibilidad, estabilidad y
+  disponibilidad autorizada del contenido; sin presentarlo como garantía absoluta de seguridad. Nunca
+  se instalan repositorios automáticamente.
+- Nunca datos personales, tokens, claves privadas, archivos de firma ni la biblioteca del usuario: las
+  capturas públicas con datos ficticios o anonimizados. El nombre y el icono no cambian.
+- Se puede hacer una reorganización preliminar más adelante; no hace falta durante M1.
+
+## Notas para revisiones futuras (de la aprobación de la v1.0.80)
+
+- `ProviderEligibility`: mantener visibles las incompatibilidades o discrepancias detectadas aunque
+  haya una confirmación manual o coincida el número de MyAnimeList.
+- Una advertencia por cantidad de capítulos no es prueba definitiva de que una fuente sea la novela.
+- MyAnimeList sin cuenta: los metadatos públicos no deben exigir cuenta; sin credenciales privadas ni
+  servidores de pago; la app sigue funcionando si MyAnimeList no está disponible.

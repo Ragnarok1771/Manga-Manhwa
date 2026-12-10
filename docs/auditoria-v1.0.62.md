@@ -198,3 +198,12 @@ de actualizar se guarda la copia protegida exacta, como siempre. Probada en `Lib
 5. Sesión larga de lectura con y sin precarga; perder el Wi-Fi con «solo Wi-Fi» activado.
 6. Página que no carga → «Buscar alternativa» → «Ampliar búsqueda».
 7. Copia de seguridad con tipos de capítulo corregidos y fuentes confirmadas, restaurada.
+
+## Resultado de la revisión de la v1.0.80
+
+Revisión externa incremental (parche desde la v1.0.74, APK, documentación e informes; sin recompilar
+ni ejecutar el APK por su cuenta): SHA-256 del APK coincidente, commit `ce98624`, Room v16, 382 pruebas
+(383 con `ScreenshotTour`), 0 fallos, Lint 0 errores y 33 advertencias. Valoración: 8,8/10. **Etapa C
+aprobada funcionalmente.** Lo verificado en el móvil y las comprobaciones que siguen pendientes están en
+`docs/hoja-de-ruta.md`; las limitaciones de arriba se mantienen (clasificación, recuperación de una
+sola página, avisos solo de la fuente activa, QuickJS y aislamiento de extensiones).
