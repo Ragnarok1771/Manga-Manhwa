@@ -303,8 +303,11 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.SourceCheckEntity::class,
         com.mangamanhwa.app.data.FormatOverrideEntity::class,
         com.mangamanhwa.app.data.works.ProviderCoverageEntity::class,
+        com.mangamanhwa.app.data.works.RefMetaEntity::class,
+        com.mangamanhwa.app.data.mal.MalMetaEntity::class,
+        com.mangamanhwa.app.data.update.PublicationEventEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -321,6 +324,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sourceCheckDao(): com.mangamanhwa.app.data.works.SourceCheckDao
     abstract fun formatDao(): com.mangamanhwa.app.data.FormatDao
     abstract fun providerCoverageDao(): com.mangamanhwa.app.data.works.ProviderCoverageDao
+    abstract fun refMetaDao(): com.mangamanhwa.app.data.works.RefMetaDao
+    abstract fun malMetaDao(): com.mangamanhwa.app.data.mal.MalMetaDao
+    abstract fun publicationEventDao(): com.mangamanhwa.app.data.update.PublicationEventDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -328,8 +334,34 @@ abstract class AppDatabase : RoomDatabase() {
             arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-                MIGRATION_13_14, MIGRATION_14_15,
+                MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
             )
+        }
+
+        /**
+         * v16 (solo añade tablas, sin tocar los datos; auditoría v1.0.74): lo que dice cada fuente de sí
+         * misma (título, etiquetas, formato propio y lo que dijo el usuario de ella), los metadatos de MyAnimeList
+         * guardados y los capítulos nuevos detectados pendientes de avisar.
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ref_meta` (`ref` TEXT NOT NULL, `title` TEXT NOT NULL, `genres` TEXT NOT NULL, " +
+                        "`format` TEXT, `malId` INTEGER, `userVerdict` TEXT, `checkedAt` INTEGER NOT NULL, PRIMARY KEY(`ref`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `mal_meta` (`malId` INTEGER NOT NULL, `title` TEXT NOT NULL, `altTitles` TEXT NOT NULL, " +
+                        "`mediaType` TEXT, `genres` TEXT NOT NULL, `nsfw` TEXT, `authors` TEXT NOT NULL, `numChapters` INTEGER NOT NULL, " +
+                        "`status` TEXT, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`malId`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `publication_events` (`id` TEXT NOT NULL, `workId` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`chapterKey` TEXT NOT NULL, `chapterNumber` REAL, `publishedAt` INTEGER, `detectedAt` INTEGER NOT NULL, " +
+                        "`via` TEXT NOT NULL, `state` TEXT NOT NULL, `deliveredAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_workId` ON `publication_events` (`workId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_state` ON `publication_events` (`state`)")
+            }
         }
 
         /**

@@ -546,9 +546,10 @@ class DetailViewModel(
     }
 
     /**
-     * Si la candidata puede ser la misma obra (auditoría v1.0.62, P0): su formato comprobado (con las
-     * correcciones del usuario), su número de MyAnimeList si la fuente lo da y si ya es de esta obra.
-     * Se pide una sola vez su ficha (como en Explorar); sin respuesta queda «sin comprobar», no compatible.
+     * Si la candidata puede ser la misma obra (auditoría v1.0.62 P0 y v1.0.74 §2): lo que dice ella misma
+     * (su título, su formato por sus etiquetas o su país en MangaDex, su número de MyAnimeList), si ya es de
+     * esta obra y lo que dijo el usuario. Se pide una sola vez su ficha; sin respuesta queda «pendiente de
+     * confirmar», nunca compatible. Nada se hereda de la identidad de la obra ni de buscar su título.
      */
     private suspend fun learnFacts(manga: Manga) {
         val id = manga.id
@@ -557,18 +558,40 @@ class DetailViewModel(
         put(com.mangamanhwa.app.data.works.CandidateFacts(linked = linked, checking = true))
         val facts = try {
             if (ExtIds.isExt(id)) {
-                val meta = runCatching { repository.extMeta.check(manga) }.getOrNull()
-                val auto = meta?.format ?: com.mangamanhwa.app.data.FormatClassifier.classify(null, manga.genres)
-                com.mangamanhwa.app.data.works.CandidateFacts(repository.formats.resolve(id, auto), meta?.malId ?: manga.malId, linked)
-            } else {
-                val auto = com.mangamanhwa.app.data.WorkFormat.ofOrigin(manga.originalLanguage)
-                com.mangamanhwa.app.data.works.CandidateFacts(repository.formats.resolve(id, auto), manga.malId, linked)
+                runCatching { repository.extensions.remember(manga) }
+                // +18 y lo demás de la tarjeta (como en Explorar).
+                runCatching { repository.extMeta.check(manga) }
             }
+            if (manga.genres.isNotEmpty()) {
+                runCatching { repository.refMeta.recordDetails(id, manga.title, manga.genres, manga.malId, !ExtIds.isExt(id), manga.originalLanguage) }
+            }
+            runCatching { repository.learnOwnDetails(listOf(id), parallel = 1) }
+            repository.ownFacts(listOf(id), linked = if (linked) setOf(id) else emptySet(), active = state.value.activeRef)[id]
+                ?: com.mangamanhwa.app.data.works.CandidateFacts(linked = linked)
         } catch (e: kotlinx.coroutines.CancellationException) {
             remote.update { s -> s.copy(candidateFacts = s.candidateFacts - id) }
             throw e
         }
         put(facts)
+    }
+
+    /** Lo que se sabe de las fuentes vinculadas por ellas mismas (sin preguntar a la red). */
+    private suspend fun publishLinkedFacts(refs: List<WorkRef>) {
+        val all = refs.map { it.ref }
+        val facts = repository.ownFacts(all, linked = all.toSet(), active = state.value.activeRef)
+        remote.update { it.copy(candidateFacts = it.candidateFacts + facts) }
+    }
+
+    /**
+     * Lo que dice el usuario de una fuente vinculada (auditoría v1.0.74 §2): «Sí es esta obra»
+     * ([com.mangamanhwa.app.data.works.MatchLevel.CONFIRMED]), «No es esta obra» (INCOMPATIBLE) o volver a
+     * lo automático (null). No separa ni borra nada.
+     */
+    fun setVerdict(ref: WorkRef, verdict: com.mangamanhwa.app.data.works.MatchLevel?) {
+        viewModelScope.launch {
+            repository.setRefVerdict(ref.ref, verdict)
+            publishLinkedFacts(linkedRefs())
+        }
     }
 
     private fun setCoverage(ref: String, state: CoverageState) = remote.update { it.copy(coverage = it.coverage + (ref to state)) }
@@ -628,16 +651,12 @@ class DetailViewModel(
         remote.update { it.copy(coverage = it.coverage + cached) }
         // Una extensión desinstalada no se puede consultar: se queda con lo último que se supo.
         refs.filter { it.installed && (force || cached[it.ref] == null) }.forEach { r -> launch { cover(linkedManga(r), force) } }
-        // Formato ya comprobado de cada vinculada (sin preguntar a la red): una mal asociada se marca.
-        val known = refs.associate { r ->
-            val meta = if (ExtIds.isExt(r.ref)) runCatching { repository.extMeta.saved(r.ref) }.getOrNull() else null
-            r.ref to com.mangamanhwa.app.data.works.CandidateFacts(
-                format = repository.formats.resolve(r.ref, meta?.format),
-                malId = meta?.malId,
-                linked = true,
-            )
+        // Lo que dice cada vinculada de sí misma (sin heredar el formato de la obra): una mal asociada se marca.
+        publishLinkedFacts(refs)
+        // De las que nunca se miraron, una vez su ficha (pocas a la vez): su título y etiquetas propios.
+        launch {
+            if (repository.learnOwnDetails(refs.filter { it.installed }.map { it.ref }) > 0) publishLinkedFacts(refs)
         }
-        remote.update { it.copy(candidateFacts = it.candidateFacts + known) }
     }
 
     /**

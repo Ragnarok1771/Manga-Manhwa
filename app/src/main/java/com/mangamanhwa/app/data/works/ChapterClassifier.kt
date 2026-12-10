@@ -20,6 +20,12 @@ enum class ChapterKind(val label: String, val narrative: Boolean, val extra: Boo
     ANNOUNCEMENT("Anuncio", narrative = false, excluded = true),
     REVIEW("Resumen o reseña", narrative = false, excluded = true),
     AD("Publicidad", narrative = false, excluded = true),
+
+    /**
+     * Capítulo de una novela (texto) en un catálogo que también tiene el cómic, o en una fuente que es la
+     * novela (auditoría v1.0.74 §2): no es un capítulo del cómic y no cuenta como cobertura.
+     */
+    TEXT("Capítulo de novela (texto)", narrative = false, excluded = true),
     DUPLICATE("Repetido", narrative = false),
     UNKNOWN("Sin clasificar", narrative = false),
 }
@@ -31,6 +37,8 @@ data class Classified(val chapter: Chapter, val kind: ChapterKind, val sure: Boo
  * Clasifica capítulos solo con lo que dice la fuente (número, título, idioma, grupo, páginas): no se
  * descargan imágenes. Reglas (documentadas en docs/capitulos.md):
  *
+ * 0. Marca de novela en el título ("[Novela] Capítulo 142", "Capítulo 142 (LN)", "Novela ligera: …",
+ *    "Web novel 12") → capítulo de novela (texto): no cuenta como capítulo del cómic.
  * 1. Palabras claras de aviso/anuncio/reseña/publicidad **al principio del título** ("Aviso: ...",
  *    "[Anuncio] Hiatus", "Recap") → esa clase. Palabras que también pueden ser un título normal
  *    ("Break", "Información", "Resumen") solo si son el título entero. Un capítulo cuyo título solo
@@ -66,6 +74,9 @@ object ChapterClassifier {
     fun byRules(c: Chapter): Classified {
         val title = clean(c.title.orEmpty())
         val number = c.numberValue
+        if (isTextMarked(c.title.orEmpty())) {
+            return Classified(c, ChapterKind.TEXT, sure = true, reason = "El título indica un capítulo de la novela")
+        }
         excludedKind(title)?.let { (kind, why) ->
             // Solo por el título: el número de páginas no se usa (las extensiones no lo dicen).
             return Classified(c, kind, sure = true, reason = why)
@@ -78,6 +89,17 @@ object ChapterClassifier {
             number % 1.0 != 0.0 -> Classified(c, ChapterKind.DECIMAL, sure = true, reason = "Número decimal")
             else -> Classified(c, ChapterKind.NARRATIVE, sure = true, reason = "Número de capítulo")
         }
+    }
+
+    /**
+     * El título marca la entrada como texto de una novela: al principio ("Novela: …", "[LN] …") o entre
+     * corchetes o paréntesis en cualquier sitio ("Capítulo 142 (Novela)"). Un título que solo habla de
+     * una novela ("La novela del rey") sigue siendo un capítulo.
+     */
+    fun isTextMarked(rawTitle: String): Boolean {
+        val t = Normalizer.normalize(rawTitle.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").trim()
+        if (t.isEmpty()) return false
+        return TEXT_BRACKETED.containsMatchIn(t) || TEXT_START.containsMatchIn(t)
     }
 
     /** El capítulo no es de la historia y es seguro (aviso, anuncio, reseña o publicidad). */
@@ -131,6 +153,11 @@ object ChapterClassifier {
         ChapterKind.AD to whole("promo|promocion|donate|ads?"),
     )
 
+    private const val NOVEL_WORDS =
+        "novela(?: ligera| web)?|light ?novel|web ?novel|ln|wn|novel|texto|text version|version texto|version novela"
+    private val TEXT_BRACKETED = Regex("[\\[(\\{]\\s*(?:$NOVEL_WORDS)\\s*[\\])\\}]")
+    private val TEXT_START = Regex("^(?:novela(?: ligera| web)?|light ?novel|web ?novel)\\s*(?:[:\\-–|]|\\d|cap|vol|$)")
+
     private val SIDE = Regex(
         "(?<![\\p{L}])(?:side ?story|side ?stories|historias? paralelas?|historias? secundarias?|historia extra|omake|gaiden)(?![\\p{L}])" +
             "|^(?:capitulo )?(?:extra|bonus)(?![\\p{L}])|(?<![\\p{L}])(?:extra|bonus)$",
@@ -172,6 +199,8 @@ data class Coverage(
     val ineligible: Int = 0,
     /** La numeración vuelve a empezar en cada volumen (sin huecos calculables). */
     val restartedNumbering: Boolean = false,
+    /** Entradas que son capítulos de una novela (texto): no cuentan (auditoría v1.0.74 §2). */
+    val textChapters: Int = 0,
 ) {
     val missing: Int get() = gaps.sumOf { it.last - it.first + 1 }
 
@@ -232,6 +261,7 @@ data class Coverage(
                 incompleteSplits = incompleteSplits(story, decimalParts),
                 ineligible = allStory.size - story.size,
                 restartedNumbering = restarted,
+                textChapters = classified.count { it.kind == ChapterKind.TEXT },
             )
         }
 
@@ -317,5 +347,23 @@ object ChapterKindOverrides {
     }
 
     /** Las clases que el usuario puede elegir a mano. */
-    val CHOICES = listOf(ChapterKind.NARRATIVE, ChapterKind.SPLIT, ChapterKind.SIDE_STORY, ChapterKind.NOTICE)
+    val CHOICES = listOf(ChapterKind.NARRATIVE, ChapterKind.SPLIT, ChapterKind.SIDE_STORY, ChapterKind.NOTICE, ChapterKind.TEXT)
+
+    /** Todas las correcciones (para la copia de seguridad). */
+    fun all(): Map<String, String> = _map.value.mapValues { it.value.name }
+
+    /**
+     * Junta las correcciones de una copia con las del móvil (las del móvil se quedan si chocan: son las
+     * más recientes que se conocen). Nombres de clase desconocidos se ignoran.
+     */
+    fun merge(fromBackup: Map<String, String>): Int {
+        val add = fromBackup.mapNotNull { (id, name) ->
+            if (id in _map.value) return@mapNotNull null
+            ChapterKind.entries.firstOrNull { it.name == name }?.let { id to it }
+        }.toMap()
+        if (add.isEmpty()) return 0
+        _map.value = _map.value + add
+        prefs?.edit()?.apply { add.forEach { (id, k) -> putString(id, k.name) } }?.apply()
+        return add.size
+    }
 }

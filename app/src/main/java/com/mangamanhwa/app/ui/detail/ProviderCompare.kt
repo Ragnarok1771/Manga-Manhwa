@@ -197,6 +197,8 @@ internal const val COMPARATOR_NOTICE_TAG = "comparator-notice"
 
 internal fun detachTag(ref: String) = "detach:$ref"
 
+internal fun verdictTag(ref: String, verdict: MatchLevel?) = "verdict:${verdict?.name ?: "AUTO"}:$ref"
+
 @Composable
 internal fun ComparatorDialog(
     refs: List<WorkRef>,
@@ -213,12 +215,16 @@ internal fun ComparatorDialog(
     workMalId: Int? = null,
     notice: String? = null,
     onDetach: (WorkRef) -> Unit = {},
+    onVerdict: (WorkRef, MatchLevel?) -> Unit = { _, _ -> },
 ) {
     val active = refs.firstOrNull { it.active }?.ref
-    // Una fuente vinculada es de la obra salvo prueba en contra (formato incompatible u otra obra en
-    // MyAnimeList): esas no se recomiendan y se ofrece separarlas, sin borrar nada.
+    // Estar vinculada no prueba que sea el cómic (auditoría v1.0.74 §2): cada fuente se juzga con lo que
+    // dice ella misma (su título, formato, número de MyAnimeList y capítulos), no con los datos de la obra.
+    // Las que no son la obra no se recomiendan y se ofrece separarlas, sin borrar nada.
+    val reference = (active?.let { coverage[it] } as? CoverageState.Counted)?.coverage?.last
     val eligibility = refs.associate { r ->
-        r.ref to ProviderEligibility.judge(workTitle, true, (facts[r.ref] ?: CandidateFacts()).copy(linked = true), workTitle, workFormat, workMalId)
+        val own = ProviderEligibility.withCoverage(facts[r.ref], coverage[r.ref]).copy(linked = true, active = r.active)
+        r.ref to ProviderEligibility.judge(own.ownTitle ?: workTitle, true, own, workTitle, workFormat, workMalId, reference)
     }
     val candidates = refs.map { r ->
         ProviderCandidate(r.ref, coverage[r.ref] ?: CoverageState.Unknown, level = eligibility[r.ref]?.level ?: MatchLevel.CONFIRMED)
@@ -257,6 +263,7 @@ internal fun ComparatorDialog(
                                 }
                             }
                             val judged = eligibility[r.ref]
+                            val verdict = facts[r.ref]?.userVerdict
                             if (judged?.usable != false) CoverageLines(r.ref, coverage[r.ref], next, onCheck = if (r.installed) ({ onCheck(r) }) else null)
                             if (judged != null && !judged.usable) {
                                 Text(
@@ -272,14 +279,52 @@ internal fun ComparatorDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 } else {
-                                    TextButton(onClick = { confirmDetach = r }, modifier = Modifier.testTag(detachTag(r.ref))) {
-                                        Text("Separar de esta obra")
+                                    Row {
+                                        TextButton(onClick = { confirmDetach = r }, modifier = Modifier.testTag(detachTag(r.ref))) {
+                                            Text("Separar de esta obra")
+                                        }
+                                        if (verdict == MatchLevel.INCOMPATIBLE) {
+                                            TextButton(onClick = { onVerdict(r, null) }, modifier = Modifier.testTag(verdictTag(r.ref, null))) { Text("Deshacer") }
+                                        } else {
+                                            TextButton(onClick = { onVerdict(r, MatchLevel.CONFIRMED) }, modifier = Modifier.testTag(verdictTag(r.ref, MatchLevel.CONFIRMED))) {
+                                                Text("Sí es esta obra")
+                                            }
+                                        }
                                     }
                                 }
-                            } else if (!r.installed) {
-                                Text("Extensión no instalada: se muestra lo último que se supo.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                            } else if (!r.active) {
-                                TextButton(onClick = { onUse(r) }) { Text("Leer en esta fuente") }
+                            } else {
+                                if (judged != null && judged.level == MatchLevel.UNCERTAIN) {
+                                    Text(
+                                        judged.reason,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.testTag(eligibilityTag(r.ref)),
+                                    )
+                                } else if (verdict == MatchLevel.CONFIRMED) {
+                                    Text(
+                                        "Confirmada por ti como fuente de esta obra.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!r.installed) {
+                                    Text("Extensión no instalada: se muestra lo último que se supo.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                }
+                                Row {
+                                    if (r.installed && !r.active) TextButton(onClick = { onUse(r) }) { Text("Leer en esta fuente") }
+                                    if (verdict == MatchLevel.CONFIRMED) {
+                                        TextButton(onClick = { onVerdict(r, null) }, modifier = Modifier.testTag(verdictTag(r.ref, null))) { Text("Deshacer") }
+                                    } else if (judged?.level == MatchLevel.UNCERTAIN) {
+                                        TextButton(onClick = { onVerdict(r, MatchLevel.CONFIRMED) }, modifier = Modifier.testTag(verdictTag(r.ref, MatchLevel.CONFIRMED))) {
+                                            Text("Sí es")
+                                        }
+                                        if (!r.active) {
+                                            TextButton(onClick = { onVerdict(r, MatchLevel.INCOMPATIBLE) }, modifier = Modifier.testTag(verdictTag(r.ref, MatchLevel.INCOMPATIBLE))) {
+                                                Text("No es")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

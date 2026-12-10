@@ -889,6 +889,9 @@ class MalSync(
         if (!sameOrigin(details.originalLanguage, entry.originalLanguage)) return null
         val chapters = providers.chapters(details)
         if (chapters.isNullOrEmpty() || !plausible(entry, chapters)) return null
+        // Capítulos de novela (texto) en la lista: la novela o un catálogo mixto, no la fuente del cómic
+        // (auditoría v1.0.74 §2). Sin pruebas se descarta: mejor buscar otra.
+        if (!entry.isNovel && com.mangamanhwa.app.data.works.Coverage.of(chapters).textChapters > 0) return null
         return Hit(details, chapters)
     }
 

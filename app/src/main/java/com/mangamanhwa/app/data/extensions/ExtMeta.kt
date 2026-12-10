@@ -139,6 +139,14 @@ data class ExtMeta(
     /** Manga, manhwa, manhua, incompatible o sin clasificar (sin contar las correcciones del usuario). */
     val format: com.mangamanhwa.app.data.WorkFormat
         get() = com.mangamanhwa.app.data.FormatClassifier.classify(mdOrigin, genres)
+
+    /**
+     * Solo lo que dicen las etiquetas de la propia fuente (auditoría v1.0.74 §2): el país y el número de
+     * MyAnimeList de MangaDex se averiguan buscando por el título, y una novela con el mismo título que su
+     * manhwa recibiría los del manhwa. Null = la fuente no lo dice.
+     */
+    val ownFormat: com.mangamanhwa.app.data.WorkFormat?
+        get() = com.mangamanhwa.app.data.FormatClassifier.classify(null, genres).takeIf { it.known }
 }
 
 @Entity(tableName = "ext_meta")

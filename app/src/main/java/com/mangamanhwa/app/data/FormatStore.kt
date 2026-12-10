@@ -76,6 +76,16 @@ class FormatStore(private val db: AppDatabase, private val works: WorkStore) {
      */
     fun resolve(id: String, auto: WorkFormat?): WorkFormat = resolve(id, auto, _manual.value, _saved.value)
 
+    /**
+     * El formato **propio** de una fuente (auditoría v1.0.74 §2), sin heredar el de la identidad de la
+     * obra a la que está vinculada: una novela vinculada por error a un manhwa no pasa a ser manhwa.
+     * [ownAuto] es lo que dice la propia fuente (sus etiquetas, el país de MangaDex o el tipo de su número
+     * de MyAnimeList). Una corrección manual cuenta si se hizo en esta fuente suelta o si la marca como
+     * incompatible; las hechas en la obra entera se copian a todas sus fuentes y no prueban nada de cada una.
+     * Null = la fuente no dice su formato.
+     */
+    fun own(id: String, ownAuto: WorkFormat?): WorkFormat? = own(id, ownAuto, _manual.value, _saved.value)
+
     companion object {
         /** Igual que [resolve] con los datos ya leídos (para las pantallas, que los observan). */
         fun resolve(
@@ -89,6 +99,17 @@ class FormatStore(private val db: AppDatabase, private val works: WorkStore) {
             if (stored?.second == true) return stored.first
             if (auto != null && auto.known) return auto
             return stored?.first ?: auto ?: WorkFormat.UNKNOWN
+        }
+
+        fun own(
+            id: String,
+            ownAuto: WorkFormat?,
+            manual: Map<String, WorkFormat>,
+            saved: Map<String, Pair<WorkFormat, Boolean>>,
+        ): WorkFormat? {
+            val m = manual[id]
+            if (m == WorkFormat.INCOMPATIBLE || (m != null && id !in saved)) return m
+            return ownAuto?.takeIf { it.known }
         }
 
         /**

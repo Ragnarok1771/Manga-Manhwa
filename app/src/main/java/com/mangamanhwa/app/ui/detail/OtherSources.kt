@@ -268,9 +268,14 @@ internal fun rankHits(
     workMalId: Int? = null,
 ): RankedHits {
     val otherEdition = hits.filter { Editions.differ(it.manga.title, currentTitle) }.mapTo(HashSet()) { it.manga.id }
+    // Referencia para «muchos más capítulos»: el último de la fuente que se lee (auditoría v1.0.74 §2).
+    val reference = (activeRef?.let { coverage[it] } as? CoverageState.Counted)?.coverage?.last
     val eligibility = hits.associate { hit ->
         val exact = hit.exact && !Editions.differ(hit.manga.title, currentTitle)
-        hit.manga.id to ProviderEligibility.judge(hit.manga.title, exact, facts[hit.manga.id], currentTitle, workFormat, workMalId)
+        val own = ProviderEligibility.withCoverage(facts[hit.manga.id], coverage[hit.manga.id]).let { f ->
+            if (hit.manga.id == activeRef) f.copy(active = true) else f
+        }
+        hit.manga.id to ProviderEligibility.judge(hit.manga.title, exact, own, currentTitle, workFormat, workMalId, reference)
     }
     fun candidate(id: String) = ProviderCandidate(
         id, coverage[id] ?: CoverageState.Unknown,

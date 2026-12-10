@@ -18,6 +18,7 @@ data class WorkGroup(val shown: Manga, val members: List<GroupMember>) {
 
 /**
  * Decide qué resultados de búsqueda son la misma obra, sin agrupar solo porque los títulos se parezcan:
+ * 0. La novela y el cómic (por el título o por lo que dice la propia fuente) nunca: ni aunque estén vinculados.
  * 1. La misma identidad de Shiori (referencias ya vinculadas) o el mismo número de MyAnimeList: la misma.
  *    Identidades o números de MyAnimeList distintos: obras distintas.
  * 2. Algo que las contradice las separa: país de origen distinto, o autores conocidos sin ninguno en común.
@@ -34,7 +35,10 @@ class WorkGrouper(
     private val identityOf: (String) -> String? = { null },
     /** Títulos de una misma obra según MangaDex (en varios idiomas): sirven de puente entre proveedores. */
     aliases: List<List<String>> = emptyList(),
-    /** Formato ya comprobado de una referencia (sin preguntar a la red); null = no se sabe. */
+    /**
+     * Formato de una referencia según ella misma (sin preguntar a la red ni heredarlo de la obra a la que
+     * esté vinculada); null = no se sabe.
+     */
     private val formatOf: (String) -> WorkFormat? = { null },
 ) {
     private val groups = mutableListOf<MutableGroup>()
@@ -107,13 +111,18 @@ class WorkGrouper(
 
     fun compare(a: Manga, b: Manga): Match {
         if (a.id == b.id) return Match.SAME
+        val fa = formatOf(a.id)?.takeIf { it.known }
+        val fb = formatOf(b.id)?.takeIf { it.known }
+        // La novela (por su título o por lo que dice la propia fuente) y el cómic nunca son el mismo
+        // resultado, aunque una vinculación antigua los juntara (auditoría v1.0.74 §2).
+        val novelA = Editions.isNovel(a.title) || fa == WorkFormat.INCOMPATIBLE
+        val novelB = Editions.isNovel(b.title) || fb == WorkFormat.INCOMPATIBLE
+        if (novelA != novelB) return Match.DIFFERENT
         val wa = identityOf(a.id)
         val wb = identityOf(b.id)
         if (wa != null && wb != null) return if (wa == wb) Match.SAME else Match.DIFFERENT
         if (a.malId != null && b.malId != null) return if (a.malId == b.malId) Match.SAME else Match.DIFFERENT
-        if (Editions.isNovel(a.title) != Editions.isNovel(b.title) || Editions.differ(a.title, b.title)) return Match.DIFFERENT
-        val fa = formatOf(a.id)?.takeIf { it.known }
-        val fb = formatOf(b.id)?.takeIf { it.known }
+        if (Editions.differ(a.title, b.title)) return Match.DIFFERENT
         if (fa != null && fb != null && fa != fb) return Match.DIFFERENT
         if (contradicts(a, b)) return Match.DIFFERENT
         val shared = titlesOf(a) intersect titlesOf(b)

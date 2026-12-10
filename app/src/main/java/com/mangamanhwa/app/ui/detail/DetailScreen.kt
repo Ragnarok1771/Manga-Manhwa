@@ -405,6 +405,7 @@ fun DetailScreen(
             workMalId = state.identity?.malId ?: state.malLink?.malId,
             notice = state.comparatorNotice,
             onDetach = viewModel::detachLinked,
+            onVerdict = viewModel::setVerdict,
         )
     }
 
@@ -797,6 +798,7 @@ internal fun ChapterKindDialog(chapter: Chapter, onDismiss: () -> Unit) {
                                 null -> "Automática (${auto.kind.label.lowercase()})"
                                 com.mangamanhwa.app.data.works.ChapterKind.NARRATIVE -> "Capítulo de la historia"
                                 com.mangamanhwa.app.data.works.ChapterKind.NOTICE -> "Aviso o anuncio (no cuenta)"
+                                com.mangamanhwa.app.data.works.ChapterKind.TEXT -> "Capítulo de novela, texto (no cuenta)"
                                 else -> option.label
                             },
                         )

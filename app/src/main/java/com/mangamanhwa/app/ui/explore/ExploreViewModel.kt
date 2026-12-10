@@ -225,9 +225,13 @@ class ExploreViewModel(
     @Volatile private var refIndex: Map<String, String> = emptyMap()
     private val identityOf: (String) -> String? = { refIndex[it] }
 
-    /** Formato ya comprobado (con las correcciones del usuario), para no juntar manga y manhwa del mismo título. */
+    /**
+     * Formato según la propia fuente (sus etiquetas y las correcciones hechas en ella), para no juntar manga
+     * y manhwa del mismo título ni la novela con el cómic. No se hereda el de la obra de la biblioteca a la
+     * que esté vinculada ni el que dio MangaDex buscando el título (auditoría v1.0.74 §2).
+     */
     private val formatOf: (String) -> com.mangamanhwa.app.data.WorkFormat? = { id ->
-        repository.formats.resolve(id, repository.extMeta.known.value[id]?.format).takeIf { it.known }
+        repository.formats.own(id, repository.extMeta.known.value[id]?.ownFormat)
     }
 
     /** Agrupa lo que se va cargando al explorar sin búsqueda (se reinicia en cada carga nueva). */

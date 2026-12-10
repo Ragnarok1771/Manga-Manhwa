@@ -53,8 +53,13 @@ class ProviderEligibilityTest {
         assertEquals(MatchLevel.CONFIRMED, judge("El mejor de la academia", CandidateFacts(WorkFormat.MANHWA)).level)
     }
 
-    @Test fun linkedSourceIsConfirmedUnlessProvedIncompatible() {
-        assertEquals(MatchLevel.CONFIRMED, judge("El mejor de la academia", CandidateFacts(null, linked = true)).level)
+    /**
+     * Auditoría v1.0.74 §2: estar vinculada ya no confirma por sí solo (una novela vinculada por error se
+     * recomendaba). Hace falta lo que dice la propia fuente (su formato) o el mismo número de MyAnimeList.
+     */
+    @Test fun linkedSourceNeedsItsOwnEvidence() {
+        assertEquals(MatchLevel.UNCERTAIN, judge("El mejor de la academia", CandidateFacts(null, linked = true)).level)
+        assertEquals(MatchLevel.CONFIRMED, judge("El mejor de la academia", CandidateFacts(WorkFormat.MANHWA, linked = true)).level)
         assertEquals(MatchLevel.INCOMPATIBLE, judge("El mejor de la academia", CandidateFacts(WorkFormat.INCOMPATIBLE, linked = true)).level)
     }
 

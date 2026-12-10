@@ -122,6 +122,9 @@ class MangaRepository(
     /** Lo comprobado de las obras de extensiones (+18, país, formato, géneros, capítulos, número de MyAnimeList). */
     val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats)
 
+    /** Lo que dice cada fuente de sí misma (título, etiquetas, formato propio, lo que dijo el usuario). */
+    val refMeta = com.mangamanhwa.app.data.works.RefMetaStore(db)
+
     /**
      * Comprobación de lo que tiene cada fuente de una obra (capítulos de la historia, último, huecos).
      * Pide la lista directamente a la fuente: sin conexión no se cuentan los descargados (eso sería
@@ -142,8 +145,13 @@ class MangaRepository(
         parallel: Int = 3,
     ): List<com.mangamanhwa.app.data.works.AlternativeChapter> = kotlinx.coroutines.coroutineScope {
         val workId = works.workIdOf(chapter.mangaId) ?: return@coroutineScope emptyList()
+        // Una fuente vinculada que no es la obra (una novela, otra versión) no da alternativas: una vinculación
+        // antigua no lo prueba (auditoría v1.0.74 §2). Las pendientes de confirmar se ofrecen como tales.
+        val judged = runCatching { judgeLinked(workId) }.getOrDefault(emptyMap())
+        val reference = cachedChapters(chapter.mangaId)?.let { com.mangamanhwa.app.data.works.Coverage.of(it).last }
         val refs = works.refs(workId).filter {
-            it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.ref != chapter.mangaId && hasReadingSource(it.ref)
+            it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.ref != chapter.mangaId && hasReadingSource(it.ref) &&
+                judged[it.ref]?.level != com.mangamanhwa.app.data.works.MatchLevel.INCOMPATIBLE
         }
         val gate = Semaphore(parallel)
         refs.map { r ->
@@ -161,8 +169,15 @@ class MangaRepository(
                         }
                     }
                 } ?: return@async null
-                com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, list.filter { it.mangaId == r.ref })
-                    ?.let { com.mangamanhwa.app.data.works.AlternativeChapter(r.ref, name, it) }
+                val own = list.filter { it.mangaId == r.ref }
+                // De paso queda contado (sin otra consulta): capítulos de novela, muchos más que la activa…
+                val counted = com.mangamanhwa.app.data.works.Coverage.of(own)
+                runCatching { coverage.remember(r.ref, com.mangamanhwa.app.data.works.CoverageState.Counted(counted, System.currentTimeMillis())) }
+                if (counted.textChapters > 0 && counted.narrative == 0) return@async null
+                val sure = judged[r.ref]?.level == com.mangamanhwa.app.data.works.MatchLevel.CONFIRMED && counted.textChapters == 0 &&
+                    !(reference != null && counted.last != null && com.mangamanhwa.app.data.works.ProviderEligibility.tooMany(counted.last, reference))
+                com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, own)
+                    ?.let { com.mangamanhwa.app.data.works.AlternativeChapter(r.ref, name, it, confirmed = sure) }
             }
         }.awaitAll().filterNotNull()
     }
@@ -204,13 +219,16 @@ class MangaRepository(
             if (candidates.size >= maxCandidates) break
         }
         val out = ArrayList<com.mangamanhwa.app.data.works.AlternativeChapter>()
+        val reference = cachedChapters(chapter.mangaId)?.let { com.mangamanhwa.app.data.works.Coverage.of(it).last }
         for ((name, manga) in candidates.values.take(maxCandidates)) {
             if (com.mangamanhwa.app.data.works.Editions.isNovel(manga.title)) continue
             onStep("Comprobando ${name}…")
             val meta = runCatching { extMeta.check(manga) }.getOrNull()
-            val format = formats.resolve(manga.id, meta?.format ?: FormatClassifier.classify(null, manga.genres))
+            // Solo lo que dice la propia fuente (sus etiquetas): lo que da MangaDex buscando el título no prueba
+            // que esta obra sea el cómic y no su novela (auditoría v1.0.74 §2).
+            val format = formats.own(manga.id, meta?.ownFormat ?: FormatClassifier.classify(null, manga.genres).takeIf { it.known })
             if (format == WorkFormat.INCOMPATIBLE) continue
-            if (format.known && workFormat?.known == true && workFormat.compatible && format != workFormat) continue
+            if (format != null && workFormat?.known == true && workFormat.compatible && format != workFormat) continue
             extensions.remember(manga)
             val list = kotlinx.coroutines.withTimeoutOrNull(20_000) {
                 try {
@@ -221,10 +239,100 @@ class MangaRepository(
                     null
                 }
             } ?: continue
-            com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, list.filter { it.mangaId == manga.id })
+            val own = list.filter { it.mangaId == manga.id }
+            val counted = com.mangamanhwa.app.data.works.Coverage.of(own)
+            if (counted.textChapters > 0) continue
+            if (reference != null && counted.last != null && com.mangamanhwa.app.data.works.ProviderEligibility.tooMany(counted.last, reference)) continue
+            com.mangamanhwa.app.data.works.AlternativeChapters.pick(chapter, own)
                 ?.let { out += com.mangamanhwa.app.data.works.AlternativeChapter(manga.id, name, it, confirmed = false) }
         }
         return out
+    }
+
+    /**
+     * Lo que se sabe de cada fuente **por ella misma** para decidir si es la misma obra (auditoría v1.0.74
+     * §2), sin preguntar a la red: su título y formato propios, su número de MyAnimeList y el tipo de esa
+     * entrada (si se guardó), lo contado de sus capítulos (de la historia y de novela) y lo que dijo el
+     * usuario. Nada se hereda de la identidad de la obra.
+     */
+    suspend fun ownFacts(
+        refs: Collection<String>,
+        linked: Set<String> = emptySet(),
+        active: String? = null,
+    ): Map<String, com.mangamanhwa.app.data.works.CandidateFacts> {
+        val list = refs.distinct()
+        if (list.isEmpty()) return emptyMap()
+        val metas = refMeta.of(list)
+        val counted = coverage.cached(list)
+        val malIds = metas.values.mapNotNull { it.malId }.distinct()
+        val malTypes = if (malIds.isEmpty()) emptyMap() else runCatching { db.malMetaDao().of(malIds) }.getOrDefault(emptyList()).associate { it.malId to it.mediaType }
+        return list.associateWith { r ->
+            val m = metas[r]
+            val c = (counted[r] as? com.mangamanhwa.app.data.works.CoverageState.Counted)?.coverage
+            com.mangamanhwa.app.data.works.CandidateFacts(
+                format = formats.own(r, m?.ownFormat),
+                malId = m?.malId,
+                linked = r in linked,
+                ownTitle = m?.title?.takeIf { it.isNotBlank() },
+                malType = m?.malId?.let { malTypes[it] },
+                textChapters = c?.textChapters ?: 0,
+                storyChapters = c?.narrative,
+                storyLast = c?.last,
+                active = r == active,
+                userVerdict = m?.verdict,
+            )
+        }
+    }
+
+    /**
+     * Pide una vez la ficha de las fuentes que nunca se miraron (su propio título y etiquetas), pocas a la
+     * vez y con tiempo máximo: es la comprobación limitada que sustituye a dar por buena una vinculación.
+     * Devuelve cuántas se pudieron mirar.
+     */
+    suspend fun learnOwnDetails(refs: List<String>, parallel: Int = 2, perRefMs: Long = 15_000): Int = kotlinx.coroutines.coroutineScope {
+        val known = refMeta.of(refs)
+        val missing = refs.filter { hasReadingSource(it) && known[it]?.title.isNullOrBlank() }
+        if (missing.isEmpty()) return@coroutineScope 0
+        val gate = Semaphore(parallel)
+        missing.map { r ->
+            async {
+                if (ExtIds.isExt(r) && ExtIds.sourceId(r)?.let { extensions.sourceName(it) } == null) return@async false
+                gate.withPermit {
+                    kotlinx.coroutines.withTimeoutOrNull(perRefMs) {
+                        try {
+                            sourceManga(r, refresh = false)
+                            true
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    } ?: false
+                }
+            }
+        }.awaitAll().count { it }
+    }
+
+    /** Lo que dijo el usuario de una fuente: «sí es esta obra», «no es esta obra» o volver a lo automático. */
+    suspend fun setRefVerdict(ref: String, verdict: com.mangamanhwa.app.data.works.MatchLevel?) = refMeta.setVerdict(ref, verdict)
+
+    /**
+     * Si cada fuente vinculada de la obra [workId] es de verdad la obra (para las alternativas de un
+     * capítulo y MyAnimeList), con lo que ya se sabe de cada una: sin preguntar a la red.
+     */
+    suspend fun judgeLinked(workId: String): Map<String, com.mangamanhwa.app.data.works.Eligibility> {
+        val refs = works.refs(workId).filter { it.kind == com.mangamanhwa.app.data.works.RefKind.READ }.map { it.ref }
+        if (refs.isEmpty()) return emptyMap()
+        val work = works.work(workId)
+        val active = db.libraryDao().get(workId)?.sourceId ?: works.readRef(workId)
+        val facts = ownFacts(refs, linked = refs.toSet(), active = active)
+        val reference = facts[active]?.storyLast
+        val workTitle = work?.title.orEmpty()
+        val workFormat = formats.resolve(workId, null).takeIf { it.known }
+        val workMalId = works.malRef(workId)
+        return refs.associateWith { r ->
+            com.mangamanhwa.app.data.works.ProviderEligibility.judge(workTitle, true, facts[r], workTitle, workFormat, workMalId, reference)
+        }
     }
 
     /** Comprueba la fuente [manga] (una obra de un resultado de búsqueda o una fuente vinculada). */
@@ -302,12 +410,19 @@ class MangaRepository(
         if (ExtIds.isExt(id)) {
             val details = extensions.details(id, hint = libraryHint(id), refresh = refresh)
             runCatching { extMeta.record(details) }
+            runCatching { refMeta.recordDetails(id, details.title, details.genres, null, mangaDex = false) }
             // Si la fuente no dice el país, vale lo que se comprobó (para la etiqueta Manga/Manhwa/Manhua).
             if (details.originalLanguage != null) details
             else details.copy(originalLanguage = extMeta.saved(id)?.originalLanguage)
         } else {
-            if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { return it }
-            api.getManga(id).also { mangaCache[id] = it }
+            if (!refresh) mangaCache[id]?.takeIf { it.authors.isNotEmpty() }?.let { m ->
+                if (refMeta.get(id) == null) runCatching { refMeta.recordDetails(id, m.title, m.genres, m.malId, mangaDex = true, origin = m.originalLanguage) }
+                return m
+            }
+            api.getManga(id).also { m ->
+                mangaCache[id] = m
+                runCatching { refMeta.recordDetails(id, m.title, m.genres, m.malId, mangaDex = true, origin = m.originalLanguage) }
+            }
         }
     } catch (e: java.io.IOException) {
         // Sin internet: lo que se sabe de la obra por la biblioteca o sus descargas.

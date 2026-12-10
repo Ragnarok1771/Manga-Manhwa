@@ -79,6 +79,7 @@ data class ProviderCoverageEntity(
                 incompleteSplits = extra("inc")?.split(" ")?.mapNotNull { it.toIntOrNull() }?.toSet().orEmpty(),
                 ineligible = extra("inel")?.toIntOrNull() ?: 0,
                 restartedNumbering = extra("restart") == "1",
+                textChapters = extra("txt")?.toIntOrNull() ?: 0,
             ),
             checkedAt,
             tookMs,
@@ -119,6 +120,7 @@ data class ProviderCoverageEntity(
                         if (c.incompleteSplits.isNotEmpty()) add("inc=" + c.incompleteSplits.sorted().joinToString(" "))
                         if (c.ineligible > 0) add("inel=${c.ineligible}")
                         if (c.restartedNumbering) add("restart=1")
+                        if (c.textChapters > 0) add("txt=${c.textChapters}")
                     }.joinToString(";").ifEmpty { null },
                     tookMs = state.tookMs,
                     checkedAt = state.checkedAt,

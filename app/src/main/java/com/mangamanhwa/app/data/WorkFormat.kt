@@ -31,6 +31,18 @@ enum class WorkFormat(val label: String) {
         }
 
         fun from(raw: String?): WorkFormat? = entries.firstOrNull { it.name == raw }
+
+        /**
+         * Por el tipo de MyAnimeList (fiable para una obra concreta): novela y novela ligera son
+         * incompatibles aunque sean coreanas; "oel" (cómic occidental) también. Desconocido → null.
+         */
+        fun fromMalType(mediaType: String?): WorkFormat? = when (mediaType?.lowercase()?.trim()) {
+            "manga", "one_shot", "doujinshi" -> MANGA
+            "manhwa" -> MANHWA
+            "manhua" -> MANHUA
+            "novel", "light_novel", "oel" -> INCOMPATIBLE
+            else -> null
+        }
     }
 }
 
