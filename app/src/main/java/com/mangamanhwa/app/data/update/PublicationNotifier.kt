@@ -98,7 +98,13 @@ object PublicationNotifier {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { compat.notify(SUMMARY_ID, summary) }
+        if (lines.isNotEmpty()) {
+            try {
+                compat.notify(SUMMARY_ID, summary)
+            } catch (_: SecurityException) {
+                // Se retiró el permiso entretanto: los avisos de cada obra ya quedaron apuntados.
+            }
+        }
         pending.size
     }
 

@@ -1,7 +1,7 @@
 # Hoja de ruta de Shiori
 
 Estado de las auditorías y de cada corrección: `docs/auditoria-v1.0.37.md` (primera),
-`docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera). Aquí, lo aprobado para fases posteriores. **Nada de esto se
+`docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera, con la revisión de la v1.0.74). Aquí, lo aprobado para fases posteriores. **Nada de esto se
 implementa hasta que lo autorice el usuario.** Este documento no sustituye al documento maestro, que
 aún no se ha empezado.
 
@@ -26,8 +26,14 @@ aún no se ha empezado.
    fuera del comparador y de MyAnimeList, agrupación con confirmación, precarga de capítulos y
    lentitud, alternativa desde una página, cobertura (partes decimales, partidos, tomos, idiomas),
    MyAnimeList rápido o comparando, «Nuevo» hasta medianoche, navegación rápida, +18 con etiquetas
-   genéricas y selector alineado; icono nuevo. Detalle en `docs/auditoria-v1.0.62.md`. **Desarrollo
-   detenido** para las pruebas en el móvil y la aprobación del cierre de la etapa C.
+   genéricas y selector alineado; icono nuevo. Entregadas en la v1.0.74. Detalle en
+   `docs/auditoria-v1.0.62.md`.
+6. **Cierre funcional de la etapa C** (revisión de la v1.0.74, una sola actualización): cada fuente se
+   juzga por sus propios datos (novelas), registro único de avisos, MyAnimeList como referencia de
+   metadatos, +18 solo por lo sexual, selector +18 compacto, precarga acotada, «Ampliar búsqueda» y
+   correcciones del usuario en las copias. Entregada en la v1.0.80. Detalle en
+   `docs/auditoria-v1.0.62.md`. **Desarrollo detenido** para las pruebas en el móvil y la aprobación
+   del cierre de la etapa C (después, el documento maestro).
 6. El documento maestro no se empieza todavía (hasta aprobar el cierre de la etapa C).
 
 ## Etapa B: entregada en la v1.0.56 (pendiente de aprobación)
@@ -120,7 +126,17 @@ Corregidos en las correcciones de cierre (pendientes de comprobar en el móvil):
 140.1/140.2 contados como capítulos distintos, lentitud creciente al pasar de capítulo, sin
 alternativa desde una página, «Nuevo» que desaparecía al abrir la ficha, obra de la pantalla anterior
 abierta al cambiar rápido de pestaña, Berserk y Vagabond como +18 y selector +18 desalineado.
+Corregidos en el cierre funcional (v1.0.80, pendientes de comprobar en el móvil): novela vinculada
+dada por buena («I Killed the Main Player»), avisos que no llegaban si otra vía encontraba antes los
+capítulos («Lector Omnisciente», «Cómo criar villanos»), Berserk y Vagabond como +18 por etiquetas de
+madurez, precarga que recordaba todo lo leído y búsqueda de alternativa que no decía cuánto había
+revisado.
 Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
+
+- Un capítulo de novela sin marca en su título no se distingue por los datos de la fuente (se puede
+  marcar a mano).
+- Sustituir una sola página por la de otra fuente: experimental, no se hace (se abre el capítulo
+  entero en la otra fuente).
 
 - Un aviso publicado con un título de capítulo normal («Capítulo 141») no se puede distinguir solo con
   los datos de la fuente.

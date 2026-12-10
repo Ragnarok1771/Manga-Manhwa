@@ -11,6 +11,7 @@ imágenes.
 
 | Clase | Cuenta para la historia | Regla |
 |---|---|---|
+| Capítulo de novela (texto) | No | El título lo marca como novela: «[Novela]», «(Light Novel)», «Novela: …», «Web novel 12»… (se mira antes que las demás reglas). Una fuente con solo capítulos de texto es incompatible; con mezcla, queda pendiente de confirmar |
 | Capítulo | Sí | Número entero |
 | Capítulo intermedio | Sí | Número decimal (10.5). No se descarta. |
 | Parte de un capítulo | Sí, una vez por número | Título con "Parte 2", "part 1" o "(1/2)" |
@@ -83,7 +84,12 @@ se muestra con su fecha:
 Se ordena por estas reglas, en este orden:
 
 0. Es la misma obra en un formato compatible: las novelas, los formatos incompatibles y las fuentes de
-   otra obra (por MyAnimeList) nunca se recomiendan; las dudosas tampoco hasta confirmarse.
+   otra obra (por MyAnimeList) nunca se recomiendan; las dudosas tampoco hasta confirmarse. Desde la
+   v1.0.80 cada fuente se juzga **por sus propios datos** (su título, sus etiquetas, su país en
+   MangaDex, su número de MyAnimeList y el tipo de esa entrada, sus capítulos de texto) o por lo que
+   diga el usuario («Sí es esta obra» / «No es» / «Deshacer»); estar vinculada o el formato de la obra
+   no bastan. Una fuente con muchos más capítulos que la que se lee (más de un 25 % + 5) queda
+   pendiente: puede ser la novela.
 1. Tiene **completo** el capítulo que le toca al usuario (antes que tener solo una parte de él), y
    luego menos capítulos partidos incompletos.
 2. Es la misma edición. Una edición a color, remasterizada o una novela no se compara de igual a

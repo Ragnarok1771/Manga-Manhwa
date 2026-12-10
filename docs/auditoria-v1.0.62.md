@@ -77,8 +77,8 @@ Otros cambios de datos, sin migración:
 - Revisión de una sola vez de lo comprobado de obras de extensiones (`ext_meta`, una caché): las +18
   solo por una etiqueta genérica vuelven a «sin clasificar» para comprobarse de nuevo. No toca la
   biblioteca ni el progreso.
-- Correcciones manuales de la clase de un capítulo: en las preferencias de la app (no van en las copias
-  de seguridad).
+- Correcciones manuales de la clase de un capítulo: en las preferencias de la app (desde la v1.0.80
+  también van en las copias de seguridad).
 - Lo nuevo de la cobertura (partidos incompletos, otros idiomas, numeración por tomo) va dentro de un
   campo de texto que ya existía.
 
@@ -86,12 +86,13 @@ Otros cambios de datos, sin migración:
 
 - La alternativa de página abre **el capítulo entero** en otra fuente; no se sustituye una sola página.
 - El tamaño de la caché de imágenes se aplica al **reiniciar** la app.
-- Las correcciones manuales de la clase de un capítulo no van en las copias de seguridad.
+- Las correcciones manuales de la clase de un capítulo no van en las copias de seguridad. *(Resuelto en
+  la v1.0.80: ver abajo.)*
 - La cobertura guardada de cada fuente se actualiza al volver a comprobarla (no se recalcula sola).
 - La agrupación es más estricta: puede haber más tarjetas separadas de la misma obra cuando no hay un
   dato que lo confirme.
 - El recuento de capítulos nuevos (y la etiqueta) usa los números de la historia tal cual: un capítulo
-  partido en .1 y .2 publicado el mismo día cuenta como dos.
+  partido en .1 y .2 publicado el mismo día cuenta como dos. *(Resuelto en la v1.0.80.)*
 - Una fuente que da solo la fecha (sin hora) no se usa como fecha de publicación de «Nuevo»: vale la
   primera detección.
 - Los avisos siguen mirando solo la fuente activa (§12).
@@ -108,3 +109,92 @@ Otros cambios de datos, sin migración:
 6. Explorar → Biblioteca muy rápido: no se abre la obra de Explorar.
 7. Berserk y Vagabond con el +18 apagado; los tres modos; el selector alineado.
 8. El icono nuevo en el lanzador (y el temático en Android 13+).
+
+---
+
+# Revisión de la v1.0.74 y cierre funcional de la etapa C (v1.0.80)
+
+Revisión del asesor de la v1.0.74 (nota 8,7/10) más el informe del usuario en su móvil. Autoriza **una
+sola actualización** en este orden: novelas (P0), avisos (P1), MyAnimeList como referencia de
+metadatos (P1), +18 sexual frente a madurez (P1), selector compacto (P2), precarga, alternativa
+ampliable, «Nuevo» y copias, conservando todo lo aprobado. El nombre («Shiori») y el icono no cambian.
+El documento maestro no se empieza. **Nada de esta entrega está verificado todavía en el móvil.**
+
+## Estado de cada punto
+
+| Punto | Causa encontrada | Corrección | Commit | Pruebas | Nivel |
+|---|---|---|---|---|---|
+| P0 Novelas («I Killed the Main Player», capítulo 142 de novela) | Una fuente **vinculada** heredaba el formato y el número de MyAnimeList de la obra: con eso se daba por confirmada aunque fuera la novela. Los capítulos de novela marcados en el título contaban como de la historia | Cada fuente se juzga **por sus propios datos** (`ref_meta`: su título, sus etiquetas, su país de MangaDex, su número de MyAnimeList y el tipo de esa entrada) o por lo que diga el usuario («Sí es» / «No es» / «Deshacer»). Sin datos propios queda pendiente de confirmar, salvo la fuente que se está leyendo. Nuevo tipo de entrada **Capítulo de novela (texto)**, que no cuenta: catálogo solo de texto → incompatible; mixto → pendiente. Muchos más capítulos que la fuente activa (más de un 25 % + 5) → pendiente. Lo mismo en alternativas, búsqueda ampliada, agrupación de Explorar y MyAnimeList | `a007914` | `NovelRefsTest` (6), `NovelRefsRepoTest` (2), `ProviderEligibilityTest`, `C2ScreensTest`, `ChapterCoverageTest` | Probado (simulado) |
+| P1 Avisos («Lector Omnisciente», «Cómo criar villanos») | Solo la revisión periódica avisaba. Si los capítulos nuevos los encontraba antes otra vía (actualizar la Biblioteca a mano, Inicio, Calendario o abrir la ficha), quedaban como ya conocidos y la revisión periódica no veía nada nuevo: no llegaba ningún aviso. Además, todos los avisos usaban el mismo número y uno nuevo tapaba al anterior | Registro único y persistente (`publication_events`): toda vía que detecta capítulos los apunta (pendiente, avisado, visto, no avisado), uno por obra y capítulo de la historia (otra fuente, traducción o partes no repiten). Un aviso por obra con su propio número, agrupados bajo un resumen. Lo pendiente se avisa al abrir la app y al empezar la revisión periódica (cada 6 h). Abrir la ficha lo marca como visto y quita su aviso. Con los avisos desactivados o sin permiso se marca «no avisado» (no salen de golpe después) | `886dfed` | `PublicationsTest` (7), `NewLabelTest` (5), `ChapterKindsRepoTest` | Probado (simulado) |
+| P1 MyAnimeList como referencia | MyAnimeList solo se usaba para el seguimiento | Metadatos por número de MyAnimeList conocido (tipo, títulos, autores, géneros, `nsfw`, capítulos, estado), con la cuenta o sin ella (Client ID), guardados 30 días (`mal_meta`), dos a la vez, una sola petición aunque la pidan varias tarjetas y pausa de 10 min si falla. En la ficha, «Datos de MyAnimeList (consultados el …)»; su tipo da el formato de la obra | `44f1d85` | `MalMetaTest` (5) | Probado (simulado). **Datos reales de Berserk y Vagabond: pendiente** |
+| P1 +18 sexual frente a madurez (Berserk, Vagabond) | Etiquetas genéricas («Adulto», «Maduro», «Seinen», «Gore») y la clasificación «erótica» de MangaDex se tomaban como sexuales | +18 solo por lo **sexual**: MyAnimeList (géneros Hentai o Erotica, o `nsfw` «black») manda sobre MangaDex y sobre las etiquetas genéricas; las etiquetas explícitas de la propia fuente (hentai, porno, smut…), siempre. Se distinguen sexual explícito, erótica fiable, sugerente, violencia, madurez y demografía: «Adulto» con ecchi o desnudos, o seinen violento, queda sin clasificar. Revisión de una sola vez de las +18 sin etiqueta explícita | `44f1d85` | `AdultV062Test`, `AdultRevisionTest`, `AdultFilterTest`, `ExtMeta*` | Probado (simulado). **Berserk y Vagabond en el móvil: pendiente** |
+| P2 Selector +18 compacto | Petición del usuario | En la fila solo el icono y «+18» (Excluir: prohibido; Todos: doble marca; Solo +18: embudo), con los mismos colores, alineación y comportamiento. Los nombres y descripciones siguen en el menú y en la accesibilidad («Filtro +18: …») | `658860e` | `AdultV062Test.selectorIsAlignedWithTheOtherFilters`, `Explore*` | Probado (simulado) |
+| Precarga en sesiones largas | Las listas de páginas e imágenes precargadas se recordaban para siempre: crecían con cada capítulo leído. Una imagen dada por precargada podía haber salido ya de la caché. Con «solo Wi-Fi», la red se miraba solo al preparar la lista | `PrefetchMemory`: solo se recuerda lo de los capítulos de la ventana actual; lo ya pedido se salta solo si **sigue en la caché** de disco (si no, se vuelve a pedir); con «solo Wi-Fi» se mira la red **antes de cada imagen** y se para si se pierde el Wi-Fi. Con «solo Wi-Fi» apagado se precarga también con datos móviles (como pidió el usuario). Las páginas del capítulo actual siguen teniendo prioridad. Límite de la caché sin cambios | `658860e` | `ReaderPrefetchTest` (8) | Probado (simulado). **Medida en el móvil: pendiente** |
+| Alternativa desde una página | La búsqueda ampliada tiene límites (12 fuentes, 2 títulos, 4 candidatas) y si no encontraba nada no decía cuánto había revisado | Los límites rápidos se mantienen. Sin resultados dice cuántas fuentes (de cuántas) y candidatas revisó, y que eso **no** quiere decir que ninguna otra fuente lo tenga. Botón **«Ampliar búsqueda»** (40 fuentes, 4 títulos, 10 candidatas), solo si lo pide el usuario. Las fuentes vinculadas pasan las mismas comprobaciones que el comparador | `658860e` (y `a007914`) | `PageAlternativeScreensTest` (+2), `ReaderRestoreTest` | Probado (simulado) |
+| «Nuevo» y copias | Las partes de un capítulo partido contaban dos veces; las correcciones del usuario no iban en las copias | «Nuevo» hasta medianoche, contando por capítulo de la historia (las partes .1/.2 cuentan una vez). Las copias llevan los tipos de capítulo corregidos (`chapterKinds`) y el «Sí es» / «No es» de cada fuente (`sourceVerdicts`): al restaurar se añaden los que faltan (los del móvil mandan). Copias de antes, sin esos campos, se restauran igual; el número de formato no cambia | `886dfed`, `658860e` | `NewLabelTest`, `BackupTest.chapterAndSourceCorrectionsTravelInTheBackup` | Probado (simulado) |
+| Lint | `MissingPermission` en el resumen de avisos (`runCatching` no lo reconoce Lint) | `try`/`catch (SecurityException)` y sin resumen si no se avisó de nada | (este commit) | Lint | Probado automáticamente |
+
+Se conserva lo aprobado: R8, ABI, modo seguro, progreso sin conexión, separación de cuentas de
+MyAnimeList, copias de seguridad y la limitación documentada de QuickJS.
+
+## Pruebas y Lint de esta entrega
+
+- Pruebas unitarias y de pantalla (JVM con Robolectric): **383 pruebas, 0 fallos, 1 omitida** (en la
+  v1.0.74: 357). Fallos encontrados por el camino, corregidos: `ProviderEligibilityTest` y dos de
+  `AdultV062Test` esperaban el comportamiento que esta revisión cambia (fuente vinculada confirmada sin
+  datos propios; «Adulto» con ecchi como +18): se actualizaron a la regla nueva.
+- Android Lint (debug): **0 errores, 33 advertencias** (las mismas que en la v1.0.74). Un error nuevo
+  (`MissingPermission`) apareció y se corrigió antes de publicar.
+
+### Sesión larga simulada (no es una medida del móvil)
+
+`ReaderPrefetchTest.longSessionMemoryStaysWithinTheWindow`: 300 capítulos de 40 páginas leídos
+seguidos, sin red ni imágenes reales. Las peticiones son las mismas con y sin precarga (solo cambia
+cuándo se hacen); lo recordado ya no crece:
+
+| Precarga | Listas pedidas | Imágenes pedidas | Capítulos ya preparados al abrirlos | Máximo recordado | Sin acotar (antes) |
+|---|---|---|---|---|---|
+| 0 | 300 | 12 000 | 0 | 0 listas, 0 imágenes | 0 |
+| 1 | 300 | 12 000 | 299 | 1 lista, 40 imágenes | 11 960 imágenes |
+| 2 | 300 | 12 000 | 299 | 2 listas, 80 imágenes | 11 960 imágenes |
+| 3 | 300 | 12 000 | 299 | 3 listas, 120 imágenes | 11 960 imágenes |
+
+Los tiempos, la memoria y el consumo reales **solo se pueden medir en el móvil** («Diagnóstico» del
+lector).
+
+## Migración de base de datos v15 → v16
+
+Solo añade: tablas `ref_meta` (lo propio de cada fuente y el veredicto del usuario), `mal_meta`
+(metadatos de MyAnimeList, caché de 30 días) y `publication_events` (registro de avisos, con dos
+índices), y la columna `ext_meta.malRated INTEGER NOT NULL DEFAULT 0`. No borra ni cambia datos. Antes
+de actualizar se guarda la copia protegida exacta, como siempre. Probada en `LibraryTest` (v3 → v16) e
+`IdentityTest` (v8 → v16). Revisión de una sola vez (clave `adult_signals_mal_v1074`): las +18 de
+`ext_meta` sin etiqueta explícita se vuelven a comprobar; no toca la biblioteca ni el progreso.
+
+## Limitaciones conocidas de esta entrega
+
+- **Sustituir una sola página** por la de otra fuente sigue siendo experimental y **no** se hace: se
+  abre el capítulo entero en la otra fuente.
+- Un capítulo de novela sin ninguna marca en su título («Capítulo 142» a secas) no se puede distinguir
+  por los datos de la fuente: la fuente queda pendiente si tiene muchos más capítulos que la activa, y
+  se puede marcar a mano (tipo de capítulo o «No es esta obra»).
+- Las fuentes vinculadas antes de esta versión sin datos propios guardados se ven «pendientes de
+  confirmar» hasta que se consulta su ficha (se hace sola al abrir la ficha de la obra) o el usuario
+  las confirma.
+- Los avisos siguen mirando solo la fuente activa de cada obra (§12 de la auditoría anterior).
+- Los metadatos de MyAnimeList sin cuenta necesitan el Client ID de la compilación; esa vía no se ha
+  probado con el servicio real (las pruebas usan datos supuestos).
+- «Ampliar búsqueda» también tiene límites (40 fuentes, 4 títulos, 10 candidatas).
+- El tamaño de la caché de imágenes se aplica al reiniciar la app.
+
+## Pendiente de comprobación en el móvil
+
+1. «I Killed the Main Player»: la novela (capítulo 142 de texto) no se recomienda ni se propone; «No
+   es» / «Sí es» / «Deshacer» en «Fuentes de esta obra».
+2. Avisos de «Lector Omnisciente» y «Cómo criar villanos» (también tras actualizar a mano o abrir
+   Inicio); un aviso por obra; desaparece al abrir su ficha.
+3. Berserk y Vagabond con el +18 apagado; «Datos de MyAnimeList» en su ficha.
+4. El selector +18 compacto en Explorar (icono y «+18», colores y menú).
+5. Sesión larga de lectura con y sin precarga; perder el Wi-Fi con «solo Wi-Fi» activado.
+6. Página que no carga → «Buscar alternativa» → «Ampliar búsqueda».
+7. Copia de seguridad con tipos de capítulo corregidos y fuentes confirmadas, restaurada.

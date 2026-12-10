@@ -101,3 +101,21 @@ capítulo N», nunca como «+1».
 | Traer cambios de MyAnimeList | Sí | Aplicar en Shiori el estado y los capítulos leídos cambiados allí. Apagado: Shiori manda (sin reducir nunca los capítulos de MyAnimeList) |
 
 Estas preferencias van en las copias de seguridad (las llaves de sesión no).
+
+## Metadatos de MyAnimeList (desde la v1.0.80)
+
+MyAnimeList es la referencia de los datos de una obra cuando se conoce su número:
+
+- Se piden tipo (`media_type`), títulos alternativos, autores, géneros, `nsfw`, número de capítulos y
+  estado. Con la cuenta conectada se usa la sesión; sin ella, el Client ID de la compilación (cabecera
+  `X-MAL-CLIENT-ID`). Un fallo sin cuenta no cierra ninguna sesión.
+- Se guardan 30 días en la tabla `mal_meta` (no va en las copias: se vuelve a pedir). Como mucho dos
+  peticiones a la vez, una sola aunque la pidan varias tarjetas, y 10 minutos de pausa si falla.
+- El tipo da el formato: manga, one-shot y doujinshi → Manga; manhwa → Manhwa; manhua → Manhua;
+  novel, light_novel y oel → incompatible.
+- +18 solo por lo sexual: géneros Hentai o Erotica, o `nsfw` «black». «gray», seinen, gore o violencia
+  no lo hacen +18. Manda sobre MangaDex y sobre las etiquetas genéricas de las fuentes; las etiquetas
+  explícitas de la propia fuente siguen contando.
+- En la ficha: «Datos de MyAnimeList (consultados el …)» en la información técnica.
+- El número de MyAnimeList que muestra una extensión al buscar su título no se toma como suyo: solo
+  cuenta el de MangaDex (que sí lo da) o el que vincula el usuario.
