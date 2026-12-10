@@ -48,14 +48,19 @@ object NewLabel {
         return if (dateOnly) null else published.coerceAtMost(detectedAt)
     }
 
-    /** Los capítulos de la historia que han aparecido desde la revisión anterior (sin avisos). */
+    /**
+     * Los capítulos de la historia que han aparecido desde la revisión anterior (sin avisos), uno por
+     * capítulo de la historia: otra traducción o las partes de un capítulo partido no cuentan dos veces
+     * ([com.mangamanhwa.app.data.works.NarrativeKey]).
+     */
     fun added(chapters: List<Chapter>, previousLatest: Double?): List<Chapter> {
         previousLatest ?: return emptyList()
+        val keys = com.mangamanhwa.app.data.works.NarrativeKey.keys(chapters)
         return ChapterClassifier.classify(chapters)
             .filter { it.kind.narrative }
             .map { it.chapter }
             .filter { (it.numberValue ?: return@filter false) > previousLatest }
-            .distinctBy { it.numberValue }
+            .distinctBy { keys[it.id] ?: it.numberValue.toString() }
     }
 
     /**

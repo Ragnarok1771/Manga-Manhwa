@@ -90,6 +90,9 @@ class AppContainer(context: Context) {
     ).also { sync ->
         // Lo que se cambia en la biblioteca se envía a MyAnimeList (si está conectado).
         repository.onLibraryChanged = { ids -> sync.schedulePush(ids) }
+        // Capítulos nuevos detectados por cualquier vía: se avisan; vistos en la ficha, se quita su aviso.
+        repository.onPublications = { LibraryUpdateWorker.deliver(context) }
+        repository.onSeen = { workId -> com.mangamanhwa.app.data.update.PublicationNotifier.cancel(context, workId) }
     }
 }
 
@@ -157,6 +160,11 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         // Si el sistema no pudiera programar la revisión periódica, la app sigue funcionando
         // y las novedades se revisan al deslizar hacia abajo en la biblioteca.
         runCatching { LibraryUpdateWorker.schedule(this) }
+        // Lo detectado que no se llegó a avisar (la app se cerró antes) se avisa al abrir.
+        ProcessScope.launch {
+            runCatching { LibraryUpdateWorker.deliver(this@MangaApp) }
+            runCatching { container.repository.publications.prune() }
+        }
     }
 
     /** Cargador de imágenes con caché limitada para que la app no crezca sin control. */

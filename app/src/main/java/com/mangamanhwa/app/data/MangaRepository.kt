@@ -122,6 +122,15 @@ class MangaRepository(
     /** Lo comprobado de las obras de extensiones (+18, país, formato, géneros, capítulos, número de MyAnimeList). */
     val extMeta = com.mangamanhwa.app.data.extensions.ExtMetaStore(db, extensions, api, formats)
 
+    /** Capítulos nuevos detectados por cualquier vía, pendientes de avisar o ya avisados (auditoría v1.0.74 §3). */
+    val publications = com.mangamanhwa.app.data.update.PublicationLog(db)
+
+    /** Se llama tras apuntar capítulos nuevos (la app avisa de lo pendiente). */
+    @Volatile var onPublications: (suspend () -> Unit)? = null
+
+    /** Se llama cuando el usuario ve la ficha de una obra con avisos (la app los quita). */
+    @Volatile var onSeen: ((String) -> Unit)? = null
+
     /** Lo que dice cada fuente de sí misma (título, etiquetas, formato propio, lo que dijo el usuario). */
     val refMeta = com.mangamanhwa.app.data.works.RefMetaStore(db)
 
@@ -750,7 +759,7 @@ class MangaRepository(
         db.libraryDao().upsert(entry)
         if (notify) onLibraryChanged?.invoke(listOf(workId))
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
-        if (existing == null) runCatching { checkUpdates(listOf(workId)) }
+        if (existing == null) runCatching { checkUpdates(listOf(workId), via = null) }
         return workId
     }
 
@@ -923,7 +932,7 @@ class MangaRepository(
         db.malLinkDao().get(workId)?.let { db.malLinkDao().upsert(it.copy(appliedRead = 0)) }
         // La fuente propuesta (si la había) ya no hace falta: se averigua de nuevo con la nueva.
         db.sourceCheckDao().clearSuggestion(workId)
-        runCatching { checkUpdates(listOf(workId)) }
+        runCatching { checkUpdates(listOf(workId), via = null) }
         if (notify) onLibraryChanged?.invoke(listOf(workId))
         return true
     }
@@ -969,6 +978,13 @@ class MangaRepository(
             val (at, count) = NewLabel.afterCheck(entry, chapters, previous, java.time.Instant.now(), zone)
             if (at != entry.newMarkAt || count != entry.newMarkCount) db.libraryDao().setNewMark(workId, at, count)
         }
+        // Lo que vio la ficha antes que la revisión queda apuntado (como visto) y lo avisado de la obra, visto.
+        if (entry != null && previous != null && chapters.isNotEmpty()) {
+            runCatching {
+                publications.record(workId, entry.title, chapters, previous, com.mangamanhwa.app.data.update.PublicationLog.VIA_DETAIL, seen = true)
+            }
+        }
+        if (runCatching { publications.markSeen(workId) }.getOrDefault(false)) onSeen?.invoke(workId)
         if (latestNumber != null) db.libraryDao().markSeenUpTo(workId, latestNumber) else db.libraryDao().markSeen(workId)
     }
 
@@ -990,18 +1006,21 @@ class MangaRepository(
      * los capítulos nuevos y estima el día de la semana en que suele actualizarse cada una.
      * Devuelve las obras que tienen capítulos nuevos desde la revisión anterior.
      */
-    suspend fun checkUpdates(ids: List<String>? = null): List<NewChapters> =
-        if (ids == null) updateLibrary().found else runUpdate(ids, publish = false).found
+    suspend fun checkUpdates(
+        ids: List<String>? = null,
+        via: String? = com.mangamanhwa.app.data.update.PublicationLog.VIA_MANUAL,
+    ): List<NewChapters> =
+        if (ids == null) updateLibrary(via).found else runUpdate(ids, publish = false, via = via).found
 
     /**
      * Busca capítulos nuevos en toda la biblioteca. Si ya hay una búsqueda en marcha (la de Inicio, la
      * del aviso en segundo plano o un deslizamiento anterior), se espera a esa en vez de repetir las
      * mismas peticiones.
      */
-    suspend fun updateLibrary(): UpdateResult {
+    suspend fun updateLibrary(via: String? = com.mangamanhwa.app.data.update.PublicationLog.VIA_MANUAL): UpdateResult {
         val job = synchronized(this) {
             fullUpdate?.takeIf { it.isActive }
-                ?: updateScope.async { runUpdate(null, publish = true) }.also { fullUpdate = it }
+                ?: updateScope.async { runUpdate(null, publish = true, via = via) }.also { fullUpdate = it }
         }
         return job.await()
     }
@@ -1011,7 +1030,11 @@ class MangaRepository(
         updateWorkers?.cancel()
     }
 
-    private suspend fun runUpdate(ids: List<String>?, publish: Boolean): UpdateResult = coroutineScope {
+    /**
+     * [via]: quién revisa (los capítulos nuevos se apuntan en [publications] para avisar); null = no es una
+     * revisión de novedades (p. ej. tras cambiar de fuente: lo que tenga de más la nueva no es "nuevo").
+     */
+    private suspend fun runUpdate(ids: List<String>?, publish: Boolean, via: String? = null): UpdateResult = coroutineScope {
         // Las obras sin fuente no tienen capítulos que revisar.
         val entries = db.libraryDao().getAll().filter { (ids == null || it.mangaId in ids) && it.sourceId != null }
         // Sin conexión no se pregunta a nadie: cada obra quedaría como "error de consulta" sin serlo.
@@ -1035,7 +1058,7 @@ class MangaRepository(
                             if (index > 0) kotlinx.coroutines.delay(LibraryUpdate.SPACING_MS)
                             // Aparte, para que una petición que no atiende la cancelación (bloqueada en la red)
                             // no retenga la búsqueda: pasado el tiempo se abandona y se sigue con la siguiente.
-                            val check = updateScope.async { checkEntry(entry) }
+                            val check = updateScope.async { checkEntry(entry, via) }
                             val outcome = try {
                                 kotlinx.coroutines.withTimeoutOrNull(LibraryUpdate.perWorkMs) { check.await() }
                             } finally {
@@ -1064,6 +1087,7 @@ class MangaRepository(
             _updateProgress.value = null
         }
         if (ids == null) chapterCache.clear()
+        if (via != null) runCatching { onPublications?.invoke() }
         UpdateResult(
             found = found.toList(),
             total = entries.size,
@@ -1078,7 +1102,7 @@ class MangaRepository(
     private class EntryOutcome(val ok: Boolean, val newChapters: NewChapters? = null)
 
     /** Revisa una obra de la biblioteca en su fuente activa y guarda lo averiguado. */
-    private suspend fun checkEntry(entry: LibraryEntity): EntryOutcome {
+    private suspend fun checkEntry(entry: LibraryEntity, via: String? = null): EntryOutcome {
         val source = entry.sourceId ?: return EntryOutcome(ok = true)
         val now = java.time.Instant.now()
         val zone = java.time.ZoneId.systemDefault()
@@ -1121,6 +1145,10 @@ class MangaRepository(
                 updatedAt = if (newCount > current.newCount) System.currentTimeMillis() else current.updatedAt,
             ),
         )
+        // Se apunta para avisar (una vez por capítulo de la historia, venga de donde venga la detección).
+        if (via != null && previousLatest != null) {
+            runCatching { publications.record(entry.mangaId, current.title, chapters, previousLatest, via) }
+        }
         val isNew = latest != null && previousLatest != null && latest > previousLatest && newCount > 0
         return EntryOutcome(ok = true, newChapters = if (isNew) NewChapters(entry.mangaId, entry.title, newCount) else null)
     }
