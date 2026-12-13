@@ -42,7 +42,6 @@ data class ReaderState(
     /** Posición dentro de [startPage] (milésimas de su alto; lectura vertical). */
     val startOffset: Int = 0,
     val currentPage: Int = 0,
-    val currentOffset: Int = 0,
     /** Modo elegido (puede ser AUTO) y modo efectivo ya resuelto. */
     val selectedMode: ReaderMode = ReaderMode.AUTO,
     val mode: ReaderMode = ReaderMode.PAGED_RTL,
@@ -297,6 +296,7 @@ class ReaderViewModel(
                 val offset = if (start == resumeAt.page) resumeAt.offset.coerceIn(0, 999) else 0
                 alreadyRead = progress?.completed == true
                 tracker = ChapterReadTracker(pages.size)
+                offsetNow = offset
                 remember(chapter.id, start, offset)
                 // Se guarda antes de mostrarlo: así no puede pisar una página que se pase justo después.
                 // Abrir un capítulo nunca lo da por leído, aunque se abra en su última página. Antes, lo
@@ -315,7 +315,6 @@ class ReaderViewModel(
                         startPage = start,
                         startOffset = offset,
                         currentPage = start,
-                        currentOffset = offset,
                         selectedMode = selected,
                         mode = resolve(selected),
                         previous = Chapters.previous(chapters, chapter),
@@ -599,9 +598,12 @@ class ReaderViewModel(
         val inPage = offset.coerceIn(0, 999)
         val end = endVisible ?: (clamped >= s.pages.lastIndex)
         val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null)
-        if (clamped == s.currentPage && inPage == s.currentOffset && arrival == null) return
+        if (clamped == s.currentPage && inPage == offsetNow && arrival == null) return
         val pageChanged = clamped != s.currentPage
-        _state.update { it.copy(currentPage = clamped, currentOffset = inPage) }
+        // La posición dentro de la página cambia casi en cada fotograma al desplazar una tira larga: no va
+        // en el estado de la pantalla (repintaría todo el lector en cada paso, Anexo I §3), solo aquí.
+        offsetNow = inPage
+        if (pageChanged) _state.update { it.copy(currentPage = clamped) }
         remember(chapter.id, clamped, inPage)
         if (pageChanged) markActive()
         val total = s.pages.size
@@ -634,7 +636,7 @@ class ReaderViewModel(
         val chapter = s.chapter ?: return
         if (s.pages.isEmpty() || s.currentPage < s.pages.lastIndex) return
         val arrival = tracker?.onPastEnd() ?: return
-        reachEnd(chapter, s.pages.lastIndex, s.currentOffset, s.pages.size, arrival)
+        reachEnd(chapter, s.pages.lastIndex, offsetNow, s.pages.size, arrival)
     }
 
     /** Páginas del capítulo abierto que no cargaron (y siguen sin cargar). */
@@ -711,7 +713,7 @@ class ReaderViewModel(
         alreadyRead = true
         val m = manga
         readLog.add("Marcado a mano ${ReadLog.short(chapter.id)}")
-        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, s.currentOffset) }
+        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, offsetNow) }
     }
 
     fun dismissOffer() = _state.update { it.copy(endOffer = null) }
@@ -728,6 +730,9 @@ class ReaderViewModel(
     }
 
     private var pendingSave: (suspend () -> Unit)? = null
+
+    /** Posición dentro de la página actual (milésimas de su alto; lectura vertical). */
+    private var offsetNow = 0
     private var saveJob: Job? = null
 
     /** Guarda ya la página pendiente (al salir, pausar o cambiar de capítulo). */
@@ -739,6 +744,20 @@ class ReaderViewModel(
 
     /** Estado de los guardados del progreso (para el diagnóstico). */
     fun progressDiagnosis(): String = buildString {
+        val s = _state.value
+        appendLine("Lector:")
+        appendLine("· Shiori ${com.mangamanhwa.app.BuildConfig.VERSION_NAME}")
+        appendLine("· Modo de lectura: ${s.mode.label}" + if (s.selectedMode == ReaderMode.AUTO) " (automático)" else "")
+        s.chapter?.let { appendLine("· Capítulo actual: ${it.displayName} (página ${s.currentPage + 1} de ${s.pages.size})") }
+        val failed = failedPages()
+        appendLine("· Páginas que no cargaron: $failed")
+        val p = prefetchOptions
+        appendLine(
+            "· Precarga: " + if (p == null) "sin datos" else
+                "${p.chapters} capítulos, ${if (p.wifiOnly) "solo Wi-Fi" else "también datos móviles"}, caché ${p.cacheMb} MB" +
+                    "; ahora ${if (prefetchAllowedNow()) "permitida" else "en pausa por la red"}, ${prefetched.listCount} listas en memoria",
+        )
+        appendLine("· Descarga en marcha: ${if (com.mangamanhwa.app.data.ReaderPriority.downloading) "sí" else "no"}; veces que cedió el paso al lector: ${com.mangamanhwa.app.data.ReaderPriority.yields}")
         appendLine("Progreso:")
         appendLine("· Criterio de leído: ${completionMode.label}")
         val t = tracker
@@ -797,7 +816,7 @@ class ReaderViewModel(
         // Otro modo, otro orden de lectura: lo que se precargaba se vuelve a pedir desde aquí.
         _state.value.chapter?.let { if (mode != _state.value.selectedMode) startPrefetch(it) }
         _state.update {
-            it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = it.currentOffset)
+            it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = offsetNow)
         }
         viewModelScope.launch {
             val workId = repository.works.ensure(manga?.id ?: mangaId, manga?.title.orEmpty())

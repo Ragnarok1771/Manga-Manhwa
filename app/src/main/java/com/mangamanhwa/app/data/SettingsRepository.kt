@@ -105,7 +105,7 @@ data class MalOptions(
 enum class CompletionMode(val label: String, val description: String) {
     AUTO(
         "Automático",
-        "Al llegar al final leyendo, sea a la velocidad que sea. Si saltas al final de golpe, no se marca solo: el lector ofrece marcarlo.",
+        "Al llegar al final leyendo, o al pulsar «Siguiente» después de verlo, sea a la velocidad que sea. Si saltas al final de golpe, no se marca solo: el lector ofrece marcarlo.",
     ),
     CONFIRM(
         "Preguntar si salto al final",

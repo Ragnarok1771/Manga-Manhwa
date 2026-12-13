@@ -88,7 +88,17 @@ object PageLayout {
     }
 
     /** El hueco que ocupa la página (ancho / alto) aunque no esté cargada. */
-    fun ratioFor(info: PageInfo?): Float = info?.ratio?.takeIf { it > 0f } ?: DEFAULT_RATIO
+    fun ratioFor(info: PageInfo?, fallback: Float = DEFAULT_RATIO): Float = info?.ratio?.takeIf { it > 0f } ?: fallback
+
+    /**
+     * Proporción típica de las páginas ya cargadas del capítulo (la mediana): se reserva para las que aún
+     * no se conocen, en vez de una página de manga genérica. En un manhwa casi todas las páginas miden lo
+     * mismo, así que al cargarse apenas cambia el alto y la lista no se recoloca (Anexo I §4).
+     */
+    fun typicalRatio(known: Collection<PageInfo>): Float {
+        val ratios = known.map { it.ratio }.filter { it > 0f }.sorted()
+        return if (ratios.isEmpty()) DEFAULT_RATIO else ratios[ratios.size / 2]
+    }
 
     /**
      * Texto del diagnóstico de calidad de una página, sin datos sensibles (solo la web de la fuente, no
@@ -149,20 +159,29 @@ fun VerticalPage(
     info: PageInfo?,
     onInfo: (PageInfo) -> Unit,
     retry: PageRetry? = null,
+    fallbackRatio: Float = PageLayout.DEFAULT_RATIO,
     onFailed: (Throwable?) -> Unit = {},
     onLoaded: () -> Unit = {},
     onRetry: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val token = retry?.token ?: 0
+    val metrics = LocalReaderMetrics.current
     val load by produceState<PageLoad>(PageLoad.Loading, url, token, widthPx) {
+        // Una página que se ve tiene prioridad: mientras carga, la precarga y las descargas esperan
+        // (Anexo I §9). Se mide cuánto tarda en estar lista para el diagnóstico de fluidez.
+        val started = System.currentTimeMillis()
+        com.mangamanhwa.app.data.ReaderPriority.visibleLoadStarted()
         value = try {
             loadPage(context, url, widthPx, fresh = token > 0)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             PageLoad.Failed(e)
+        } finally {
+            com.mangamanhwa.app.data.ReaderPriority.visibleLoadFinished()
         }
+        (value as? PageLoad.Ready)?.let { metrics?.pageShown(System.currentTimeMillis() - started, it.info.origin) }
         when (val v = value) {
             is PageLoad.Ready -> { onInfo(v.info); onLoaded() }
             is PageLoad.Failed -> onFailed(v.error)
@@ -171,7 +190,7 @@ fun VerticalPage(
     }
     val ratio = when (val l = load) {
         is PageLoad.Ready -> l.info.ratio
-        else -> PageLayout.ratioFor(info)
+        else -> PageLayout.ratioFor(info, fallbackRatio)
     }
     when (val l = load) {
         is PageLoad.Ready -> Column(Modifier.fillMaxWidth().aspectRatio(ratio)) {
@@ -204,6 +223,9 @@ fun VerticalPage(
 class PageActions(val findAlternative: (Int) -> Unit = {}, val diagnose: (Int) -> Unit = {})
 
 val LocalPageActions = androidx.compose.runtime.staticCompositionLocalOf { PageActions() }
+
+/** Mediciones del lector abierto (null fuera del lector, p. ej. en las pruebas de una sola página). */
+val LocalReaderMetrics = androidx.compose.runtime.staticCompositionLocalOf<ReaderMetrics?> { null }
 
 internal const val PAGE_FIND_ALTERNATIVE_TAG = "page-find-alternative"
 internal const val PAGE_DIAGNOSE_TAG = "page-diagnose"
@@ -301,15 +323,19 @@ private suspend fun loadPage(context: android.content.Context, url: String, widt
         result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
         longPage(loader, result, url, widthPx, origin)?.let { return it }
     }
-    return withContext(Dispatchers.Default) { wholePage(result.image.toBitmap(), original, origin) }
+    val page = withContext(Dispatchers.Default) { wholePage(result.image.toBitmap(), original, origin) }
+    // Troceada, lo que se dibuja son copias: la imagen entera ya no hace falta en la memoria (ocupaba lo
+    // mismo otra vez y echaba de la caché las páginas normales, Anexo I §3).
+    if (page.slices.size > 1) result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
+    return page
 }
 
 private fun wholePage(bitmap: Bitmap, original: Pair<Int, Int>?, origin: String): PageLoad.Ready {
     val cuts = PageLayout.slices(bitmap.height)
     val slices = if (cuts.size == 1) {
-        listOf(bitmap.asImageBitmap())
+        listOf(bitmap.also { it.prepareToDraw() }.asImageBitmap())
     } else {
-        cuts.map { (top, h) -> Bitmap.createBitmap(bitmap, 0, top, bitmap.width, h).asImageBitmap() }
+        cuts.map { (top, h) -> Bitmap.createBitmap(bitmap, 0, top, bitmap.width, h).also { it.prepareToDraw() }.asImageBitmap() }
     }
     return PageLoad.Ready(
         slices,
@@ -335,7 +361,7 @@ private suspend fun longPage(loader: coil3.ImageLoader, result: SuccessResult?, 
             val plan = LongImage.plan(opts.outWidth, opts.outHeight, widthPx)
             val strips = LongImage.decode(path, plan) { scope.isActive } ?: return@withPageFile null
             PageLoad.Ready(
-                strips.map { it.asImageBitmap() },
+                strips.map { it.prepareToDraw(); it.asImageBitmap() },
                 PageInfo(
                     loadedWidth = plan.outWidth,
                     loadedHeight = strips.sumOf { it.height },

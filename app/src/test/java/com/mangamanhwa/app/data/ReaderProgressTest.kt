@@ -360,4 +360,29 @@ class ReaderProgressTest {
         )
         assertEquals(listOf("e2"), state.endedUnmarked().map { it.id })
     }
+
+    /**
+     * Anexo I §3: desplazarse dentro de una página larga no cambia el estado de la pantalla (antes se
+     * repintaba todo el lector a cada paso de 1 %), pero la posición se sigue guardando y se conserva al
+     * cambiar de modo de lectura.
+     */
+    @Test fun scrollingInsideAPageDoesNotRecomposeTheReaderButIsSaved() {
+        val r = reader("c1")
+        r.awaitChapter("c1")
+        r.onPageChanged(1, 0, lastVisible = 1, endVisible = false, userDriven = true)
+        val before = r.state.value
+        for (offset in 10..600 step 10) r.onPageChanged(1, offset, lastVisible = 1, endVisible = false, userDriven = true)
+        assertTrue("el estado no debe cambiar al desplazarse dentro de la página", before === r.state.value)
+        // El guardado espera a que se deje de mover (el reloj del hilo principal no corre solo en la prueba).
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        waitFor("posición guardada") { runBlocking { repository.progress("c1") }?.pageOffset == 600 }
+        r.setMode(com.mangamanhwa.app.data.ReaderMode.VERTICAL)
+        assertEquals(1, r.state.value.startPage)
+        assertEquals(600, r.state.value.startOffset)
+        val text = r.progressDiagnosis()
+        assertTrue(text, text.contains("Shiori "))
+        assertTrue(text, text.contains("Modo de lectura: Scroll vertical"))
+        assertTrue(text, text.contains("Páginas que no cargaron: 0"))
+        assertTrue(text, text.contains("Precarga:"))
+    }
 }

@@ -283,18 +283,26 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         dao.setState(row.chapterId, DownloadState.RUNNING.name, 0, urls.size, null)
         val target = fileFor(row)
         val partial = File(target.parentFile, target.name + ".part")
-        withContext(Dispatchers.IO) {
-            target.parentFile?.mkdirs()
-            ZipOutputStream(partial.outputStream().buffered()).use { zip ->
-                urls.forEachIndexed { index, url ->
-                    if (isStopped() || dao.get(row.chapterId) == null) return@withContext
-                    val bytes = fetchWithRetry(url)
-                    zip.putNextEntry(ZipEntry("%04d.%s".format(index + 1, extensionOf(bytes))))
-                    zip.write(bytes)
-                    zip.closeEntry()
-                    dao.setState(row.chapterId, DownloadState.RUNNING.name, index + 1, urls.size, null)
+        com.mangamanhwa.app.data.ReaderPriority.downloading = true
+        try {
+            withContext(Dispatchers.IO) {
+                target.parentFile?.mkdirs()
+                ZipOutputStream(partial.outputStream().buffered()).use { zip ->
+                    urls.forEachIndexed { index, url ->
+                        if (isStopped() || dao.get(row.chapterId) == null) return@withContext
+                        // Si el lector está cargando una página que se ve, la descarga le cede el paso un
+                        // momento (Anexo I §9): no se detiene, solo espera a que termine esa página.
+                        com.mangamanhwa.app.data.ReaderPriority.awaitReader()
+                        val bytes = fetchWithRetry(url)
+                        zip.putNextEntry(ZipEntry("%04d.%s".format(index + 1, extensionOf(bytes))))
+                        zip.write(bytes)
+                        zip.closeEntry()
+                        dao.setState(row.chapterId, DownloadState.RUNNING.name, index + 1, urls.size, null)
+                    }
                 }
             }
+        } finally {
+            com.mangamanhwa.app.data.ReaderPriority.downloading = false
         }
         // Cancelada (borrada) o detenida a medias: no queda nada a medio guardar.
         if (isStopped() || dao.get(row.chapterId) == null) {

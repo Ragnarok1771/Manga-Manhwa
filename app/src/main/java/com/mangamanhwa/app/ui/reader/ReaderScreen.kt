@@ -130,6 +130,7 @@ fun ReaderScreen(
                 base + "\n\n" + viewModel.metrics.describe(
                     loader.diskCache?.size, loader.diskCache?.maxSize,
                     runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
+                    now = runtimeSnapshot(loader, LocalContext.current),
                 ) + "\n\n" + viewModel.progressDiagnosis()
             }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -166,6 +167,7 @@ fun ReaderScreen(
     // cancelarla: antes se quedaban en cola al cambiar de capítulo o saltar páginas y competían con la
     // página que se estaba leyendo (la lentitud que iba creciendo, auditoría v1.0.62 §4).
     val context = LocalContext.current
+    FrameMonitor(viewModel.metrics)
     val requests = remember(chapterId) { HashMap<Int, coil3.request.Disposable>() }
     DisposableEffect(chapterId) {
         onDispose {
@@ -190,6 +192,7 @@ fun ReaderScreen(
                         ImageRequest.Builder(context)
                             .data(state.pages[index])
                             .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                            .decoderFactory(DiskOnlyDecoder)
                             .build(),
                     )
                 }
@@ -226,17 +229,24 @@ fun ReaderScreen(
                     viewModel.prefetched.release(url)
                     return@LaunchedEffect
                 }
+                // Lo que se ve va antes (Anexo I §9): si una página visible se está cargando, se espera a
+                // que termine (como mucho unos segundos) y luego se sigue.
+                com.mangamanhwa.app.data.ReaderPriority.awaitReader()
                 val started = System.currentTimeMillis()
+                com.mangamanhwa.app.data.ReaderPriority.prefetching = true
                 val result = try {
                     loader.execute(
                         ImageRequest.Builder(context)
                             .data(url)
                             .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                            .decoderFactory(DiskOnlyDecoder)
                             .build(),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     viewModel.prefetched.release(url) // A medias: se podrá pedir otra vez.
                     throw e
+                } finally {
+                    com.mangamanhwa.app.data.ReaderPriority.prefetching = false
                 }
                 if (result is coil3.request.SuccessResult) {
                     viewModel.metrics.prefetchedPage()
@@ -275,7 +285,10 @@ fun ReaderScreen(
                         diagnose = { index -> diagnosePage = index; diagnose = true },
                     )
                 }
-                androidx.compose.runtime.CompositionLocalProvider(LocalPageActions provides pageActions) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalPageActions provides pageActions,
+                    LocalReaderMetrics provides viewModel.metrics,
+                ) {
                 when (state.mode) {
                     ReaderMode.VERTICAL -> VerticalReader(
                         state = state,
@@ -529,6 +542,8 @@ private fun VerticalReader(
         }
     }
 
+    val typicalRatio by remember { androidx.compose.runtime.derivedStateOf { PageLayout.typicalRatio(pageInfo.values) } }
+
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -544,6 +559,7 @@ private fun VerticalReader(
                 info = pageInfo[url],
                 onInfo = { pageInfo[url] = it },
                 retry = pageRetry[index],
+                fallbackRatio = typicalRatio,
                 onFailed = { onPageFailed(index, it) },
                 onLoaded = { onPageLoaded(index) },
                 onRetry = { onRetryPage(index) },
@@ -866,3 +882,71 @@ private suspend fun inDiskCache(loader: coil3.ImageLoader, url: String): Boolean
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching { loader.diskCache?.openSnapshot(url)?.use { true } == true }.getOrDefault(false)
     }
+
+/** Memoria y recolector de basura ahora (para el diagnóstico de fluidez). */
+private fun runtimeSnapshot(loader: coil3.ImageLoader?, context: android.content.Context): ReaderMetrics.RuntimeSnapshot {
+    fun stat(name: String) = runCatching { android.os.Debug.getRuntimeStat(name)?.toLongOrNull() }.getOrNull()
+    return ReaderMetrics.RuntimeSnapshot(
+        nativeBytes = android.os.Debug.getNativeHeapAllocatedSize(),
+        gcCount = stat("art.gc.gc-count"),
+        gcBlockingCount = stat("art.gc.blocking-gc-count"),
+        gcTimeMs = stat("art.gc.gc-time"),
+        imageMemoryBytes = loader?.memoryCache?.size,
+        imageMemoryMaxBytes = loader?.memoryCache?.maxSize,
+        thermal = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
+        } else {
+            null
+        },
+    )
+}
+
+/**
+ * Mide cada fotograma que se dibuja mientras el lector está abierto (FrameMetrics de Android, en un hilo
+ * aparte para no cargar el de la pantalla) y apunta qué otro trabajo había a la vez (Anexo I §3-4).
+ */
+@Composable
+private fun FrameMonitor(metrics: ReaderMetrics) {
+    val context = LocalContext.current
+    val loader = remember(context) { SingletonImageLoader.get(context) }
+    LaunchedEffect(Unit) { metrics.markStart(runtimeSnapshot(loader, context)) }
+    // Temperatura: en sesiones largas el móvil puede calentarse y bajar el rendimiento (Anexo I §2).
+    DisposableEffect(context) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return@DisposableEffect onDispose { }
+        val power = context.getSystemService(android.os.PowerManager::class.java) ?: return@DisposableEffect onDispose { }
+        val listener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
+            if (status > (metrics.thermalMax ?: -1)) metrics.thermalMax = status
+        }
+        val added = runCatching { power.addThermalStatusListener(listener) }.isSuccess
+        onDispose { if (added) runCatching { power.removeThermalStatusListener(listener) } }
+    }
+    DisposableEffect(context) {
+        var activity: android.content.Context? = context
+        while (activity is android.content.ContextWrapper && activity !is android.app.Activity) activity = activity.baseContext
+        val window = (activity as? android.app.Activity)?.window ?: return@DisposableEffect onDispose { }
+        val thread = android.os.HandlerThread("shiori-frames").apply { start() }
+        val frames = metrics.frames
+        runCatching { window.decorView.display?.refreshRate }.getOrNull()?.takeIf { it >= 30f }?.let { frames.budgetMs = 1000.0 / it }
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, m, _ ->
+            if (m.getMetric(android.view.FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
+            // Desde Android 12 cada fotograma trae su plazo real (la pantalla puede cambiar de 60 a 120 Hz).
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val deadline = m.getMetric(android.view.FrameMetrics.DEADLINE)
+                if (deadline > 0) frames.budgetMs = deadline / 1_000_000.0
+            }
+            frames.add(
+                m.getMetric(android.view.FrameMetrics.TOTAL_DURATION) / 1_000_000.0,
+                FrameStats.Context(
+                    visibleLoading = com.mangamanhwa.app.data.ReaderPriority.visibleLoads > 0,
+                    prefetching = com.mangamanhwa.app.data.ReaderPriority.prefetching,
+                    downloading = com.mangamanhwa.app.data.ReaderPriority.downloading,
+                ),
+            )
+        }
+        val attached = runCatching { window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(thread.looper)) }.isSuccess
+        onDispose {
+            if (attached) runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            thread.quitSafely()
+        }
+    }
+}

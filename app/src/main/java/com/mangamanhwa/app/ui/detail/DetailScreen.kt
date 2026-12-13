@@ -113,7 +113,7 @@ fun DetailScreen(
 
     /** Lleva la lista al capítulo por el que se va (sin abrirlo), centrado y resaltado un momento. */
     // «Ahora no» en la corrección de capítulos sin marcar (vuelve a salir si aparecen más).
-    var endedDismissed by remember { mutableStateOf(-1) }
+    var endedDismissed by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
 
     fun locateCurrent() {
         val visible = state.visibleChapters

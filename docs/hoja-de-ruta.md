@@ -2,8 +2,8 @@
 
 Estado de las auditorías y de cada corrección: `docs/auditoria-v1.0.37.md` (primera),
 `docs/auditoria-v1.0.51.md` (segunda) y `docs/auditoria-v1.0.62.md` (tercera, con la revisión de la v1.0.74). El documento maestro está en `docs/documento-maestro.md`. Aquí, lo aprobado para fases posteriores. **Nada de esto se
-implementa hasta que lo autorice el usuario.** Este documento no sustituye al documento maestro, que
-aún no se ha empezado.
+implementa hasta que lo autorice el usuario.** Este documento no sustituye al documento maestro
+(empezado con la aprobación de la v1.0.80).
 
 ## Siguiente paso
 
@@ -37,6 +37,11 @@ aún no se ha empezado.
 7. **Documento maestro empezado** (`docs/documento-maestro.md`): bloques M1 a M11 y auditoría final.
    Solo está autorizado **M1 (descargas automáticas por obra)**; se hará cuando haya uso disponible, y
    el trabajo se detiene al terminarlo. No se empieza M2 sin aprobación.
+8. **Inicio del documento maestro autorizado** (13-12-2026), en este orden: **fase previa a M1**
+   (Anexo I: tirones del lector y capítulos que no quedaban leídos; ver `docs/fase-previa-m1.md`),
+   **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario, publicaciones y avisos; requisitos en
+   `docs/documento-maestro.md`). Cada uno con su compilación. Al terminar M1.1 se detiene el trabajo; no
+   se empieza M2 sin aprobación.
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
@@ -164,6 +169,13 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 - Páginas enormes (más de ancho de pantalla × 16 384 píxeles) se siguen reduciendo, mucho menos desde la
   v1.0.60 (se decodifican por partes); el diagnóstico de calidad lo indica. En el modo de páginas (no
   vertical) se cargan como antes.
+- **Tirones intermitentes al desplazar un manhwa** (Anexo I): causas encontradas y corregidas en la fase
+  previa a M1 (repintado del lector en cada fotograma, precarga que decodificaba y tiraba las imágenes,
+  páginas altas duplicadas en memoria, alto provisional, competencia con descargas). **Sin medir en el
+  móvil**: sigue abierto hasta que se compruebe; si persiste, el diagnóstico del lector ya mide la
+  fluidez en el teléfono y pasa a M2. Detalle en `docs/fase-previa-m1.md`.
+- Capítulos que no quedaban leídos al terminarlos (Anexo I): corregido en la fase previa a M1,
+  pendiente de comprobar en el móvil.
 - Carga lenta de algunos capítulos: la lentitud creciente entre capítulos se corrigió en la v1.0.62+
   (peticiones sin cancelar); si sigue lenta una fuente concreta, el diagnóstico del lector da las cifras.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).

@@ -108,6 +108,58 @@ class ReaderMetrics {
         private set
     @Volatile var pending: Int = 0
 
+    /** Fluidez de los fotogramas (Anexo I §3-4). */
+    val frames = FrameStats()
+
+    /** Capítulos abiertos desde que se entró al lector (para relacionar los tirones con sesiones largas). */
+    @Volatile var chaptersOpened: Int = 0
+        private set
+    private val startedAt = System.currentTimeMillis()
+    private val shown = ArrayList<Long>()
+    @Volatile private var atStart: RuntimeSnapshot? = null
+
+    /** Memoria y recolector de basura en un momento (los da Android; aquí solo se comparan). */
+    data class RuntimeSnapshot(
+        val nativeBytes: Long,
+        val gcCount: Long?,
+        val gcBlockingCount: Long?,
+        val gcTimeMs: Long?,
+        val imageMemoryBytes: Long? = null,
+        val imageMemoryMaxBytes: Long? = null,
+        /** Estado térmico de Android (PowerManager.THERMAL_STATUS_*), desde Android 10. */
+        val thermal: Int? = null,
+    )
+
+    /** Lo que había al entrar al lector: así se ve cuánto cambia en la sesión. Solo la primera vez. */
+    fun markStart(snapshot: RuntimeSnapshot) {
+        if (atStart == null) atStart = snapshot
+    }
+
+    private val origins = LinkedHashMap<String, Int>()
+
+    /** Estado térmico más alto visto en la sesión (0 = normal; el de Android, desde la versión 10). */
+    @Volatile var thermalMax: Int? = null
+
+    /**
+     * Una página visible terminó de cargarse (desde que empezó a pedirse hasta tenerla lista) y de dónde
+     * llegó (memoria, disco o red): así se ve si la caché se aprovecha.
+     */
+    @Synchronized fun pageShown(ms: Long, origin: String? = null) {
+        shown += ms
+        if (shown.size > 200) shown.removeAt(0)
+        origin?.let { origins[it.substringBefore(" (")] = (origins[it.substringBefore(" (")] ?: 0) + 1 }
+    }
+
+    @Synchronized private fun originSummary(): String? =
+        origins.takeIf { it.isNotEmpty() }?.entries?.joinToString(" · ") { "${it.key} ${it.value}" }
+
+    @Synchronized private fun shownSummary(): String? {
+        if (shown.isEmpty()) return null
+        val sorted = shown.sorted()
+        val p95 = sorted[(kotlin.math.ceil(0.95 * sorted.size).toInt() - 1).coerceIn(0, sorted.lastIndex)]
+        return "${shown.size} (media ${shown.sum() / shown.size} ms, P95 $p95 ms)"
+    }
+
     fun pageList(ms: Long, fromPrefetch: Boolean) {
         pageListMs = ms
         pageListFromPrefetch = fromPrefetch
@@ -115,6 +167,7 @@ class ReaderMetrics {
 
     fun transition(ms: Long) {
         transitionMs = ms
+        chaptersOpened++
     }
 
     fun firstImage(ms: Long) {
@@ -137,7 +190,14 @@ class ReaderMetrics {
     @Synchronized fun averageLoadMs(): Long? = if (loads.isEmpty()) null else loads.sum() / loads.size
 
     /** Texto para el diagnóstico (en español, sin datos personales). */
-    fun describe(cacheBytes: Long?, cacheMaxBytes: Long?, usedMemory: Long, maxMemory: Long): String = buildString {
+    fun describe(
+        cacheBytes: Long?,
+        cacheMaxBytes: Long?,
+        usedMemory: Long,
+        maxMemory: Long,
+        now: RuntimeSnapshot? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String = buildString {
         fun ms(v: Long?) = v?.let { "$it ms" } ?: "sin medir"
         appendLine("Rendimiento del lector:")
         appendLine("· Lista de páginas: ${ms(pageListMs)}${if (pageListFromPrefetch) " (ya estaba precargada)" else ""}")
@@ -148,7 +208,53 @@ class ReaderMetrics {
         appendLine("· Precargado: $prefetchedLists listas de páginas, $prefetchedPages imágenes")
         if (cacheBytes != null && cacheMaxBytes != null) appendLine("· Caché temporal: ${mb(cacheBytes)} de ${mb(cacheMaxBytes)}")
         append("· Memoria: ${mb(usedMemory)} de ${mb(maxMemory)}")
+        shownSummary()?.let { append("\n· Páginas visibles cargadas: $it") }
+        originSummary()?.let { append("\n· Desde: $it") }
+        val minutes = (nowMs - startedAt) / 60_000
+        append("\n· Sesión: $minutes min, $chaptersOpened capítulos abiertos")
+        if (now != null) {
+            append("\n· Memoria nativa (imágenes): ${mb(now.nativeBytes)}")
+            if (now.imageMemoryBytes != null && now.imageMemoryMaxBytes != null) {
+                append("\n· Imágenes en memoria: ${mb(now.imageMemoryBytes)} de ${mb(now.imageMemoryMaxBytes)}")
+            }
+            val start = atStart
+            if (now.gcCount != null) {
+                val gc = now.gcCount - (start?.gcCount ?: 0)
+                val blocking = (now.gcBlockingCount ?: 0) - (start?.gcBlockingCount ?: 0)
+                val time = (now.gcTimeMs ?: 0) - (start?.gcTimeMs ?: 0)
+                append("\n· Recolector de basura en la sesión: $gc veces ($blocking bloqueantes), $time ms")
+            }
+            now.thermal?.let { append("\n· Temperatura del móvil: ${thermalLabel(it)}" + (thermalMax?.takeIf { m -> m > it }?.let { m -> " (llegó a ${thermalLabel(m)})" } ?: "")) }
+        }
+        append("\n\n")
+        append(frames.describe())
     }
 
     private fun mb(bytes: Long) = "${bytes / (1024 * 1024)} MB"
+
+    private fun thermalLabel(status: Int) = when (status) {
+        0 -> "normal"
+        1 -> "algo caliente"
+        2 -> "caliente (puede bajar el rendimiento)"
+        3 -> "muy caliente (baja el rendimiento)"
+        else -> "crítica"
+    }
+}
+
+/**
+ * Precarga «solo al disco» de verdad (Anexo I §3): Coil descarga la imagen y la guarda en la caché de
+ * disco, pero no la decodifica. Antes cada página precargada se decodificaba entera y se tiraba (la caché
+ * de memoria estaba desactivada): trabajo de CPU y memoria que competía con la página que se lee y
+ * llenaba la memoria de basura que el recolector tenía que limpiar mientras se desplazaba.
+ */
+object DiskOnlyDecoder : coil3.decode.Decoder.Factory {
+    private val placeholder = coil3.ColorImage()
+
+    override fun create(
+        result: coil3.fetch.SourceFetchResult,
+        options: coil3.request.Options,
+        imageLoader: coil3.ImageLoader,
+    ): coil3.decode.Decoder = object : coil3.decode.Decoder {
+        override suspend fun decode() = coil3.decode.DecodeResult(placeholder, isSampled = false)
+    }
 }

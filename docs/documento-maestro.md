@@ -3,21 +3,26 @@
 Empezado al aprobarse el cierre funcional de la etapa C (v1.0.80, revisión externa con 8,8/10). Ordena
 en bloques lo que queda por hacer. **Esta numeración organiza los bloques, pero no sustituye ni elimina
 los requisitos aprobados antes** (ver «Aprobado para fases posteriores» en `docs/hoja-de-ruta.md`).
-Cada bloque necesita la autorización del usuario: **solo M1 está autorizado**. No se empieza M2 ni los
-siguientes hasta recibir la aprobación.
+Cada bloque necesita la autorización del usuario. Con «SHIORI — Autorización de inicio de M1 y anexos
+complementarios» quedan autorizados, **en este orden**: la **fase previa a M1** (Anexo I: fluidez del
+lector e integridad del progreso), **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario,
+publicaciones y notificaciones). No se empieza M2 ni los siguientes hasta recibir la aprobación. Los
+requisitos no se reducen por los límites de uso; si algo queda pendiente o bloqueado, se documenta.
 
 ## Orden de los bloques
 
 | Bloque | Contenido | Estado |
 |---|---|---|
-| M1 | Descargas automáticas por obra | **Autorizado** (pendiente de empezar) |
+| Previa | Fluidez del lector e integridad del progreso (Anexo I) | **Autorizada** — ver `docs/fase-previa-m1.md` |
+| M1 | Descargas automáticas por obra | **Autorizado** (después de la fase previa) |
+| M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Autorizado** (después de M1) |
 | M2 | Lector avanzado | Sin autorizar |
 | M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
 | M4 | Colecciones manuales e inteligentes | Sin autorizar |
 | M5 | Inicio, Explorar y Descubrir | Sin autorizar |
 | M6 | AniList | Sin autorizar |
 | M7 | Estadísticas y objetivos | Sin autorizar |
-| M8 | Calendario y notificaciones avanzadas | Sin autorizar |
+| M8 | Calendario y notificaciones avanzadas (lo que no entra en M1.1) | Sin autorizar |
 | M9 | Personalización | Sin autorizar |
 | M10 | Bienvenida y centro de tutoriales | Sin autorizar (requisitos registrados abajo) |
 | M11 | Presentación pública en GitHub | Sin autorizar (requisitos registrados abajo) |
@@ -130,6 +135,87 @@ Con datos de prueba controlados y fuentes autorizadas; nunca pruebas masivas con
 15. Las descargas manuales se conservan.
 16. Borrado manual sin redescarga inmediata.
 17. Preferencias restauradas desde una copia.
+
+### Integración con la fase previa (Anexo I §9)
+
+Orden de prioridad del trabajo con imágenes: 1) lo que se ve en el lector; 2) las siguientes páginas
+del capítulo actual; 3) la precarga de capítulos siguientes; 4) las descargas automáticas en segundo
+plano. Las descargas ceden el paso al lector, pero no se detienen. La modalidad «Capítulos pendientes»
+depende de que los capítulos leídos queden registrados: si eso no estuviera resuelto, se documenta el
+bloqueo antes de aprobarla. No hay modalidades «Solo capítulos nuevos» ni «Próximos capítulos»
+(descartadas).
+
+## M1.1 — Calendario, publicaciones y notificaciones (autorizado, Anexo II)
+
+Problema de partida (56 obras en Biblioteca): en el Calendario salen obras ya finalizadas, terminadas de
+leer, abandonadas o en «Plan para leer»; algunas activas salen como «Sin día fijo»; algunas
+publicaciones avisan y otras no (una obra con el día bien puesto en el Calendario no avisó; otra avisó
+pero sigue «Sin día fijo»). Se investigan esos casos sin suponer la causa. **Sin excepciones por título**:
+la solución vale para todas las obras.
+
+- **Tres estados separados**: publicación original, lectura personal y disponibilidad de la traducción.
+- **Estado de publicación**: en publicación, finalizada, hiatus, entre temporadas, cancelada, pendiente
+  de publicación o desconocida. Prioridad a MyAnimeList con identidad confirmada; fuentes oficiales y
+  metadatos fiables; MangaDex complementario; arquitectura preparada para AniList (sin adelantar M6).
+  Un fin de temporada no es el fin de la obra; meses sin capítulos no prueban que haya terminado. Se
+  guarda la procedencia y la fecha de comprobación, y se puede corregir a mano.
+- **Por estado personal** (predeterminado): Leyendo, sí; En pausa, sí y configurable; Plan para leer,
+  no (ajuste para incluirlo, desactivado por defecto); Terminado y Abandonado, excluidos. Cambia al
+  cambiar el estado. Nunca se borran obras, historial, progreso, valoraciones, descargas ni
+  vinculaciones, ni se cambia MyAnimeList por excluir una obra del Calendario.
+- **Finalizadas**: sin seguimiento si la traducción está completa (cobertura narrativa, adaptación,
+  idioma, edición, capítulos partidos, extras, faltantes; no solo el número más alto). Con traducción
+  pendiente se sigue si el estado personal lo permite. Sin pruebas suficientes, se conserva la duda.
+- **Días de publicación**: los menos «Sin día fijo» posibles, con calendarios oficiales, fechas
+  anunciadas, metadatos fiables, historial original y en español, fechas de los proveedores y
+  configuración manual. Fuentes públicas y autorizadas, sin servidores de pago (comprobar condiciones y
+  fiabilidad antes de añadir una API). Se distingue fecha original confirmada, de traducción
+  confirmada, estimada, manual y desconocida. Nunca se inventan fechas.
+- **Patrones** (local): semanal, quincenal, mensual, varios días por semana o irregular; de 4 a 8
+  publicaciones fiables para uno semanal; una sola publicación no fija un día; fuera avisos, reseñas y
+  duplicados; fecha real ≠ primera detección (menos confianza si solo hay detección); las importaciones
+  masivas de capítulos antiguos no cuentan; zona horaria, medianoche y temporadas; se reevalúa.
+- **Manual en la ficha**: automático o manual, uno o varios días, frecuencia, fecha de referencia,
+  volver a automático; se muestra procedencia y confianza; lo manual manda sobre lo estimado pero no
+  prueba que haya salido nada; va en las copias.
+- **Calendario**: se distingue confirmada, estimada, disponible en español, pendiente, hiatus y
+  desconocida (sección aparte, sin días inventados); motivos de inclusión, exclusión o falta de día; una
+  fecha prevista no es un capítulo disponible; coherencia con Inicio y Biblioteca.
+- **Fuentes vinculadas**: primero la fuente activa; si no hay novedad, las alternativas compatibles ya
+  vinculadas (acotado: nunca cientos de extensiones por obra), con cachés, concurrencia, cancelación y
+  reintentos acotados; sin cambiar de proveedor en silencio (se dice cuál lo tiene); sin novelas ni
+  adaptaciones incompatibles; sin duplicados. Las descargas automáticas solo desde la fuente elegida.
+- **Frecuencia inteligente**: el día previsto cada 1, 3 o 6 horas (configurable); los demás días, la
+  habitual; hiatus, menos; finalizadas completas y excluidas, sin comprobaciones periódicas. Agrupado en
+  el sistema que ya existe (ningún trabajo por obra), respetando Android y los proveedores, sin prometer
+  horas exactas, con la actualización manual intacta.
+- **Avisos que no llegan**: revisar PublicationEvent, PublicationLog, PublicationNotifier y
+  LibraryUpdateWorker (detección, identidad, registro, estado anterior y personal, preferencias, permisos
+  y canales, tareas retrasadas, entrega, deduplicación, supresión, fecha real y detección, manual frente
+  a automática). Son independientes: detección, «Nuevo» hasta medianoche, notificación y descarga
+  automática. Una fecha prevista no avisa por sí sola; toda publicación real y elegible puede avisar;
+  abrir fichas o actualizar no pierde avisos pendientes; política clara si ya se está leyendo ese
+  capítulo (sin perder el evento ni la descarga); no se sustituyen avisos de otras obras.
+- **Diagnóstico por obra** (ficha o Calendario, copiable, sin credenciales): identidad, estados,
+  inclusión y motivo, día y frecuencia, procedencia y confianza, última y próxima comprobación, fuentes
+  consultadas y pendientes, último capítulo conocido y detectado, fecha real y detección, estado del
+  evento, de la notificación, motivo de supresión y descarga automática.
+- **Ajustes**: obras en pausa, Plan para leer (desactivado), fuentes alternativas, fechas estimadas,
+  frecuencia del día previsto y avisos; se conservan al cerrar, reiniciar y actualizar.
+- **Con M1**: excluir una obra del Calendario no borra descargas, no toca el progreso ni desactiva en
+  silencio una descarga automática (se mantienen las comprobaciones mínimas para ella); se reutiliza el
+  registro de publicaciones de la v1.0.80; sin peticiones duplicadas; la lectura va primero.
+- **Copias**: configuración, preferencias, correcciones de estado, programaciones manuales, historial
+  para los patrones y lo necesario para no repetir avisos; compatibles con las anteriores; restaurar no
+  provoca una avalancha de avisos; sin migraciones destructivas.
+- **30 pruebas de aceptación** (Anexo II §27), con datos controlados, separando simulaciones de pruebas
+  reales: finalizada con traducción completa e incompleta, activa, hiatus, fin de temporada, Terminado,
+  Abandonado, Plan para leer sin y con seguimiento, cambio de estado, patrón semanal, quincenal y
+  mensual, cambio de día, publicación aislada, avisos y reseñas fuera del patrón, importación masiva,
+  corrección manual, restauración, publicación prevista que no llega, original sin traducción, en la
+  fuente activa, en una alternativa, duplicada entre proveedores, actualización manual, automática,
+  aviso pendiente tras reiniciar, con descargas automáticas, con lectura larga, sin conexión, cambio de
+  día y de zona horaria.
 
 ## M10 — Bienvenida y centro de tutoriales (registrado, sin autorizar)
 
