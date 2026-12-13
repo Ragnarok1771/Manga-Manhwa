@@ -1212,6 +1212,21 @@ class MangaRepository(
         manga: Manga? = null,
         pageOffset: Int = 0,
         canComplete: Boolean = true,
+    ) = progressLock.withLock { saveProgressNow(chapter, page, totalPages, manga, pageOffset, canComplete) }
+
+    /**
+     * Un guardado del progreso cada vez (Anexo I §7): cada uno lee lo guardado y lo actualiza; si dos se
+     * cruzaran, el que no da por leído podría pisar al que sí (y el capítulo dejaría de constar leído).
+     */
+    private val progressLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun saveProgressNow(
+        chapter: Chapter,
+        page: Int,
+        totalPages: Int,
+        manga: Manga?,
+        pageOffset: Int,
+        canComplete: Boolean,
     ) {
         val previous = db.progressDao().get(chapter.id)
         val reachedEnd = canComplete && totalPages > 0 && page >= totalPages - 1
@@ -1274,7 +1289,10 @@ class MangaRepository(
     private suspend fun workFor(chapter: Chapter, manga: Manga? = null): String =
         works.ensure(chapter.mangaId, manga?.title.orEmpty(), manga?.coverUrl, manga?.originalLanguage)
 
-    suspend fun setChaptersRead(chapters: List<Chapter>, read: Boolean, notify: Boolean = true) {
+    suspend fun setChaptersRead(chapters: List<Chapter>, read: Boolean, notify: Boolean = true) =
+        progressLock.withLock { setChaptersReadNow(chapters, read, notify) }
+
+    private suspend fun setChaptersReadNow(chapters: List<Chapter>, read: Boolean, notify: Boolean) {
         val workIds = HashMap<String, String>()
         if (read) {
             for (ref in chapters.map { it.mangaId }.distinct()) workIds[ref] = workFor(chapters.first { it.mangaId == ref })

@@ -130,7 +130,7 @@ fun ReaderScreen(
                 base + "\n\n" + viewModel.metrics.describe(
                     loader.diskCache?.size, loader.diskCache?.maxSize,
                     runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
-                )
+                ) + "\n\n" + viewModel.progressDiagnosis()
             }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         androidx.compose.material3.AlertDialog(
@@ -286,7 +286,7 @@ fun ReaderScreen(
                         onRetryPage = viewModel::retryPage,
                         jumpRequest = jumpRequest,
                         onJumpHandled = { jumpRequest = null },
-                        onPageChanged = viewModel::onPageChanged,
+                        onPageChanged = { page, offset, last, end, user -> viewModel.onPageChanged(page, offset, last, end, user) },
                         onTap = { overlay = !overlay },
                     )
                     else -> PagedReader(
@@ -298,9 +298,9 @@ fun ReaderScreen(
                         rightToLeft = state.mode != ReaderMode.PAGED_LTR,
                         jumpRequest = jumpRequest,
                         onJumpHandled = { jumpRequest = null },
-                        onPageChanged = viewModel::onPageChanged,
+                        onPageChanged = { viewModel.onPageChanged(it) },
                         onToggleOverlay = { overlay = !overlay },
-                        onPastEnd = { overlay = true },
+                        onPastEnd = { viewModel.onPastEnd(); overlay = true },
                     )
                 }
                 }
@@ -327,6 +327,7 @@ fun ReaderScreen(
                 )
             } else {
                 EndOfferBanner(
+                    reason = offer.reason,
                     onMark = viewModel::markOfferedRead,
                     onDismiss = viewModel::dismissOffer,
                     // Por encima de la barra inferior cuando se ve.
@@ -354,7 +355,8 @@ fun ReaderScreen(
                         state = state,
                         atEnd = atEnd,
                         onSeek = { viewModel.onSeek(it); jumpRequest = it },
-                        onOpenChapter = viewModel::openChapter,
+                        onOpenChapter = { viewModel.openChapter(it) },
+                        onNext = viewModel::openNext,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -458,7 +460,7 @@ private fun VerticalReader(
     state: ReaderState,
     jumpRequest: Int?,
     onJumpHandled: () -> Unit,
-    onPageChanged: (Int, Int) -> Unit,
+    onPageChanged: (page: Int, offset: Int, lastVisible: Int, endVisible: Boolean, userDriven: Boolean) -> Unit,
     onTap: () -> Unit,
     pageInfo: MutableMap<String, PageInfo>,
     pageRetry: Map<Int, PageRetry>,
@@ -484,22 +486,47 @@ private fun VerticalReader(
         }
     }
 
+    // Solo cuenta como leer lo que mueve el usuario (arrastrar o deslizar), no lo que hace la app
+    // (restaurar la posición o un salto con la barra de páginas).
+    var dragged by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged = true
+        }
+    }
     LaunchedEffect(listState) {
         snapshotFlow {
-            val first = listState.firstVisibleItemIndex.coerceAtMost(state.pages.lastIndex)
-            val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
+            val lastIndex = state.pages.lastIndex
+            val info = listState.layoutInfo
+            val first = listState.firstVisibleItemIndex.coerceAtMost(lastIndex)
+            val size = info.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
             // Posición dentro de la página en pasos de 1 % (no hace falta más precisión).
             val offset = if (size > 0) (listState.firstVisibleItemScrollOffset * 100 / size).coerceIn(0, 99) * 10 else 0
-            // Si ya no se puede bajar más, se ha llegado al final del capítulo.
-            if (!listState.canScrollForward && listState.layoutInfo.totalItemsCount > 0) {
-                state.pages.lastIndex to (if (first == state.pages.lastIndex) offset else 0)
-            } else {
-                first to offset
-            }
-        }.distinctUntilChanged().collect { (page, offset) -> onPageChanged(page, offset) }
+            val pagesInView = info.visibleItemsInfo.filter { it.index <= lastIndex }
+            val lastVisible = pagesInView.maxOfOrNull { it.index } ?: first
+            // El final es ver el borde inferior de la última página ya cargada (o que no pudo cargar), no
+            // que la última sea la primera visible: con varias páginas cortas a la vista, o con una sola
+            // imagen muy larga, eso no pasa (Anexo I §5).
+            val lastItem = pagesInView.firstOrNull { it.index == lastIndex }
+            val lastSettled = state.pages.getOrNull(lastIndex)?.let { pageInfo[it] != null } == true ||
+                pageRetry[lastIndex]?.failure != null
+            val endVisible = lastItem != null && lastSettled &&
+                lastItem.offset + lastItem.size <= info.viewportEndOffset + END_TOLERANCE_PX
+            ReaderView(
+                page = if (endVisible) lastIndex else first,
+                offset = if (endVisible && first != lastIndex) 0 else offset,
+                lastVisible = lastVisible,
+                endVisible = endVisible,
+                userDriven = dragged,
+            )
+        }.distinctUntilChanged().collect { v -> onPageChanged(v.page, v.offset, v.lastVisible, v.endVisible, v.userDriven) }
     }
     LaunchedEffect(jumpRequest) {
-        jumpRequest?.let { listState.scrollToItem(it); onJumpHandled() }
+        jumpRequest?.let {
+            dragged = false
+            listState.scrollToItem(it)
+            onJumpHandled()
+        }
     }
 
     LazyColumn(
@@ -597,6 +624,7 @@ private fun BottomOverlay(
     atEnd: Boolean,
     onSeek: (Int) -> Unit,
     onOpenChapter: (String) -> Unit,
+    onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -626,7 +654,7 @@ private fun BottomOverlay(
                     )
                 }
                 if (next != null) {
-                    Button(onClick = { onOpenChapter(next.id) }) {
+                    Button(onClick = onNext) {
                         Text("Siguiente")
                         Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
                     }
@@ -643,7 +671,7 @@ private fun BottomOverlay(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(onClick = { state.next?.let { onOpenChapter(it.id) } }, enabled = state.next != null) {
+            OutlinedButton(onClick = onNext, enabled = state.next != null) {
                 Icon(Icons.Default.SkipNext, contentDescription = "Capítulo siguiente")
             }
         }
@@ -692,7 +720,7 @@ private const val PREFETCH_AHEAD = 6
 
 /** Aviso discreto al final de un capítulo que no se ha dado por leído solo. */
 @Composable
-internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier, reason: String? = null) {
     androidx.compose.material3.Surface(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
         tonalElevation = 6.dp,
@@ -700,7 +728,11 @@ internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier:
         modifier = modifier.padding(horizontal = 16.dp).testTag(END_OFFER_TAG),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
-            Text("¿Lo das por leído?", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            Text(
+                listOfNotNull(reason?.takeIf { it.contains("no carg") }, "¿Lo das por leído?").joinToString(" "),
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             TextButton(onClick = onMark) { Text("Marcar como leído") }
             androidx.compose.material3.IconButton(onClick = onDismiss) {
                 androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Close, contentDescription = "Cerrar")
@@ -710,6 +742,12 @@ internal fun EndOfferBanner(onMark: () -> Unit, onDismiss: () -> Unit, modifier:
 }
 
 internal const val END_OFFER_TAG = "end-offer"
+
+/** Margen (px) para dar por visto el borde inferior de la última página. */
+private const val END_TOLERANCE_PX = 8
+
+/** Lo que muestra la lista vertical en un momento dado (para el lector). */
+private data class ReaderView(val page: Int, val offset: Int, val lastVisible: Int, val endVisible: Boolean, val userDriven: Boolean)
 
 const val ALTERNATIVE_TAG = "reader-alternative"
 

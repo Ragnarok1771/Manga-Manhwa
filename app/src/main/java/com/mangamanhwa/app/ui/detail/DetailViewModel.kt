@@ -788,10 +788,28 @@ class DetailViewModel(
         viewModelScope.launch { manager.delete(ids) }
     }
 
+    /**
+     * Corrección voluntaria (Anexo I §7): capítulos de la historia que se leyeron hasta su última página
+     * pero no constan como leídos (p. ej. por el fallo de la v1.0.80 al pulsar «Siguiente»). Solo se
+     * marcan si el usuario lo pide; nunca se marcan otros capítulos.
+     */
+    fun markEndedChaptersRead() {
+        val targets = state.value.endedUnmarked()
+        if (targets.isEmpty()) return
+        viewModelScope.launch { repository.setChaptersRead(targets, true) }
+    }
+
     /** Marca como leídos este capítulo y todos los anteriores. */
     fun markPreviousRead(chapter: Chapter) {
         val number = chapter.numberValue ?: return
         val targets = state.value.chapters.filter { (it.numberValue ?: return@filter false) <= number }
         viewModelScope.launch { repository.setChaptersRead(targets, true) }
     }
+}
+
+/** Capítulos de la historia leídos hasta su última página que no constan como leídos. */
+fun DetailState.endedUnmarked(): List<Chapter> = chapters.filter { c ->
+    val p = progress[c.id] ?: return@filter false
+    !p.completed && p.totalPages > 0 && p.lastPage >= p.totalPages - 1 &&
+        !com.mangamanhwa.app.data.works.ChapterClassifier.isExcluded(c)
 }

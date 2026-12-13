@@ -112,6 +112,9 @@ fun DetailScreen(
     var highlighted by remember { mutableStateOf<String?>(null) }
 
     /** Lleva la lista al capítulo por el que se va (sin abrirlo), centrado y resaltado un momento. */
+    // «Ahora no» en la corrección de capítulos sin marcar (vuelve a salir si aparecen más).
+    var endedDismissed by remember { mutableStateOf(-1) }
+
     fun locateCurrent() {
         val visible = state.visibleChapters
         // Mientras se recarga la lista no se ven los capítulos (solo la rueda): no hay dónde ir aún.
@@ -272,6 +275,10 @@ fun DetailScreen(
                 item { Description(manga) }
                 state.identity?.let { identity ->
                     item { TechnicalInfo(identity, state.diagnosing, onDiagnose = viewModel::diagnose) }
+                }
+                val ended = state.endedUnmarked()
+                if (ended.isNotEmpty() && endedDismissed != ended.size) {
+                    item { EndedUnmarkedCard(ended.size, onMark = viewModel::markEndedChaptersRead, onLater = { endedDismissed = ended.size }) }
                 }
                 item {
                     ChaptersHeader(
@@ -673,6 +680,33 @@ internal fun ChaptersHeader(
 
 internal const val SORT_TAG = "chapters-sort"
 internal const val LOCATE_TAG = "chapters-locate"
+internal const val ENDED_UNMARKED_TAG = "ended-unmarked"
+
+/**
+ * Corrección voluntaria: [count] capítulos se leyeron hasta su última página pero no constan como
+ * leídos. Solo se marcan esos, y solo si el usuario lo pide.
+ */
+@Composable
+internal fun EndedUnmarkedCard(count: Int, onMark: () -> Unit, onLater: () -> Unit) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(ENDED_UNMARKED_TAG)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                if (count == 1) "Llegaste a la última página de 1 capítulo que no consta como leído."
+                else "Llegaste a la última página de $count capítulos que no constan como leídos.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "Solo se marcarán esos capítulos (ninguno más).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.TextButton(onClick = onLater) { Text("Ahora no") }
+                androidx.compose.material3.TextButton(onClick = onMark) { Text("Marcarlos como leídos") }
+            }
+        }
+    }
+}
 private const val HIGHLIGHT_MS = 2_500L
 
 @OptIn(ExperimentalFoundationApi::class)

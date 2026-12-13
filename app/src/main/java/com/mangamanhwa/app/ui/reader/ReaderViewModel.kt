@@ -186,8 +186,17 @@ class ReaderViewModel(
     /** El capítulo abierto ya estaba leído (relectura): no hace falta ofrecer marcarlo. */
     private var alreadyRead = false
 
-    /** Página a la que se pidió saltar con la barra de páginas (no es leer pasando páginas). */
-    private var seekTarget: Int? = null
+    /** Cómo se llega al final del capítulo abierto (leyendo o de un salto). Nuevo con cada capítulo. */
+    private var tracker: ChapterReadTracker? = null
+
+    /** Criterio de leído con el que se abrió el capítulo (se lee de Ajustes al abrirlo). */
+    private var completionMode = com.mangamanhwa.app.data.CompletionMode.AUTO
+
+    /** Guardados del progreso, en orden y aunque se cierre el lector (Anexo I §7). */
+    private val writer = ProgressWriter(timeScope)
+
+    /** Últimos cambios de capítulo y llegadas al final (para el diagnóstico; sin datos personales). */
+    val readLog = ReadLog()
 
     /** Posición a la que volver tras recrearse el lector (solo la primera vez que se abre). */
     private var restore: Position? = null
@@ -206,7 +215,20 @@ class ReaderViewModel(
         }
     }
 
-    fun openChapter(chapterId: String) {
+    /**
+     * «Siguiente capítulo». Si el capítulo actual se ha leído hasta su última página (sin saltos), queda
+     * leído antes de abrir el siguiente, sin preguntar (salvo en el modo manual o si faltan páginas).
+     */
+    fun openNext() {
+        val next = _state.value.next ?: return
+        openChapter(next.id, viaNext = true)
+    }
+
+    fun openChapter(chapterId: String, viaNext: Boolean = false) {
+        // Un segundo toque mientras se abre el mismo capítulo no hace nada (sin duplicar guardados).
+        if (chapterId == requestedChapterId && _state.value.loading && loadJob?.isActive == true) return
+        if (viaNext) completeBeforeLeaving()
+        val from = _state.value.chapter?.id
         requestedChapterId = chapterId
         saveJob?.cancel()
         flushProgress()
@@ -218,6 +240,7 @@ class ReaderViewModel(
         pageAltJob?.cancel()
         _state.update { it.copy(pageAlternative = null) }
         val openedAt = System.currentTimeMillis()
+        if (from != null && from != chapterId) readLog.add("Cambio de capítulo${if (viaNext) " (Siguiente)" else ""}: ${ReadLog.short(from)} → ${ReadLog.short(chapterId)}")
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, pages = emptyList(), alternatives = null, searchingAlternative = false) }
             pageInfo.clear()
@@ -254,6 +277,7 @@ class ReaderViewModel(
                 }
                 firstOpen = false
                 val userSettings = settings.current()
+                completionMode = userSettings.completion
                 val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
                 val listStart = System.currentTimeMillis()
                 // Una lista precargada solo si no se ha descargado entretanto (lo descargado va primero).
@@ -272,12 +296,17 @@ class ReaderViewModel(
                 val start = resumeAt.page.coerceIn(0, pages.lastIndex)
                 val offset = if (start == resumeAt.page) resumeAt.offset.coerceIn(0, 999) else 0
                 alreadyRead = progress?.completed == true
-                seekTarget = null
+                tracker = ChapterReadTracker(pages.size)
                 remember(chapter.id, start, offset)
                 // Se guarda antes de mostrarlo: así no puede pisar una página que se pase justo después.
-                // Abrir un capítulo nunca lo da por leído, aunque se abra en su última página.
-                val atEnd = start >= pages.lastIndex
-                repository.saveProgress(chapter, start, pages.size, manga, offset, canComplete = false)
+                // Abrir un capítulo nunca lo da por leído, aunque se abra en su última página. Antes, lo
+                // pendiente del capítulo anterior (p. ej. darlo por leído con «Siguiente») ya está escrito.
+                val openChapter = chapter
+                val openManga = manga
+                writer.submit("abrir ${ReadLog.short(chapter.id)}") {
+                    repository.saveProgress(openChapter, start, pages.size, openManga, offset, canComplete = false)
+                }
+                writer.awaitIdle()
                 _state.update {
                     it.copy(
                         chapter = chapter,
@@ -301,8 +330,10 @@ class ReaderViewModel(
                 firstImageSeen = false
                 metrics.transition(readyAt - openedAt)
                 startPrefetch(chapter)
-                // Abierto directamente en su última página (o de una sola página): no se marca solo.
-                if (atEnd) reachEnd(chapter, start, offset, pages.size, natural = false)
+                readLog.add("Abierto ${ReadLog.short(chapter.id)} en la página ${start + 1} de ${pages.size}${if (alreadyRead) " (ya leído)" else ""}")
+                // Lo que se ve al abrir: si ya es el final (lectura por páginas en la última), cuenta como
+                // un salto. En vertical lo informa la propia lista al colocarse.
+                if (_state.value.mode != ReaderMode.VERTICAL) onView(start, start >= pages.lastIndex, userDriven = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -549,73 +580,126 @@ class ReaderViewModel(
         return list
     }
 
-    /** La página [page] (y la posición [offset] dentro de ella, en milésimas) es la que se ve ahora. */
-    fun onPageChanged(page: Int, offset: Int = 0) {
+    /**
+     * La página [page] (y la posición [offset] dentro de ella, en milésimas) es la que se ve ahora.
+     * [lastVisible]: la última página visible; [endVisible]: se ve el final del capítulo (por defecto, en
+     * la lectura por páginas, estar en la última). [userDriven]: lo movió el usuario, no la app.
+     */
+    fun onPageChanged(
+        page: Int,
+        offset: Int = 0,
+        lastVisible: Int = page,
+        endVisible: Boolean? = null,
+        userDriven: Boolean = true,
+    ) {
         val s = _state.value
         val chapter = s.chapter ?: return
         if (s.pages.isEmpty()) return
         val clamped = page.coerceIn(0, s.pages.lastIndex)
         val inPage = offset.coerceIn(0, 999)
-        if (clamped == s.currentPage && inPage == s.currentOffset) return
+        val end = endVisible ?: (clamped >= s.pages.lastIndex)
+        val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null)
+        if (clamped == s.currentPage && inPage == s.currentOffset && arrival == null) return
         val pageChanged = clamped != s.currentPage
         _state.update { it.copy(currentPage = clamped, currentOffset = inPage) }
         remember(chapter.id, clamped, inPage)
         if (pageChanged) markActive()
         val total = s.pages.size
-        // Llegar a una página con la barra de páginas es un salto, no lectura.
-        val bySeek = seekTarget == clamped
-        if (pageChanged) seekTarget = null
         saveJob?.cancel()
-        if (clamped >= s.pages.lastIndex && pageChanged) {
+        if (arrival != null) {
             pendingSave = null
-            val natural = !bySeek && EndOfChapter.natural(from = s.currentPage, to = clamped, total = s.pages.size)
-            reachEnd(chapter, clamped, inPage, total, natural)
+            reachEnd(chapter, clamped, inPage, total, arrival)
             return
         }
-        if (pageChanged && s.endOffer != null) _state.update { it.copy(endOffer = null) }
+        if (pageChanged && !end && s.endOffer != null) _state.update { it.copy(endOffer = null) }
         // Al pasar páginas seguidas se guarda solo la última (antes se escribía en la base de datos
         // con cada página, lo que gastaba batería y almacenamiento sin necesidad).
-        pendingSave = { repository.saveProgress(chapter, clamped, total, manga, inPage, canComplete = false) }
+        val m = manga
+        pendingSave = { repository.saveProgress(chapter, clamped, total, m, inPage, canComplete = false) }
         saveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(SAVE_DELAY_MS)
             flushProgress()
         }
     }
 
+    /** Lo que se ve ahora, para saber cómo se llega al final. [continuous]: lectura vertical. */
+    private fun onView(lastVisible: Int, endVisible: Boolean, userDriven: Boolean, continuous: Boolean = false): ChapterReadTracker.Arrival? {
+        val t = tracker ?: return null
+        return t.onView(lastVisible, endVisible, userDriven, continuous)
+    }
+
+    /** Lectura por páginas: el gesto de pasar más allá de la última página (ya se ha terminado). */
+    fun onPastEnd() {
+        val s = _state.value
+        val chapter = s.chapter ?: return
+        if (s.pages.isEmpty() || s.currentPage < s.pages.lastIndex) return
+        val arrival = tracker?.onPastEnd() ?: return
+        reachEnd(chapter, s.pages.lastIndex, s.currentOffset, s.pages.size, arrival)
+    }
+
+    /** Páginas del capítulo abierto que no cargaron (y siguen sin cargar). */
+    private fun failedPages(): Int = pageRetry.values.count { it.failure != null }
+
     /**
-     * Se ha llegado a la última página. [natural]: pasando páginas (a la velocidad que sea), no de un
-     * salto. Sin tiempo mínimo: según [com.mangamanhwa.app.data.CompletionMode], se marca como leído,
-     * se pregunta o se ofrece marcarlo. Un capítulo ya leído no se vuelve a ofrecer.
+     * Se ha llegado al final. Sin tiempo mínimo: según [com.mangamanhwa.app.data.CompletionMode], se
+     * marca como leído, se pregunta o se ofrece marcarlo. Un capítulo ya leído no se vuelve a ofrecer.
+     * Si faltan páginas que no cargaron, nunca se da por leído solo: se dice y se deja decidir.
      */
-    private fun reachEnd(chapter: Chapter, page: Int, offset: Int, total: Int, natural: Boolean) {
-        viewModelScope.launch {
-            val mode = settings.current().completion
-            when (val decision = EndOfChapter.decide(mode, natural, alreadyRead)) {
-                EndOfChapter.Decision.COMPLETE -> {
-                    repository.saveProgress(chapter, page, total, manga, offset)
-                    alreadyRead = true
-                }
-                else -> {
-                    repository.saveProgress(chapter, page, total, manga, offset, canComplete = false)
-                    if (decision != EndOfChapter.Decision.NOTHING && _state.value.chapter?.id == chapter.id) {
-                        _state.update {
-                            it.copy(
-                                endOffer = EndOffer(
-                                    chapter.id,
-                                    ask = decision == EndOfChapter.Decision.ASK,
-                                    reason = if (natural) "Has llegado al final." else "Has llegado al final de un salto.",
-                                ),
-                            )
-                        }
+    private fun reachEnd(chapter: Chapter, page: Int, offset: Int, total: Int, arrival: ChapterReadTracker.Arrival) {
+        val natural = arrival == ChapterReadTracker.Arrival.NATURAL
+        val failed = failedPages()
+        var decision = EndOfChapter.decide(completionMode, natural, alreadyRead)
+        if (decision == EndOfChapter.Decision.COMPLETE && failed > 0) decision = EndOfChapter.Decision.OFFER
+        val m = manga
+        readLog.add("Final de ${ReadLog.short(chapter.id)} ${if (natural) "leyendo" else "de un salto"}: ${decision.name.lowercase()}${if (failed > 0) " ($failed sin cargar)" else ""}")
+        when (decision) {
+            EndOfChapter.Decision.COMPLETE -> {
+                alreadyRead = true
+                writer.submit("leído ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, page, total, m, offset) }
+            }
+            else -> {
+                writer.submit("final ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, page, total, m, offset, canComplete = false) }
+                if (decision != EndOfChapter.Decision.NOTHING) {
+                    _state.update {
+                        it.copy(
+                            endOffer = EndOffer(
+                                chapter.id,
+                                ask = decision == EndOfChapter.Decision.ASK,
+                                reason = when {
+                                    failed > 0 -> if (failed == 1) "1 página no cargó." else "$failed páginas no cargaron."
+                                    natural -> "Has llegado al final."
+                                    else -> "Has llegado al final de un salto."
+                                },
+                            ),
+                        )
                     }
                 }
             }
         }
     }
 
+    /**
+     * Antes de dejar el capítulo con «Siguiente»: si se ha leído hasta su última página sin saltos y aún
+     * no consta como leído, se da por leído (modos automático y «preguntar si salto»; nunca en el manual
+     * ni si faltan páginas). Queda encolado antes que nada del capítulo siguiente.
+     */
+    private fun completeBeforeLeaving() {
+        val s = _state.value
+        val chapter = s.chapter ?: return
+        val t = tracker ?: return
+        if (alreadyRead || s.pages.isEmpty()) return
+        if (completionMode == com.mangamanhwa.app.data.CompletionMode.MANUAL) return
+        if (!(t.reachedNaturally || t.sawLastPage) || failedPages() > 0) return
+        alreadyRead = true
+        val total = s.pages.size
+        val m = manga
+        readLog.add("Siguiente desde el final de ${ReadLog.short(chapter.id)}: leído")
+        writer.submit("leído al pasar ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, total - 1, total, m, 0) }
+    }
+
     /** Se pidió ir a la página [page] con la barra de páginas. */
     fun onSeek(page: Int) {
-        seekTarget = page
+        tracker?.onSeek(page)
     }
 
     /** El usuario marca como leído el capítulo de [EndOffer]. */
@@ -625,7 +709,9 @@ class ReaderViewModel(
         val chapter = s.chapter?.takeIf { it.id == offer.chapterId } ?: return
         _state.update { it.copy(endOffer = null) }
         alreadyRead = true
-        viewModelScope.launch { repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, manga, s.currentOffset) }
+        val m = manga
+        readLog.add("Marcado a mano ${ReadLog.short(chapter.id)}")
+        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, s.currentOffset) }
     }
 
     fun dismissOffer() = _state.update { it.copy(endOffer = null) }
@@ -648,8 +734,25 @@ class ReaderViewModel(
     private fun flushProgress() {
         val save = pendingSave ?: return
         pendingSave = null
-        timeScope.launch { save() }
+        writer.submit("posición") { save() }
     }
+
+    /** Estado de los guardados del progreso (para el diagnóstico). */
+    fun progressDiagnosis(): String = buildString {
+        appendLine("Progreso:")
+        appendLine("· Criterio de leído: ${completionMode.label}")
+        val t = tracker
+        appendLine("· Final leído sin saltos: ${if (t?.reachedNaturally == true) "sí" else "no"}; última página vista: ${if (t?.sawLastPage == true) "sí" else "no"}")
+        appendLine("· Ya consta como leído: ${if (alreadyRead) "sí" else "no"}")
+        appendLine("· Guardados pendientes: ${writer.pending}")
+        writer.lastWrite?.let { appendLine("· Último guardado: $it") }
+        writer.lastError?.let { appendLine("· Último error al guardar: $it") }
+        val log = readLog.lines()
+        if (log.isNotEmpty()) {
+            appendLine("Últimos pasos:")
+            log.forEach { appendLine("· $it") }
+        }
+    }.trimEnd()
 
     /** La pantalla vuelve a verse: empieza a contar desde ahora. */
     fun onResume() {
@@ -684,6 +787,7 @@ class ReaderViewModel(
 
     override fun onCleared() {
         flushProgress()
+        writer.close()
         markActive()
         flushReadingTime()
         super.onCleared()
@@ -741,7 +845,10 @@ object EndOfChapter {
      * el margen es menor (en uno de 4 páginas solo cuenta pasar de una en una).
      */
     fun natural(from: Int, to: Int, total: Int): Boolean =
-        to > from && to - from <= (total / 4).coerceIn(1, MAX_STEP)
+        to > from && to - from <= maxStep(total)
+
+    /** Páginas que se pueden avanzar de una vez pasando páginas en un capítulo de [total] páginas. */
+    fun maxStep(total: Int): Int = (total / 4).coerceIn(1, MAX_STEP)
 
     fun decide(mode: com.mangamanhwa.app.data.CompletionMode, natural: Boolean, alreadyRead: Boolean): Decision = when {
         alreadyRead -> Decision.NOTHING

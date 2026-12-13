@@ -172,7 +172,8 @@ class ReaderRestoreTest {
         waitFor("aviso al final") { r.state.value.endOffer != null }
         // Modo automático: un salto no lo marca; se ofrece marcarlo sin interrumpir.
         assertFalse(r.state.value.endOffer!!.ask)
-        assertEquals(3, runBlocking { repository.progress("c4") }!!.lastPage)
+        // El guardado va en orden, fuera de la pantalla: se espera a que esté escrito.
+        waitFor("posición guardada") { runBlocking { repository.progress("c4") }?.lastPage == 3 }
         assertFalse(completed("c4"))
         assertEquals(0, runBlocking { db.statsDao().observeCompletedChapters().first() })
         // El usuario acepta: queda leído.
