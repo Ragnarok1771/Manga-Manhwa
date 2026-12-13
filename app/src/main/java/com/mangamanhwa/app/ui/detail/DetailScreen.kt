@@ -242,7 +242,8 @@ fun DetailScreen(
                     val metas by viewModel.extMeta.known.collectAsStateWithLifecycle()
                     val auto = com.mangamanhwa.app.ui.explore.LocalFilters.autoFormat(manga, metas[manga.id])
                     val format = com.mangamanhwa.app.data.FormatStore.resolve(manga.id, auto, manualFormats, savedFormats)
-                    Header(manga, state.scheduleText, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat)
+                    val schedule = state.publication?.takeIf { it.inclusion.included }?.let(::publicationSummary) ?: state.scheduleText
+                    Header(manga, schedule, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat)
                 }
                 item {
                     Actions(
@@ -285,6 +286,17 @@ fun DetailScreen(
                     }
                 }
                 item { Description(manga) }
+                state.publication?.let { work ->
+                    item {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        PublicationSection(
+                            work,
+                            onSetStatus = viewModel::setPublicationStatus,
+                            onSetSchedule = viewModel::setPublicationSchedule,
+                            onDiagnose = { viewModel.diagnosePublication(com.mangamanhwa.app.data.update.PublicationNotifier.permitted(context)) },
+                        )
+                    }
+                }
                 state.identity?.let { identity ->
                     item { TechnicalInfo(identity, state.diagnosing, onDiagnose = viewModel::diagnose) }
                 }
@@ -374,6 +386,7 @@ fun DetailScreen(
     }
 
     state.diagnosis?.let { DiagnosisDialog(it, onDismiss = viewModel::closeDiagnosis) }
+    state.pubDiagnosis?.let { DiagnosisDialog(it, onDismiss = viewModel::closePubDiagnosis, title = "Diagnóstico de publicaciones") }
 
     if (otherDialog) {
         OtherSourcesDialog(

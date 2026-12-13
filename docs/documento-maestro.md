@@ -15,7 +15,7 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 |---|---|---|
 | Previa | Fluidez del lector e integridad del progreso (Anexo I) | **Autorizada** — ver `docs/fase-previa-m1.md` |
 | M1 | Descargas automáticas por obra | **Implementado** — ver `docs/m1-descargas-automaticas.md` (pendiente de comprobar en el móvil) |
-| M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Autorizado** (después de M1) |
+| M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Implementado** (pendiente de comprobar en el móvil; `docs/m1-1-calendario.md`) |
 | M2 | Lector avanzado | Sin autorizar |
 | M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
 | M4 | Colecciones manuales e inteligentes | Sin autorizar |
@@ -147,7 +147,10 @@ depende de que los capítulos leídos queden registrados: si eso no estuviera re
 bloqueo antes de aprobarla. No hay modalidades «Solo capítulos nuevos» ni «Próximos capítulos»
 (descartadas).
 
-## M1.1 — Calendario, publicaciones y notificaciones (autorizado, Anexo II)
+## M1.1 — Calendario, publicaciones y notificaciones (implementado, Anexo II)
+
+Estado: implementado y probado automáticamente (30 pruebas de aceptación simuladas). Diseño, decisiones
+y comprobaciones pendientes en el móvil: `docs/m1-1-calendario.md`.
 
 Problema de partida (56 obras en Biblioteca): en el Calendario salen obras ya finalizadas, terminadas de
 leer, abandonadas o en «Plan para leer»; algunas activas salen como «Sin día fijo»; algunas

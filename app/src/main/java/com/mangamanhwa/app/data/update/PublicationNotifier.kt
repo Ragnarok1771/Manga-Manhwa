@@ -19,8 +19,9 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Avisa de lo pendiente del [PublicationLog] (auditoría v1.0.74 §3): un aviso por obra (con su propio
  * número, así uno nuevo no borra el de otra obra) agrupados bajo un resumen. El aviso de una obra
- * dice todos sus capítulos nuevos aún sin ver. Con los avisos desactivados en Ajustes o sin permiso,
- * lo pendiente se marca como no avisado (no se acumula para salir de golpe después).
+ * dice todos sus capítulos nuevos aún sin ver. Con los avisos desactivados en Ajustes, sin permiso o de
+ * una obra que el Calendario no sigue (M1.1 §14), lo pendiente se marca como no avisado con el motivo
+ * (no se acumula para salir de golpe después). Lo detectado en otra fuente vinculada lo dice.
  */
 object PublicationNotifier {
     const val CHANNEL_ID = "new-chapters"
@@ -41,22 +42,43 @@ object PublicationNotifier {
     /** El texto del aviso de una obra con sus capítulos sin ver. */
     fun text(events: List<PublicationEventEntity>): String {
         val numbers = events.sortedBy { it.chapterNumber ?: Double.MAX_VALUE }.map { it.chapterKey }
-        return when (numbers.size) {
-            0 -> ""
+        val main = when (numbers.size) {
+            0 -> return ""
             1 -> "Capítulo ${numbers.single()} nuevo"
             in 2..5 -> "${numbers.size} capítulos nuevos: ${numbers.joinToString(", ")}"
             else -> "${numbers.size} capítulos nuevos: ${numbers.take(3).joinToString(", ")}… ${numbers.last()}"
         }
+        // Si no está en la fuente activa sino en otra vinculada, se dice dónde (no se cambia de fuente).
+        val elsewhere = events.mapNotNull { it.foundIn }.distinct()
+        return if (elsewhere.isEmpty()) main else "$main (en ${elsewhere.joinToString(", ")})"
     }
 
-    /** Avisa de lo pendiente. Devuelve cuántas obras se avisaron. */
-    suspend fun deliverPending(context: Context, log: PublicationLog, enabled: Boolean): Int = lock.withLock {
-        val pending = log.pending()
-        if (pending.isEmpty()) return@withLock 0
-        if (!enabled || !permitted(context)) {
-            log.markSkipped(pending.values.flatten())
+    /**
+     * Avisa de lo pendiente. [notFollowed]: por qué no se avisa de una obra (no la sigue el Calendario);
+     * null = se avisa. Devuelve cuántas obras se avisaron.
+     */
+    suspend fun deliverPending(
+        context: Context,
+        log: PublicationLog,
+        enabled: Boolean,
+        notFollowed: suspend (workId: String) -> String? = { null },
+    ): Int = lock.withLock {
+        val all = log.pending()
+        if (all.isEmpty()) return@withLock 0
+        if (!enabled) {
+            log.markSkipped(all.values.flatten(), PublicationLog.NOTE_DISABLED)
             return@withLock 0
         }
+        if (!permitted(context)) {
+            log.markSkipped(all.values.flatten(), PublicationLog.NOTE_NO_PERMISSION)
+            return@withLock 0
+        }
+        val pending = all.filter { (workId, events) ->
+            val reason = runCatching { notFollowed(workId) }.getOrNull() ?: return@filter true
+            log.markSkipped(events, PublicationLog.noteNotFollowed(reason))
+            false
+        }
+        if (pending.isEmpty()) return@withLock 0
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Capítulos nuevos", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(
@@ -83,7 +105,7 @@ object PublicationNotifier {
             try {
                 compat.notify(idFor(workId), notification)
             } catch (_: SecurityException) {
-                log.markSkipped(events)
+                log.markSkipped(events, PublicationLog.NOTE_SECURITY)
                 continue
             }
             log.markDelivered(events)

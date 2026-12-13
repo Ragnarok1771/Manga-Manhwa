@@ -102,7 +102,21 @@ data class DetailState(
     val autoConfirm: AutoConfirm? = null,
     /** Lo último que pasó al activarla o desactivarla (se muestra un momento). */
     val autoNotice: String? = null,
+    /** Seguimiento de la publicación (M1.1): lo guardado y las preferencias del Calendario. */
+    val trackingRow: com.mangamanhwa.app.data.calendar.WorkTrackingEntity? = null,
+    val trackingPrefs: com.mangamanhwa.app.data.calendar.TrackingPrefs = com.mangamanhwa.app.data.calendar.TrackingPrefs(),
+    /** Diagnóstico de publicaciones (para copiar). */
+    val pubDiagnosis: String? = null,
 ) {
+    /** Cómo ve el Calendario esta obra (solo si está en la biblioteca). */
+    val publication: com.mangamanhwa.app.data.calendar.TrackedWork? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        library?.let { entry ->
+            com.mangamanhwa.app.data.calendar.TrackedWork.build(
+                entry, trackingRow, identity?.malMeta?.status, identity?.malMeta?.fetchedAt, autoDownload, trackingPrefs, java.time.LocalDate.now(),
+            )
+        }
+    }
+
     /** Los capítulos descargados (de cualquier fuente de la obra): se leen sin internet. */
     // Se calculan una vez por estado (no en cada recomposición): con cientos de capítulos se nota.
     val downloadedChapters: List<Chapter> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -306,6 +320,15 @@ class DetailViewModel(
                     .collect { on -> remote.update { it.copy(autoDownload = on) } }
             }
         }
+        viewModelScope.launch {
+            repository.works.observeWorkId(mangaId)
+                .flatMapLatest { workId -> workId?.let { repository.tracking.observe(it) } ?: flowOf(null) }
+                .distinctUntilChanged()
+                .collect { row -> remote.update { it.copy(trackingRow = row) } }
+        }
+        viewModelScope.launch {
+            repository.trackingPrefsFlow.collect { p -> remote.update { it.copy(trackingPrefs = p) } }
+        }
         settings?.let { prefs ->
             viewModelScope.launch {
                 prefs.settings.map { it.autoDownloadMode to it.autoDownloadWifiOnly }.distinctUntilChanged()
@@ -358,6 +381,11 @@ class DetailViewModel(
                 .onSuccess { manga ->
                     remote.update { it.copy(manga = manga, loading = false) }
                     runCatching { repository.rememberGenres(manga) }
+                    // Lo que dice la fuente activa del estado de publicación (M1.1 §13; MyAnimeList manda si lo hay).
+                    runCatching {
+                        val entry = repository.observeLibraryEntry(mangaId).first()
+                        if (entry != null && entry.sourceId == manga.id) repository.tracking.recordSourceStatus(entry.mangaId, manga.id, manga.status)
+                    }
                     // Obra de extensión sin país conocido: se averigua (para la etiqueta Manga/Manhwa/Manhua).
                     if (manga.originalLanguage == null && ExtIds.isExt(manga.id)) {
                         val origin = runCatching { repository.extMeta.check(manga)?.originalLanguage }.getOrNull()
@@ -551,6 +579,35 @@ class DetailViewModel(
     }
 
     fun closeDiagnosis() = remote.update { it.copy(diagnosis = null) }
+
+    /** Corrige a mano el estado de publicación (null = volver a MyAnimeList o la fuente). */
+    fun setPublicationStatus(status: com.mangamanhwa.app.data.calendar.PubStatus?) {
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId) ?: return@launch
+            repository.tracking.setManualStatus(workId, status)
+        }
+    }
+
+    /** Programación a mano (null = volver a la detección automática). */
+    fun setPublicationSchedule(frequency: com.mangamanhwa.app.data.calendar.Frequency?, days: Set<java.time.DayOfWeek>, reference: java.time.LocalDate?) {
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId) ?: return@launch
+            repository.tracking.setManualSchedule(workId, frequency, days, reference)
+        }
+    }
+
+    /** Diagnóstico de publicaciones de la obra (solo lee lo guardado). */
+    fun diagnosePublication(notificationsPermitted: Boolean) {
+        viewModelScope.launch {
+            val enabled = settings?.current()?.notifyNewChapters ?: true
+            val text = runCatching { repository.publicationDiagnosis(mangaId, enabled, notificationsPermitted) }
+                .getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e else "No se pudo hacer el diagnóstico: ${e.message}" }
+                ?: "La obra no está en la biblioteca: el Calendario solo sigue obras de la biblioteca."
+            remote.update { it.copy(pubDiagnosis = text) }
+        }
+    }
+
+    fun closePubDiagnosis() = remote.update { it.copy(pubDiagnosis = null) }
 
     private fun activeSourceName(s: DetailState): String? {
         val ref = s.activeRef ?: return null

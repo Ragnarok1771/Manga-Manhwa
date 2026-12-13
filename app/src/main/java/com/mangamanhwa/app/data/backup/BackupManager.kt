@@ -85,6 +85,14 @@ data class ShioriBackup(
      */
     val autoDownloads: List<com.mangamanhwa.app.data.download.AutoDownloadEntity> = emptyList(),
     val downloadExclusions: List<com.mangamanhwa.app.data.download.DownloadExclusionEntity> = emptyList(),
+    /**
+     * Calendario y avisos (M1.1), añadidos sin cambiar el número de formato: estados de publicación y
+     * programaciones puestos a mano, el historial de publicaciones (para no perder el ritmo de cada obra)
+     * y el registro de avisos (para no repetir avisos antiguos). Las copias anteriores se restauran igual.
+     */
+    val workTracking: List<com.mangamanhwa.app.data.calendar.WorkTrackingEntity> = emptyList(),
+    val releaseHistory: List<com.mangamanhwa.app.data.calendar.ReleaseEntity> = emptyList(),
+    val publicationEvents: List<com.mangamanhwa.app.data.update.PublicationEventEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -176,6 +184,9 @@ class BackupManager(
             sourceVerdicts = runCatching { com.mangamanhwa.app.data.works.RefMetaStore(db).verdicts() }.getOrDefault(emptyMap()),
             autoDownloads = runCatching { db.autoDownloadDao().all() }.getOrDefault(emptyList()),
             downloadExclusions = runCatching { db.autoDownloadDao().allExclusions() }.getOrDefault(emptyList()),
+            workTracking = runCatching { com.mangamanhwa.app.data.calendar.PublicationTracker(db) { com.mangamanhwa.app.data.calendar.TrackingPrefs() }.exportManual() }.getOrDefault(emptyList()),
+            releaseHistory = runCatching { db.trackingDao().allReleases() }.getOrDefault(emptyList()),
+            publicationEvents = runCatching { db.publicationEventDao().all() }.getOrDefault(emptyList()),
         )
     }
 
@@ -449,10 +460,15 @@ class BackupManager(
                 val current = libraryDao.get(entry.mangaId)
                 if (current == null || entry.updatedAt > current.updatedAt) {
                     if (current == null) library.added++ else library.updated++
+                    val sourceId = entry.sourceId ?: current?.sourceId
                     libraryDao.upsert(
                         entry.copy(
                             genres = entry.genres.ifEmpty { current?.genres.orEmpty() },
-                            sourceId = entry.sourceId ?: current?.sourceId,
+                            sourceId = sourceId,
+                            // Sin avalancha de avisos (M1.1 §26): la siguiente revisión de una obra recuperada
+                            // solo fija el punto de partida; lo publicado desde la copia no se avisa de golpe.
+                            // Lo ya revisado en este móvil (misma fuente) se conserva.
+                            latestChapter = current?.latestChapter?.takeIf { current.sourceId == sourceId },
                         ),
                     )
                 }
@@ -512,6 +528,11 @@ class BackupManager(
             autoDao.upsert(restoredAuto)
             newAutoDownloads = restoredAuto.size
             autoDao.exclude(backup.downloadExclusions.map { it.copy(workId = ids[it.workId] ?: it.workId) })
+            // Calendario: correcciones e historial que falten (los del móvil mandan) y los avisos ya
+            // resueltos; lo que en la copia estaba pendiente de avisar queda como no avisado.
+            corrections += com.mangamanhwa.app.data.calendar.PublicationTracker(db) { com.mangamanhwa.app.data.calendar.TrackingPrefs() }
+                .restore(backup.workTracking, backup.releaseHistory, ids)
+            com.mangamanhwa.app.data.update.PublicationLog(db).restore(backup.publicationEvents, ids)
         }
         // No se empieza ninguna descarga por lo recuperado hasta que el usuario lo confirme (sin avalanchas).
         if (newAutoDownloads > 0) settings.setAutoDownloadsAwaitConfirm(true)

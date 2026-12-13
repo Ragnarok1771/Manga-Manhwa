@@ -15,6 +15,7 @@ import com.mangamanhwa.app.ui.theme.THEME_PRESETS
 import com.mangamanhwa.app.ui.theme.ThemeColor
 import com.mangamanhwa.app.ui.theme.ThemeColors
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Sync
@@ -96,6 +97,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
     APPEARANCE("Apariencia", "Colores de toda la app, con rueda de color", Icons.Outlined.Palette),
     READER("Lector", "Modo de lectura, capítulos leídos y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
     LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
+    CALENDAR("Calendario y avisos", "Qué obras se siguen, fechas estimadas y frecuencia el día previsto", Icons.Outlined.CalendarMonth),
     DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
     AUTO_DOWNLOADS("Descargas automáticas", "Modalidad y conexión de las obras que la tengan activada", Icons.Outlined.DownloadForOffline),
     MAL("MyAnimeList", "Sincroniza tu lista de lectura", Icons.Outlined.Sync),
@@ -161,6 +163,7 @@ fun SettingsScreen(
             SettingsPage.APPEARANCE -> AppearancePage(settings, settingsRepository)
             SettingsPage.READER -> ReaderPage(settings, settingsRepository)
             SettingsPage.LIBRARY -> LibraryPage(settings, settingsRepository)
+            SettingsPage.CALENDAR -> CalendarPage(settings, settingsRepository)
             SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions, searchSources)
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
             SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
@@ -342,6 +345,78 @@ internal fun AutoDownloadsPage(settings: Settings, repo: SettingsRepository, aut
     )
 }
 
+/** Calendario y avisos (M1.1 §24): qué obras se siguen y cada cuánto se comprueban. */
+@Composable
+internal fun CalendarPage(settings: Settings, repo: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+    val t = settings.tracking
+    Text(
+        "Se siguen las obras en Leyendo. Las Completadas y Abandonadas nunca, y tampoco las que terminaron " +
+            "de publicarse con la traducción completa. Excluir una obra no borra nada ni toca MyAnimeList " +
+            "ni su descarga automática.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+    Section("Obras que se siguen")
+    SwitchRow(
+        title = "Incluir obras en pausa",
+        subtitle = "Salen en el Calendario y se avisa de sus capítulos nuevos.",
+        checked = t.includePaused,
+        onChange = { scope.launch { repo.setCalendarIncludePaused(it) } },
+    )
+    SwitchRow(
+        title = "Incluir Plan para leer",
+        subtitle = "Salen en el Calendario y se avisa de sus capítulos nuevos (desactivado de serie).",
+        checked = t.includePlanned,
+        onChange = { scope.launch { repo.setCalendarIncludePlanned(it) } },
+    )
+    Section("Detección")
+    SwitchRow(
+        title = "Mirar en otras fuentes vinculadas",
+        subtitle = "El día previsto o con retraso, si la fuente activa no tiene el capítulo, se mira en hasta 3 " +
+            "fuentes ya vinculadas y compatibles de la obra (como mucho cada 6 horas). Se avisa diciendo dónde " +
+            "está; nunca se cambia de fuente ni se descarga de ella.",
+        checked = t.altSources,
+        onChange = { scope.launch { repo.setCalendarAltSources(it) } },
+    )
+    SwitchRow(
+        title = "Mostrar fechas estimadas",
+        subtitle = "Las obras con ritmo estimado (no confirmado) salen en su día con la marca «Estimada». " +
+            "Desactivado, solo salen las confirmadas o puestas a mano.",
+        checked = t.showEstimated,
+        onChange = { scope.launch { repo.setCalendarShowEstimated(it) } },
+    )
+    Section("Frecuencia el día previsto")
+    com.mangamanhwa.app.data.calendar.TrackingPrefs.EXPECTED_DAY_OPTIONS.forEach { hours ->
+        RadioRow(
+            if (hours == 1) "Cada hora" else "Cada $hours horas",
+            when (hours) {
+                1 -> "Lo más pronto posible (más consumo de batería y datos)."
+                3 -> "Equilibrado (de serie)."
+                else -> "Igual que los demás días."
+            },
+            t.expectedDayHours == hours,
+        ) { scope.launch { repo.setCalendarExpectedDayHours(hours) } }
+    }
+    Text(
+        "Los demás días: cada 6 horas. En hiatus o entre temporadas: una vez al día. Android decide la hora " +
+            "exacta (con batería baja o sin conexión puede retrasarlo): no se garantiza una hora concreta. " +
+            "Actualizar la Biblioteca a mano revisa todas las obras.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    SwitchRow(
+        title = "Avisar de capítulos nuevos",
+        subtitle = "Notificación de Android al detectar capítulos nuevos de las obras que se siguen. Una fecha " +
+            "prevista nunca avisa por sí sola: solo un capítulo que de verdad ha salido.",
+        checked = settings.notifyNewChapters,
+        onChange = { scope.launch { repo.setNotifyNewChapters(it) } },
+    )
+}
+
 @Composable
 private fun LibraryPage(settings: Settings, repo: SettingsRepository) {
     val scope = rememberCoroutineScope()
@@ -359,7 +434,7 @@ private fun LibraryPage(settings: Settings, repo: SettingsRepository) {
     }
     SwitchRow(
         title = "Avisar de capítulos nuevos",
-        subtitle = "Revisa cada 6 horas tu biblioteca y envía una notificación si hay capítulos nuevos.",
+        subtitle = "Envía una notificación cuando Shiori detecta capítulos nuevos de las obras que sigue el Calendario (Ajustes › Calendario y avisos).",
         checked = settings.notifyNewChapters,
         onChange = { scope.launch { repo.setNotifyNewChapters(it) } },
     )

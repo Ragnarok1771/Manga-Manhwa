@@ -308,8 +308,10 @@ interface ProgressDao {
         com.mangamanhwa.app.data.update.PublicationEventEntity::class,
         com.mangamanhwa.app.data.download.AutoDownloadEntity::class,
         com.mangamanhwa.app.data.download.DownloadExclusionEntity::class,
+        com.mangamanhwa.app.data.calendar.WorkTrackingEntity::class,
+        com.mangamanhwa.app.data.calendar.ReleaseEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -330,6 +332,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun malMetaDao(): com.mangamanhwa.app.data.mal.MalMetaDao
     abstract fun publicationEventDao(): com.mangamanhwa.app.data.update.PublicationEventDao
     abstract fun autoDownloadDao(): com.mangamanhwa.app.data.download.AutoDownloadDao
+    abstract fun trackingDao(): com.mangamanhwa.app.data.calendar.TrackingDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -337,7 +340,7 @@ abstract class AppDatabase : RoomDatabase() {
             arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-                MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+                MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             )
         }
 
@@ -346,6 +349,32 @@ abstract class AppDatabase : RoomDatabase() {
          * capítulos que el usuario quitó a mano (no se vuelven a bajar solos) y qué descargas puso en
          * cola la automática. Las descargas que ya había quedan como manuales.
          */
+        /**
+         * v18 (solo añade; M1.1): seguimiento de cada obra (estado de publicación, ritmo, traducción y
+         * correcciones del usuario), historial de publicaciones para el ritmo, y en el registro de avisos
+         * por qué no se avisó y en qué fuente se encontró. Ningún dato se borra ni se cambia.
+         */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `work_tracking` (`workId` TEXT NOT NULL, `sourceStatus` TEXT, `sourceOrigin` TEXT, " +
+                        "`sourceStatusAt` INTEGER, `manualStatus` TEXT, `manualStatusAt` INTEGER, `scheduleManual` INTEGER NOT NULL DEFAULT 0, " +
+                        "`manualFrequency` TEXT, `manualDays` INTEGER NOT NULL DEFAULT 0, `manualReference` INTEGER, `frequency` TEXT, " +
+                        "`days` INTEGER NOT NULL DEFAULT 0, `confidence` TEXT, `scheduleOrigin` TEXT, `samples` INTEGER NOT NULL DEFAULT 0, " +
+                        "`scheduleReason` TEXT, `lastRelease` INTEGER, `computedAt` INTEGER, `zone` TEXT, `translation` TEXT, " +
+                        "`translationDetail` TEXT, `altSource` TEXT, `altChapter` REAL, `altCheckedAt` INTEGER NOT NULL DEFAULT 0, " +
+                        "PRIMARY KEY(`workId`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `release_history` (`id` TEXT NOT NULL, `workId` TEXT NOT NULL, `chapterKey` TEXT NOT NULL, " +
+                        "`chapterNumber` REAL, `publishedAt` INTEGER, `detectedAt` INTEGER NOT NULL, `bulk` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_release_history_workId` ON `release_history` (`workId`)")
+                db.execSQL("ALTER TABLE publication_events ADD COLUMN `note` TEXT")
+                db.execSQL("ALTER TABLE publication_events ADD COLUMN `foundIn` TEXT")
+            }
+        }
+
         val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

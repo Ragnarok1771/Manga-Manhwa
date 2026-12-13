@@ -1,3 +1,5 @@
+import java.time.Duration
+
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
@@ -141,7 +143,14 @@ tasks.withType<Test>().configureEach {
     if (shots != null) systemProperty("screenshots", shots) else exclude("**/ScreenshotTour*")
     System.getProperty("quick")?.let { systemProperty("quick", it) }
     maxHeapSize = "3g"
-    testLogging { showStandardStreams = true }
+    // Cada prueba deja constancia de su inicio: si una se queda bloqueada, el registro de la compilación
+    // dice cuál (la del 13/12/2026 se quedó 33 minutos sin salida y sin saber dónde).
+    testLogging {
+        showStandardStreams = true
+        events("started", "failed", "skipped")
+    }
+    // Un bloqueo no puede tener la compilación horas esperando: falla a los 30 minutos.
+    timeout.set(Duration.ofMinutes(30))
 }
 
 // ---- API compartida con las extensiones ----

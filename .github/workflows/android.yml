@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Con una prueba bloqueada, GitHub esperaría hasta 6 horas: mejor fallar y relanzar.
+    timeout-minutes: 50
     env:
       VERSION_CODE: ${{ github.run_number }}
       VERSION_NAME: 1.0.${{ github.run_number }}

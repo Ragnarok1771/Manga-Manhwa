@@ -45,6 +45,8 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
    - Fase previa: entregada (compilación propia). Pendiente de comprobar en el móvil.
    - M1: implementado, con las 17 pruebas de aceptación automáticas (`docs/m1-descargas-automaticas.md`).
      Pendiente de comprobar en el móvil.
+   - M1.1: implementado, con las 30 pruebas de aceptación automáticas (`docs/m1-1-calendario.md`).
+     Pendiente de comprobar en el móvil. Trabajo detenido aquí: M2 no empieza sin aprobación.
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
@@ -156,6 +158,11 @@ dada por buena («I Killed the Main Player»), avisos que no llegaban si otra v�
 capítulos («Lector Omnisciente», «Cómo criar villanos»), Berserk y Vagabond como +18 por etiquetas de
 madurez, precarga que recordaba todo lo leído y búsqueda de alternativa que no decía cuánto había
 revisado.
+Corregidos en M1.1 (pendientes de comprobar en el móvil): Calendario con obras Completadas, Abandonadas,
+de «Plan para leer» o finalizadas con todo traducido; obras activas en «Sin día fijo» porque su fuente
+no da fechas; aviso que no llegaba si se abría la ficha antes de la revisión; avisos no enviados sin
+decir por qué. Causa del aviso perdido del sábado 12-12-2026 sin confirmar: lo dirá el diagnóstico de
+publicaciones de la obra (ver `docs/m1-1-calendario.md` §1).
 Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 
 - Un capítulo de novela sin marca en su título no se distingue por los datos de la fuente (se puede

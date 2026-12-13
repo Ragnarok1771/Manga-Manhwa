@@ -154,12 +154,12 @@ private fun Field(label: String, value: String, hint: String?, onCopy: (() -> Un
 
 /** El resultado del diagnóstico, para leerlo y copiarlo. */
 @Composable
-internal fun DiagnosisDialog(text: String, onDismiss: () -> Unit) {
+internal fun DiagnosisDialog(text: String, onDismiss: () -> Unit, title: String = "Diagnóstico de capítulos") {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Diagnóstico de capítulos") },
+        title = { Text(title) },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Text(

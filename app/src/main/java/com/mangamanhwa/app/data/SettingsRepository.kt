@@ -68,6 +68,8 @@ data class Settings(
     val autoDownloadWifiOnly: Boolean = true,
     /** Se restauró una copia con descargas automáticas: no se empieza hasta que el usuario lo confirme. */
     val autoDownloadsAwaitConfirm: Boolean = false,
+    /** Calendario y avisos (M1.1): qué obras se siguen y cada cuánto se mira el día previsto. */
+    val tracking: com.mangamanhwa.app.data.calendar.TrackingPrefs = com.mangamanhwa.app.data.calendar.TrackingPrefs(),
 )
 
 /**
@@ -262,6 +264,11 @@ class SettingsRepository(private val context: Context) {
         val autoDownloadMode = stringPreferencesKey("auto_download_mode")
         val autoDownloadWifiOnly = booleanPreferencesKey("auto_download_wifi_only")
         val autoDownloadsAwaitConfirm = booleanPreferencesKey("auto_downloads_await_confirm")
+        val calendarPaused = booleanPreferencesKey("calendar_include_paused")
+        val calendarPlanned = booleanPreferencesKey("calendar_include_planned")
+        val calendarAltSources = booleanPreferencesKey("calendar_alt_sources")
+        val calendarEstimated = booleanPreferencesKey("calendar_show_estimated")
+        val calendarExpectedHours = stringPreferencesKey("calendar_expected_day_hours")
         val malChapters = booleanPreferencesKey("mal_send_chapters")
         val malStatus = booleanPreferencesKey("mal_send_status")
         val malScore = booleanPreferencesKey("mal_import_score")
@@ -326,6 +333,14 @@ class SettingsRepository(private val context: Context) {
         autoDownloadMode = com.mangamanhwa.app.data.download.AutoDownloadMode.from(this[Keys.autoDownloadMode]),
         autoDownloadWifiOnly = this[Keys.autoDownloadWifiOnly] ?: true,
         autoDownloadsAwaitConfirm = this[Keys.autoDownloadsAwaitConfirm] ?: false,
+        tracking = com.mangamanhwa.app.data.calendar.TrackingPrefs(
+            includePaused = this[Keys.calendarPaused] ?: true,
+            includePlanned = this[Keys.calendarPlanned] ?: false,
+            altSources = this[Keys.calendarAltSources] ?: true,
+            showEstimated = this[Keys.calendarEstimated] ?: true,
+            expectedDayHours = this[Keys.calendarExpectedHours]?.toIntOrNull()
+                ?.takeIf { it in com.mangamanhwa.app.data.calendar.TrackingPrefs.EXPECTED_DAY_OPTIONS } ?: 3,
+        ),
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -400,6 +415,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoDownloadMode(mode: com.mangamanhwa.app.data.download.AutoDownloadMode) = edit { it[Keys.autoDownloadMode] = mode.name }
     suspend fun setAutoDownloadWifiOnly(enabled: Boolean) = edit { it[Keys.autoDownloadWifiOnly] = enabled }
     suspend fun setAutoDownloadsAwaitConfirm(waiting: Boolean) = edit { it[Keys.autoDownloadsAwaitConfirm] = waiting }
+    suspend fun setCalendarIncludePaused(on: Boolean) = edit { it[Keys.calendarPaused] = on }
+    suspend fun setCalendarIncludePlanned(on: Boolean) = edit { it[Keys.calendarPlanned] = on }
+    suspend fun setCalendarAltSources(on: Boolean) = edit { it[Keys.calendarAltSources] = on }
+    suspend fun setCalendarShowEstimated(on: Boolean) = edit { it[Keys.calendarEstimated] = on }
+    suspend fun setCalendarExpectedDayHours(hours: Int) = edit { it[Keys.calendarExpectedHours] = hours.toString() }
 
     /**
      * Tamaño de la caché temporal de imágenes. También se apunta aparte (lectura inmediata al abrir la

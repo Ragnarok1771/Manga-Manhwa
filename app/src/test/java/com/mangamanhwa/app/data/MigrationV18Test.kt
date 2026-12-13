@@ -1,0 +1,64 @@
+package com.mangamanhwa.app.data
+
+import androidx.room.Room
+import com.mangamanhwa.app.data.local.AppDatabase
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/**
+ * M1.1: la migración 17 → 18 solo añade (dos tablas y dos columnas de los avisos). Una base de datos v17
+ * con avisos y biblioteca los conserva igual y empieza sin seguimiento (se calcula en la primera revisión).
+ */
+@RunWith(RobolectricTestRunner::class)
+class MigrationV18Test {
+    private val context = RuntimeEnvironment.getApplication()
+
+    @Test fun migrating17To18KeepsEverything() = runBlocking {
+        val name = "migration-v18-test.db"
+        context.deleteDatabase(name)
+        // Base de datos v18 de Room, devuelta a como era en la v17 (sin lo que añade la migración).
+        Room.databaseBuilder(context, AppDatabase::class.java, name).build().apply {
+            openHelper.writableDatabase.apply {
+                execSQL("DROP TABLE work_tracking")
+                execSQL("DROP TABLE release_history")
+                execSQL("DROP TABLE publication_events")
+                execSQL(
+                    "CREATE TABLE IF NOT EXISTS `publication_events` (`id` TEXT NOT NULL, `workId` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`chapterKey` TEXT NOT NULL, `chapterNumber` REAL, `publishedAt` INTEGER, `detectedAt` INTEGER NOT NULL, " +
+                        "`via` TEXT NOT NULL, `state` TEXT NOT NULL, `deliveredAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_workId` ON `publication_events` (`workId`)")
+                execSQL("CREATE INDEX IF NOT EXISTS `index_publication_events_state` ON `publication_events` (`state`)")
+                execSQL("INSERT INTO publication_events VALUES ('w:1|12', 'w:1', 'Obra', '12', 12.0, NULL, 1000, 'PERIODIC', 'PENDING', NULL)")
+                execSQL(
+                    "INSERT INTO library (mangaId, title, coverUrl, originalLanguage, status, addedAt, updatedAt, sourceId, latestChapter, lastCheckedAt, newCount) " +
+                        "VALUES ('w:1', 'Obra', NULL, 'ko', 'READING', 1, 1, 'md-a', 12.0, 5, 0)",
+                )
+                version = 17
+            }
+            close()
+        }
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(AppDatabase.MIGRATION_17_18)
+            .build()
+        try {
+            assertEquals(18, db.openHelper.readableDatabase.version)
+            val event = db.publicationEventDao().all().single()
+            assertEquals("PENDING", event.state)
+            assertNull(event.note)
+            assertNull(event.foundIn)
+            assertEquals(12.0, db.libraryDao().get("w:1")!!.latestChapter!!, 0.0)
+            assertTrue(db.trackingDao().all().isEmpty())
+            assertTrue(db.trackingDao().allReleases().isEmpty())
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+}

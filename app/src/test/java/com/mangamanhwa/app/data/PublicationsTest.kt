@@ -88,23 +88,25 @@ class PublicationsTest {
     @Test fun detailSeesFirstAndNothingIsLost() = runBlocking {
         val a = work("md-a", "Lector Omnisciente", 10)
         val b = work("md-b", "Cómo criar villanos", 10)
-        // La ficha de A ve el 11 antes que la revisión.
+        // La ficha de A ve el 11 antes que la revisión: queda apuntado y pendiente de avisar (M1.1 §22:
+        // abrir una ficha no hace perder el aviso).
         feeds["md-a"] = feeds["md-a"]!! + ("11" to null)
         repository.markSeen("md-a", 11.0, (1..11).map { chapter("md-a", "$it") })
-        assertEquals(PublicationLog.SEEN, repository.publications.recent().single { it.workId == a }.state)
-        // Después sale el 11 de B: la revisión lo ve y lo avisa; A no se avisa (ya lo vio), y no se pierde.
+        assertEquals(PublicationLog.PENDING, repository.publications.recent().single { it.workId == a }.state)
+        // Después sale el 11 de B: la revisión lo ve. Se avisan los dos (el de A no se perdió).
         feeds["md-b"] = feeds["md-b"]!! + ("11" to null)
         repository.checkUpdates(via = PublicationLog.VIA_PERIODIC)
-        assertEquals(1, deliver())
+        assertEquals(2, deliver())
         assertNotNull(shown(b))
-        assertNull(shown(a))
+        assertNotNull(shown(a))
         assertEquals(2, repository.publications.recent().size)
-        // Abrir la ficha de B quita su aviso.
+        // Abrir la ficha de B (ya avisado) quita su aviso; el de A sigue.
         var cancelled: String? = null
         repository.onSeen = { cancelled = it }
         repository.markSeen("md-b", 11.0, (1..11).map { chapter("md-b", "$it") })
         assertEquals(b, cancelled)
-        assertTrue(repository.publications.recent().all { it.state == PublicationLog.SEEN })
+        assertEquals(PublicationLog.SEEN, repository.publications.recent().single { it.workId == b }.state)
+        assertEquals(PublicationLog.DELIVERED, repository.publications.recent().single { it.workId == a }.state)
     }
 
     @Test fun manualUpdateDetectsAndNotifies() = runBlocking {

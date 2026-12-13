@@ -206,11 +206,11 @@ class AutoDownloadsTest {
         val a = work("md-a", "A", "1", "2")
         auto.enable(a, null)
         runQueue()
-        // La ficha ve el 3 antes que la revisión: el aviso queda «visto», pero se descarga igual.
+        // La ficha ve el 3 antes que la revisión: el aviso queda pendiente (M1.1 §22) y se descarga igual.
         feeds["md-a"] = feed("1", "2", "3")
         val list = repository.chapters("md-a", refresh = true)
         repository.markSeen("md-a", 3.0, list)
-        assertEquals(PublicationLog.SEEN, repository.publications.recent().single { it.workId == a }.state)
+        assertEquals(PublicationLog.PENDING, repository.publications.recent().single { it.workId == a }.state)
         assertEquals(1, auto.reconcile(a, list)) // lo que hace la ficha al cargar la lista
         // Y si después la ve la revisión, no se duplica.
         repository.checkUpdates(via = PublicationLog.VIA_PERIODIC)

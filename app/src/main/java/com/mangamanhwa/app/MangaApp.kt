@@ -41,7 +41,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 17
+private const val DB_VERSION = 18
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -93,6 +93,9 @@ class AppContainer(context: Context) {
     ).also { auto ->
         repository.autoDownloads = auto
         repository.onChaptersChecked = { workId, chapters -> auto.reconcile(workId, chapters) }
+        // Calendario y avisos (M1.1): qué obras se siguen y cada cuánto se comprueban.
+        repository.trackingPrefs = { settings.current().tracking }
+        repository.trackingPrefsFlow = settings.settings.map { it.tracking }.distinctUntilChanged()
     }
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager).also { backups ->
@@ -190,6 +193,9 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
         ProcessScope.launch {
             runCatching { LibraryUpdateWorker.deliver(this@MangaApp) }
             runCatching { container.repository.publications.prune() }
+            runCatching { container.repository.tracking.prune() }
+            // Viaje con cambio de zona horaria: los días previstos se rehacen con el historial guardado.
+            runCatching { container.repository.tracking.recomputeIfZoneChanged() }
         }
     }
 
