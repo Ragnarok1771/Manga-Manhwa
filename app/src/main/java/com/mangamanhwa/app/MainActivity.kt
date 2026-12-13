@@ -103,6 +103,8 @@ import kotlinx.serialization.Serializable
 @Serializable object DownloadsRoute
 /** [downloaded]: se abre desde Descargas (empieza mostrando solo los capítulos descargados). */
 @Serializable data class DetailRoute(val mangaId: String, val downloaded: Boolean = false)
+/** Centro de tutoriales; [category]/[topic]: dónde empezar (null: la portada). */
+@Serializable data class TutorialsRoute(val category: String? = null, val topic: String? = null)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val advance: Boolean = false)
 
 private data class TopLevel(
@@ -206,7 +208,18 @@ private fun App() {
     val currentTop = topLevels.firstOrNull { top -> destination?.hasRoute(top.route::class) == true }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Bienvenida de la primera instalación (revisión v1.0.89 §15): se apunta como vista al mostrarla, así
+    // no vuelve a salir sola; desde Tutoriales se puede ver cuando se quiera.
+    var showWelcome by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        val (installed, updated) = com.mangamanhwa.app.ui.tutorials.WelcomeGate.installTimes(context)
+        val seen = container.settings.welcomeSeen.first()
+        if (com.mangamanhwa.app.ui.tutorials.WelcomeGate.shouldShow(seen, installed, updated)) {
+            showWelcome = true
+            container.settings.setWelcomeSeen()
+        }
+        // El permiso de avisos se pide después de la bienvenida, no encima de ella.
+        androidx.compose.runtime.snapshotFlow { showWelcome }.first { !it }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED &&
@@ -222,6 +235,41 @@ private fun App() {
     BackupStatusDialog(container.backupManager)
     CrashDialog()
     SafeModeDialog(onOpenExtensions = { navController.navigate(ExtensionsRoute) })
+    if (showWelcome) {
+        com.mangamanhwa.app.ui.tutorials.WelcomeScreen(
+            onLearn = {
+                showWelcome = false
+                if (navController.currentBackStackEntry?.destination?.hasRoute(TutorialsRoute::class) != true) {
+                    navController.navigate(TutorialsRoute())
+                }
+            },
+            onSkip = { showWelcome = false },
+        )
+    }
+    val openTutorialTarget: (com.mangamanhwa.app.data.tutorials.TutorialTarget) -> Unit = { target ->
+        val page = target.settingsPage
+        // Para ir a una pestaña se cierra antes el tutorial: si no, al restaurar la pestaña volvería a salir.
+        val toTab = page != null || target in setOf(
+            com.mangamanhwa.app.data.tutorials.TutorialTarget.LIBRARY,
+            com.mangamanhwa.app.data.tutorials.TutorialTarget.EXPLORE,
+            com.mangamanhwa.app.data.tutorials.TutorialTarget.CALENDAR,
+        )
+        if (toTab && navController.currentBackStackEntry?.destination?.hasRoute(TutorialsRoute::class) == true) {
+            navController.popBackStack()
+        }
+        when {
+            page != null -> {
+                com.mangamanhwa.app.ui.settings.SettingsRequests.page.value = page
+                navController.goToTab(SettingsRoute)
+            }
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.WELCOME -> showWelcome = true
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.EXTENSIONS -> navController.navigate(ExtensionsRoute)
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.DOWNLOADS -> navController.navigate(DownloadsRoute)
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.LIBRARY -> navController.goToTab(LibraryRoute)
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.EXPLORE -> navController.goToTab(ExploreRoute)
+            target == com.mangamanhwa.app.data.tutorials.TutorialTarget.CALENDAR -> navController.goToTab(CalendarRoute)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -275,6 +323,17 @@ private fun App() {
                             navController.goToTab(ExploreRoute)
                         }
                     },
+                    onOpenTutorials = { NavGuard.navigate(navController, entry, TutorialsRoute()) },
+                )
+            }
+            composable<TutorialsRoute> { entry ->
+                val route = entry.toRoute<TutorialsRoute>()
+                com.mangamanhwa.app.ui.tutorials.TutorialsScreen(
+                    settings = container.settings,
+                    onBack = { NavGuard.back(navController, entry) },
+                    onAction = openTutorialTarget,
+                    category = route.category,
+                    topic = route.topic,
                 )
             }
             composable<ExtensionsRoute> { entry ->
@@ -326,6 +385,7 @@ private fun App() {
                     malSync = container.malSync,
                     autoDownloads = container.autoDownloads,
                     searchSources = container.extensionCatalog.sources,
+                    onOpenTutorials = { NavGuard.navigate(navController, entry, TutorialsRoute()) },
                 )
             }
             composable<DownloadsRoute> { entry ->

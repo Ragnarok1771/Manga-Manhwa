@@ -276,6 +276,10 @@ class SettingsRepository(private val context: Context) {
         val malAutoAdd = booleanPreferencesKey("mal_auto_add")
         val malReconnect = booleanPreferencesKey("mal_push_on_reconnect")
         val malImport = booleanPreferencesKey("mal_import_remote")
+        /** La bienvenida ya se mostró en este móvil (o se decidió no mostrarla). */
+        val welcomeSeen = booleanPreferencesKey("welcome_seen")
+        /** Temas de los tutoriales marcados como completados (identificadores separados por comas). */
+        val tutorialsDone = stringPreferencesKey("tutorials_done")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
         fun chapterOrder(workId: String) = androidx.datastore.preferences.core.booleanPreferencesKey("chapters_asc_$workId")
     }
@@ -464,6 +468,30 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setChapterOrder(workId: String, ascending: Boolean) = edit { it[Keys.chapterOrder(workId)] = ascending }
 
+    // ---- Bienvenida y tutoriales (revisión v1.0.89 §15-17) ----
+
+    /** null: nunca se decidió (instalación nueva sin abrir aún la bienvenida). */
+    val welcomeSeen: Flow<Boolean?> = context.dataStore.data.map { it[Keys.welcomeSeen] }
+
+    suspend fun setWelcomeSeen() = edit { it[Keys.welcomeSeen] = true }
+
+    /** Solo pruebas: como una instalación nueva que aún no ha visto la bienvenida. */
+    internal suspend fun forgetWelcome() = edit { it.remove(Keys.welcomeSeen) }
+
+    /** Temas de los tutoriales que el usuario marcó como completados. */
+    val tutorialsDone: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.tutorialsDone].orEmpty().split(',').filter { it.isNotBlank() }.toSet()
+    }
+
+    suspend fun setTutorialDone(id: String, done: Boolean) = edit { prefs ->
+        val now = prefs[Keys.tutorialsDone].orEmpty().split(',').filter { it.isNotBlank() }.toMutableSet()
+        if (done) now += id else now -= id
+        if (now.isEmpty()) prefs.remove(Keys.tutorialsDone) else prefs[Keys.tutorialsDone] = now.sorted().joinToString(",")
+    }
+
+    /** Reinicia el progreso de los tutoriales (solo si el usuario lo pide). */
+    suspend fun resetTutorials() = edit { it.remove(Keys.tutorialsDone) }
+
     /** Todos los ajustes (para la copia de seguridad), salvo la versión que se decidió saltar. */
     suspend fun exportAll(): JsonObject {
         val prefs = context.dataStore.data.first().asMap()
@@ -493,7 +521,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     /** Ajustes que dependen de este móvil y no van en las copias. */
-    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb", "auto_downloads_await_confirm")
+    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb", "auto_downloads_await_confirm", "welcome_seen")
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

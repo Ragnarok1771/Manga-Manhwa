@@ -64,6 +64,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -102,6 +104,7 @@ fun HomeScreen(
     onOpenExtensions: () -> Unit = {},
     onOpenLibrary: () -> Unit = {},
     onOpenGenre: (Genre) -> Unit = {},
+    onOpenTutorials: () -> Unit = {},
 ) {
     val feedState by viewModel.feed.collectAsStateWithLifecycle()
     val lastRead by viewModel.lastRead.collectAsStateWithLifecycle()
@@ -147,6 +150,7 @@ fun HomeScreen(
                         onImage = hasCarousel,
                         onOpenExtensions = onOpenExtensions,
                         onCustomize = { customizing = true },
+                        onOpenTutorials = onOpenTutorials,
                     )
                 }
             }
@@ -265,7 +269,7 @@ fun HomeScreen(
 
 /** "Shiori" arriba a la izquierda; personalizar y extensiones a la derecha. */
 @Composable
-private fun HomeHeader(onImage: Boolean, onOpenExtensions: () -> Unit, onCustomize: () -> Unit) {
+private fun HomeHeader(onImage: Boolean, onOpenExtensions: () -> Unit, onCustomize: () -> Unit, onOpenTutorials: () -> Unit = {}) {
     val content = if (onImage) Color.White else MaterialTheme.colorScheme.onSurface
     val colors = IconButtonDefaults.filledTonalIconButtonColors(
         containerColor = if (onImage) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.secondaryContainer,
@@ -285,6 +289,14 @@ private fun HomeHeader(onImage: Boolean, onOpenExtensions: () -> Unit, onCustomi
             color = content,
             modifier = Modifier.weight(1f),
         )
+        // Tutoriales y ayuda (birrete): siempre a mano, sin una pestaña más (revisión v1.0.89 §16).
+        FilledTonalIconButton(
+            onClick = onOpenTutorials,
+            colors = colors,
+            modifier = Modifier.testTag("home_tutorials"),
+        ) {
+            Icon(Icons.Outlined.School, contentDescription = "Tutoriales y ayuda")
+        }
         FilledTonalIconButton(onClick = onCustomize, colors = colors) {
             Icon(Icons.Outlined.Tune, contentDescription = "Personalizar inicio")
         }

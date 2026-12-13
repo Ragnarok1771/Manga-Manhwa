@@ -1,0 +1,732 @@
+package com.mangamanhwa.app.data.tutorials
+
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.CALENDAR
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.DOWNLOADS
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.EXPLORE
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.EXTENSIONS
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.LIBRARY
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_APPEARANCE
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_AUTO_DOWNLOADS
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_BACKUP
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_CALENDAR
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_EXPLORE
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_LIBRARY
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_MAL
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_READER
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_STORAGE
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.SETTINGS_UPDATES
+import com.mangamanhwa.app.data.tutorials.TutorialTarget.WELCOME
+
+/**
+ * Contenido del centro de tutoriales. Cada tema explica algo que Shiori hace hoy, con los nombres que se
+ * ven en pantalla. Al cambiar una función hay que actualizar aquí su tema (ver docs/hoja-de-ruta.md).
+ */
+object Tutorials {
+    val categories: List<TutorialCategory> by lazy {
+        listOf(start(), extensions(), explore(), library(), sources(), reader(), downloads(), mal(), calendar(), backups(), customize(), trouble())
+    }
+
+    val topics: List<TutorialTopic> get() = categories.flatMap { it.topics }
+
+    fun category(id: String): TutorialCategory? = categories.firstOrNull { it.id == id }
+
+    fun topic(id: String): TutorialTopic? = topics.firstOrNull { it.id == id }
+
+    fun search(query: String): List<TutorialHit> = TutorialSearch.search(categories, query)
+
+    private fun start() = category("primeros-pasos", "Primeros pasos", "Qué es Shiori y cómo empezar", TutorialIcon.START) {
+        topic("que-es", "Qué es Shiori", "Un lector y una biblioteca de manga, manhwa y manhua") {
+            p("Shiori es una app para Android con la que buscas obras, las guardas en tu Biblioteca con su estado de lectura y las lees en español, también sin conexión.")
+            p("Las obras se leen desde MangaDex (sin cuenta) o desde extensiones compatibles con Mihon que tú añades. Shiori no trae extensiones ni repositorios: decides tú de dónde lees.")
+            p("Además lleva tu progreso capítulo a capítulo, avisa de capítulos nuevos, calcula qué día suele salir cada obra, descarga capítulos y, si quieres, sincroniza tu lista con MyAnimeList.")
+            image("inicio", "Inicio de Shiori (datos de ejemplo).")
+            tip("No hace falta ninguna cuenta para usar Shiori.")
+        }
+        topic("tipos", "Qué tipos de obras admite", "Manga, manhwa y manhua en español") {
+            p("Shiori está pensado para manga (Japón), manhwa (Corea) y manhua (China), con capítulos en español de España y Latinoamérica.")
+            p("Cada obra se clasifica por datos fiables (MangaDex, MyAnimeList o las etiquetas de la fuente), nunca solo por el nombre de la extensión o el idioma. Si no hay datos, queda «Sin clasificar».")
+            p("Los cómics occidentales y las novelas (ligeras o web) no se muestran en Explorar ni en Inicio: son «Formato incompatible». Las adaptaciones a manga, manhwa o manhua de una novela sí se muestran.")
+            tip("Si un formato está mal, puedes corregirlo en la ficha de la obra con «Corregir formato».")
+        }
+        topic("instalar", "Instalación y actualización", "Descargar el APK y recibir versiones nuevas") {
+            steps(
+                "Descarga el archivo .apk de la última versión en la página de Shiori en GitHub (Releases).",
+                "Ábrelo en el móvil. Android pedirá permiso para instalar aplicaciones desde el navegador o el gestor de archivos: es el permiso normal para instalar fuera de Google Play.",
+                "Abre Shiori. Requiere Android 8.0 o posterior.",
+            )
+            p("Cuando hay una versión nueva, Shiori muestra un aviso con «Actualizar ahora», «Más tarde» u «Omitir esta versión». Se descarga mostrando el porcentaje y se instala encima, sin perder nada: todas las versiones van firmadas con la misma llave.")
+            go(SETTINGS_UPDATES)
+        }
+        topic("configuracion", "Configuración inicial", "Lo primero que conviene hacer") {
+            steps(
+                "Añade un repositorio de extensiones y elige qué extensiones en español instalar (botón + de Inicio). MangaDex funciona sin extensiones.",
+                "Busca obras en Explorar y guárdalas en la Biblioteca con su estado.",
+                "En Ajustes › Copias de seguridad elige una carpeta (por ejemplo Documentos/Shiori) para que las copias automáticas sobrevivan a desinstalar la app.",
+                "Opcional: conecta MyAnimeList en Ajustes › MyAnimeList.",
+                "Opcional: elige colores en Ajustes › Apariencia.",
+            )
+            go(EXTENSIONS)
+            go(SETTINGS_BACKUP)
+        }
+        topic("permisos", "Permisos", "Qué pide Shiori y para qué") {
+            p("Shiori pide muy pocos permisos:")
+            steps(
+                "Notificaciones (Android 13 o posterior): para avisarte de capítulos nuevos y de copias de seguridad. Si lo rechazas, Shiori sigue apuntando los capítulos nuevos y el Calendario funciona igual.",
+                "Instalar aplicaciones: Android lo pide la primera vez que actualizas Shiori desde el propio aviso.",
+                "Acceso a una carpeta: solo la que tú elijas para las copias de seguridad.",
+            )
+            p("Las extensiones no se instalan como apps ni reciben permisos propios: se guardan dentro de Shiori.")
+        }
+        topic("navegacion", "Navegación principal", "Las cinco pestañas y los accesos rápidos") {
+            p("La barra inferior tiene cinco pestañas:")
+            steps(
+                "Inicio: destacados, Continuar leyendo, tus novedades y descubrimientos. Arriba están los botones de Tutoriales (birrete), Personalizar inicio y Extensiones (+).",
+                "Biblioteca: tus obras por estado, Historial, Resumen y Descargas.",
+                "Explorar: busca y filtra obras en MangaDex y en tus extensiones.",
+                "Calendario: qué día sale cada obra que sigues.",
+                "Ajustes: todas las preferencias, también estos tutoriales.",
+            )
+            p("Tocar una obra abre su ficha: capítulos, estado, fuentes, descargas y publicación.")
+            go(WELCOME)
+        }
+        topic("inicio", "Inicio y su personalización", "Secciones de Inicio y cómo ordenarlas") {
+            p("Inicio reúne: Destacados (con «Leer ahora» y «Mi lista»), Continuar leyendo, Mi lista, Descubrimiento inteligente, Top 10 de hoy, Nuevos capítulos de tu biblioteca, Últimas actualizaciones y Explorar por género.")
+            steps(
+                "Pulsa el botón de Personalizar inicio (arriba a la derecha).",
+                "Sube, baja u oculta cada sección.",
+                "Guarda. «Restablecer» vuelve al orden original.",
+            )
+            tip("Desliza hacia abajo en Inicio para recargarlo.")
+        }
+    }
+
+    private fun extensions() = category("extensiones", "Extensiones y repositorios", "Añadir, instalar y gestionar fuentes", TutorialIcon.EXTENSIONS) {
+        topic("conceptos", "Fuente, extensión y repositorio", "Las tres piezas y en qué se diferencian") {
+            p("Una fuente es una web o servicio con obras (MangaDex, o la web que lee una extensión).")
+            p("Una extensión es un pequeño programa que sabe leer una fuente concreta. Shiori es compatible con las extensiones de Mihon (extensions-lib 1.6) y solo muestra las que tienen fuentes en español.")
+            p("Un repositorio es una lista de extensiones publicada por terceros, con la llave con la que firma sus extensiones.")
+            image("extensiones", "Extensiones › Primeros pasos.")
+            warn("Shiori no trae, no recomienda ni revisa ningún repositorio. Que una dirección sea válida no significa que el repositorio sea seguro ni que esté autorizado.")
+        }
+        topic("buscar-repositorio", "Encontrar y evaluar un repositorio", "Cómo elegir uno con criterio") {
+            p("Shiori no incluye recomendaciones: no hay ningún repositorio cuya seguridad, compatibilidad y condiciones de distribución se hayan podido comprobar de forma verificable. Por eso no se proponen direcciones concretas.")
+            p("Para decidir si añades uno, comprueba:")
+            steps(
+                "Que lo publique alguien a quien conozcas o un proyecto con historial público (por ejemplo, la comunidad de Mihon).",
+                "Que la dirección empiece por https:// y termine normalmente en index.min.json.",
+                "Que publique su llave de firma: sin llave, Shiori no instala nada de él.",
+                "Qué ofrece: al leerlo, Shiori dice cuántas extensiones tienen fuentes en español y cuántas son solo para adultos.",
+                "Que las webs que leen sus extensiones te parezcan de confianza y que respetes las condiciones de cada web.",
+            )
+            tip("Añadir un repositorio no instala nada. Puedes añadirlo, mirar qué ofrece y quitarlo si no te convence.")
+        }
+        topic("anadir-repositorio", "Añadir un repositorio por su URL", "Pegar la dirección y comprobarla") {
+            steps(
+                "Pulsa + en Inicio (o Ajustes › Explorar y fuentes › Extensiones).",
+                "En «Añadir un repositorio», pega la dirección. Opcionalmente, ponle un nombre.",
+                "Pulsa «Comprobar y añadir».",
+            )
+            p("Antes de pedir nada, Shiori comprueba que la dirección sea https://, que tenga dominio y que no sea el archivo .apk de una extensión. Después lee el repositorio y dice qué ofrece.")
+            image("repositorios", "Repositorios añadidos, con favorito y nombre.")
+            go(EXTENSIONS)
+        }
+        topic("compatibilidad", "Comprobar la compatibilidad", "Qué significa cada estado") {
+            p("En «Instaladas», cada extensión muestra su estado: operativa, sin comprobar, error de conexión, tiempo agotado, error de búsqueda o de capítulos, incompatible, suspendida o desactivada por ti.")
+            steps(
+                "Usa los filtros (Operativas, Suspendidas, Con errores, Deshabilitadas, Incompatibles, Pendientes).",
+                "«Comprobar las que se ven» o «Comprobar todas» las revisan en segundo plano, 4 a la vez, con progreso y cancelación.",
+                "Toca una extensión para ver el motivo, «Volver a comprobar» o «Copiar informe» (sin datos personales).",
+            )
+            p("Solo una incompatibilidad confirmada desactiva una extensión sola; nunca se desinstala sola. «Motor de extensiones» prueba con una extensión incluida que todo el motor funciona.")
+        }
+        topic("instalar", "Instalar una extensión", "Una a una o todas a la vez") {
+            steps(
+                "En Extensiones, abre «Disponibles en español».",
+                "Pulsa «Instalar» en la que quieras, o «Instalar todas» (pide confirmación).",
+                "Sus obras aparecen en Explorar al momento.",
+            )
+            p("Cada extensión se instala solo si está firmada con la llave que publica su repositorio, y se guarda en la carpeta privada de Shiori (sin root ni Shizuku). «Actualizar» o «Actualizar todo» instalan versiones nuevas, que deben venir firmadas con la misma llave.")
+        }
+        topic("idiomas", "Selección de idiomas", "Español de España y de Latinoamérica") {
+            p("En «Idiomas de las fuentes» eliges qué variantes de español quieres (es, es-419). Debe quedar al menos un idioma activado.")
+            p("Shiori solo lista extensiones y capítulos en español.")
+        }
+        topic("activar", "Habilitar y deshabilitar extensiones", "Sin perder biblioteca ni progreso") {
+            steps(
+                "En «Instaladas», toca el interruptor de una extensión para activarla o desactivarla.",
+                "Para varias a la vez: filtra o busca y usa «Activar las que se ven» o «Desactivar las que se ven» (con confirmación).",
+            )
+            p("Una extensión desactivada no se carga ni se consulta, pero tu biblioteca y tu progreso no cambian.")
+        }
+        topic("prioridades", "Prioridades de las fuentes", "Principal, secundaria, normal o excluida") {
+            p("En Ajustes › Explorar y fuentes › Fuentes de búsqueda eliges la prioridad de cada fuente:")
+            steps(
+                "Principal: se consulta siempre, también en la búsqueda rápida.",
+                "Secundaria: se suma en la búsqueda ampliada.",
+                "Normal: solo en la exhaustiva.",
+                "Excluida: no se consulta en Explorar (sigue instalada).",
+                "Formato incompatible o Mixta: para fuentes de cómics occidentales o novelas, o que mezclan formatos.",
+            )
+            go(SETTINGS_EXPLORE)
+        }
+        topic("seguridad", "Seguridad y firmas", "Cómo protege Shiori lo que instalas") {
+            steps(
+                "Solo se admiten repositorios https://.",
+                "Cada extensión debe estar firmada con la llave que publica su repositorio; las actualizaciones, con la misma llave que la versión instalada.",
+                "Las extensiones se ejecutan dentro de Shiori, sin permisos propios.",
+                "Si una extensión falla, se aísla sin cerrar la app; tras varios cierres seguidos Shiori arranca en modo seguro.",
+            )
+            image("repositorios-seguridad", "Extensiones › Seguridad y compatibilidad.")
+            warn("Una firma correcta garantiza que la extensión viene de ese repositorio, no que el repositorio o la web sean de fiar.")
+        }
+        topic("favoritos", "Repositorios favoritos", "Qué hace la estrella") {
+            p("Marca un repositorio con la estrella para hacerlo favorito. Si dos repositorios ofrecen la misma extensión, se usa la del favorito. «Solo favoritos» filtra la lista.")
+            p("También puedes renombrar un repositorio con el lápiz o quitarlo con la papelera: lo ya instalado sigue funcionando.")
+        }
+        topic("exportar", "Importar y exportar la configuración", "Llevar tus fuentes a otro móvil") {
+            steps(
+                "En Extensiones, «Exportar lista» guarda tus repositorios (nombre, favorito y llave), las extensiones instaladas y los idiomas.",
+                "En el otro móvil, «Importar lista» lo recupera.",
+            )
+            p("Al importar se vuelve a comprobar cada dirección y su llave: si la llave cambió, ese repositorio no se añade. Las extensiones nunca van dentro del archivo: se descargan de nuevo y se comprueba su firma.")
+        }
+        topic("eliminar", "Eliminar extensiones", "Desinstalar sin perder tus obras") {
+            steps(
+                "Toca la extensión en «Instaladas» y pulsa «Desinstalar».",
+                "Para todas: «Desinstalar todas» (pide confirmación).",
+            )
+            p("Tus obras, progreso e historial se conservan: cada obra tiene su propia identidad en Shiori. Si vuelves a instalar la extensión, siguen ahí.")
+        }
+        topic("falla", "Qué hacer si una extensión falla", "Pasos ordenados") {
+            steps(
+                "Mira su estado en «Instaladas»: el motivo dice si es la conexión, la web (caída o protegida por Cloudflare) o una incompatibilidad.",
+                "Pulsa «Volver a comprobar».",
+                "Busca una actualización («Buscar actualizaciones»).",
+                "Si la obra existe en otra fuente, cámbiala desde su ficha (ver Fuentes y comparaciones).",
+                "Si sigue fallando, «Copiar informe» y envíalo a quien mantiene la extensión.",
+            )
+            tip("Un tiempo agotado solo suspende la extensión un rato de las búsquedas en muchas fuentes; no la desactiva.")
+        }
+    }
+
+    private fun explore() = category("explorar", "Explorar y búsqueda", "Encontrar obras y filtrarlas", TutorialIcon.EXPLORE) {
+        topic("rapida", "Búsqueda rápida", "La más ligera") {
+            p("En Explorar, con «Todas las fuentes» elegido, escribe el título y elige la modalidad «Rápida»: solo consulta los proveedores principales.")
+            p("La obra cuyo título (o título alternativo) coincide con lo escrito sale primero.")
+            image("explorar", "Explorar con resultados de ejemplo.")
+            go(EXPLORE)
+        }
+        topic("ampliada", "Búsqueda ampliada", "La de serie") {
+            p("«Ampliada» consulta los proveedores principales y los secundarios. Es la modalidad por defecto.")
+            p("Los resultados aparecen según llegan, con un recuento de fuentes: con resultados, sin resultados, con error, sin respuesta a tiempo y pendientes.")
+        }
+        topic("exhaustiva", "Búsqueda exhaustiva", "Todas las fuentes activadas") {
+            p("La exhaustiva consulta todas las fuentes activadas y compatibles. No se guarda como modalidad: se pide cada vez con «Buscar en todas», porque tarda más y hace más peticiones.")
+        }
+        topic("limites", "Diferencias entre modalidades", "Límites y cómo leer los resultados") {
+            steps(
+                "Rápida: menos fuentes, respuesta inmediata.",
+                "Ampliada: equilibrio entre rapidez y cobertura.",
+                "Exhaustiva: máxima cobertura, más lenta.",
+            )
+            p("Que una fuente no responda no significa que no tenga la obra. Las fuentes que fallan o tardan se saltan durante la sesión. «¿Qué fuentes?» explica cuántas se consultan y por qué.")
+            go(SETTINGS_EXPLORE)
+        }
+        topic("generos", "Géneros y formatos", "Filtrar por tipo, género y estado") {
+            steps(
+                "Pulsa «Géneros y filtros».",
+                "Elige formato (Manga, Manhwa, Manhua), géneros, estado y orden (Populares, Actualizados, Mejor valorados, Nuevos).",
+                "Con una extensión elegida, se ven sus propios géneros y filtros.",
+            )
+            p("En «Todas las fuentes», MangaDex filtra en su servidor y las obras de las extensiones se filtran en el móvil con lo que dice cada fuente; un aviso explica lo que no se puede filtrar.")
+        }
+        topic("adultos", "Filtro +18", "Excluir, Todos o Solo +18") {
+            p("El contenido +18 está desactivado de serie. Para permitirlo, actívalo en Ajustes › Explorar y fuentes (o «Mostrar +18» en Extensiones) y confirma tu edad.")
+            p("Después, el selector +18 de Explorar tiene tres modos: Excluir +18 (rojo), Todos (verde) y Solo +18 (amarillo; solo obras clasificadas como adultas con seguridad). Se recuerda.")
+            p("+18 quiere decir contenido sexual, no madurez: géneros como violencia, gore, romance o ecchi no bastan por sí solos.")
+            go(SETTINGS_EXPLORE)
+        }
+        topic("modos", "Modos Equilibrado y Estricto", "Qué pasa con las obras sin clasificar") {
+            p("Con «Excluir +18»:")
+            steps(
+                "Equilibrado (de serie): oculta las obras identificadas como adultas y muestra las que no se sabe.",
+                "Estricto: oculta también las que no se sabe.",
+            )
+            p("El filtro nunca quita obras ni progreso de tu Biblioteca.")
+        }
+        topic("desconocidos", "Resultados desconocidos", "«Sin comprobar», «Sin clasificar» y errores") {
+            steps(
+                "«Sin comprobar»: aún no se sabe cuántos capítulos en español tiene; nunca se muestra 0 si no se sabe.",
+                "«Sin clasificar»: no hay datos fiables de su formato.",
+                "Una fuente con error o sin respuesta no se cuenta como «sin resultados».",
+            )
+            p("En Ajustes › Explorar y fuentes › Calidad de resultados puedes ocultar obras sin portada, con 0 capítulos confirmados (de serie), sin comprobar o de formato desconocido.")
+        }
+        topic("agrupacion", "Agrupación de obras", "La misma obra en varias fuentes") {
+            p("Cuando hay pruebas (identidad de Shiori, MyAnimeList, título exacto con un autor en común), la misma obra en varias fuentes sale en una sola tarjeta «en N fuentes».")
+            p("Nunca se agrupa solo por parecido del título: una obra y su spin-off con el mismo comienzo quedan aparte.")
+        }
+    }
+
+    private fun library() = category("biblioteca", "Biblioteca", "Tus obras, estados e historial", TutorialIcon.LIBRARY) {
+        topic("anadir", "Añadir y quitar obras", "Guardar una obra con su estado") {
+            steps(
+                "Abre la ficha de una obra y pulsa «Guardar en la biblioteca».",
+                "Elige su estado.",
+                "Para quitarla: «Quitar de la biblioteca» en la ficha, o «Gestionar lista» en la Biblioteca para varias.",
+            )
+            p("Al leer un capítulo, la obra entra sola en «Leyendo» (si estaba en Plan para leer, Pausado o Abandonado, se mueve; Completado se respeta).")
+            image("biblioteca", "Biblioteca en cuadrícula (obras de ejemplo).")
+        }
+        topic("estados", "Estados de lectura", "Leyendo, Pausado, Plan para leer, Completado y Abandonado") {
+            steps(
+                "Leyendo: lo que sigues ahora. Sale en el Calendario y recibe avisos.",
+                "Pausado: lo dejaste un tiempo. En el Calendario solo si lo activas.",
+                "Plan para leer: pendiente de empezar.",
+                "Completado: terminado.",
+                "Abandonado: no lo vas a seguir.",
+            )
+            p("El orden de las secciones se cambia en Ajustes › Biblioteca.")
+            go(SETTINGS_LIBRARY)
+        }
+        topic("visualizacion", "Cuadrículas y listas", "2, 3 o 4 columnas, o lista") {
+            p("Usa el botón de visualización de la Biblioteca o Ajustes › Biblioteca › Visualización para elegir cuadrícula de 2, 3 (de serie) o 4 columnas, o lista.")
+        }
+        topic("filtros", "Filtros", "Por estado y por formato") {
+            p("Los filtros de la Biblioteca están en dos filas: estado (Todos los estados o uno concreto) y formato (Todos los formatos, Manga, Manhwa, Manhua). La búsqueda filtra por título.")
+        }
+        topic("orden", "Ordenamiento", "Cómo ordenar tus obras") {
+            p("Elige el orden de las obras: Actualizados recientemente (las que tienen capítulos nuevos primero), Título A–Z o Añadidos recientemente.")
+            p("El orden de las secciones de estado (por ejemplo, poner Plan para leer antes que Leyendo) se cambia aparte, en Ajustes › Biblioteca › Orden de las secciones.")
+            go(SETTINGS_LIBRARY)
+        }
+        topic("historial", "Historial y Resumen", "Lo que has leído") {
+            p("La pestaña Historial muestra lo leído por días (funciona sin conexión). Resumen muestra capítulos leídos, tiempo leyendo, rachas, estados, formatos, géneros favoritos y un mapa de actividad del último año.")
+        }
+        topic("progreso", "Progreso", "Capítulos leídos y por dónde vas") {
+            p("Shiori guarda el capítulo, la página y la posición dentro de la página. En la ficha, cada capítulo muestra si está leído o por qué página vas.")
+            steps(
+                "Mantén pulsado un capítulo para marcarlo como leído o no leído, o «Marcar anteriores como leídos».",
+                "El botón «Continuar» abre el siguiente capítulo o por donde ibas.",
+                "«Ir al capítulo actual» te lleva a él en la lista sin abrir el lector.",
+            )
+            tip("Releer un capítulo nunca lo desmarca.")
+        }
+        topic("actualizar", "Actualización de capítulos", "Buscar capítulos nuevos") {
+            p("Shiori revisa tus obras cada pocas horas en segundo plano. Para hacerlo ya, desliza hacia abajo en la Biblioteca o en el Calendario: verás «N de M obras», con botón Cancelar.")
+            p("Las obras con capítulos nuevos llevan la etiqueta «NUEVO · N» hasta la medianoche.")
+            go(LIBRARY)
+        }
+    }
+
+    private fun sources() = category("fuentes", "Fuentes y comparaciones", "De dónde lees cada obra", TutorialIcon.SOURCES) {
+        topic("sin-fuente", "Obras sin fuente", "Qué significa y cómo solucionarlo") {
+            p("Una obra «Sin fuente» está en tu Biblioteca (por ejemplo, importada de MyAnimeList) pero aún no tiene de dónde leerse. No pierde nada.")
+            steps(
+                "Pulsa «Buscar dónde leer» en la tarjeta o abre su ficha.",
+                "En la ficha, «Buscar en mis extensiones» o «Buscar en otras fuentes» prueba todos sus títulos conocidos.",
+                "Elige la fuente que quieras.",
+            )
+        }
+        topic("buscar", "Buscar proveedores", "Encontrar la obra en otras fuentes") {
+            p("Desde la ficha, el botón de flechas o «Comparar con otras fuentes» busca la obra en tus demás fuentes. Cada candidata se comprueba sola (de 3 en 3): «Comprobando…», sus capítulos, último capítulo y huecos, o «Error»/«Sin respuesta» con reintento.")
+            image("ficha", "Ficha de una obra de ejemplo.")
+        }
+        topic("comparar", "Comparar capítulos", "Ver qué fuente tiene más") {
+            p("La comparación muestra, por fuente, los capítulos de la historia, el último, los huecos y los extras. «Fuentes de esta obra» compara las ya vinculadas sin repetir la búsqueda.")
+        }
+        topic("recomendada", "Recomendada y Mejor comprobada", "Cómo se elige la mejor fuente") {
+            p("La mejor candidata se marca «Recomendada» (o «Mejor comprobada» si faltan por comprobar), con el motivo. El orden de criterios es: tiene tu siguiente capítulo, misma edición, más capítulos, último capítulo, menos huecos, menos fallos y rapidez.")
+            p("Nunca se cambia de fuente sola: siempre decides tú.")
+        }
+        topic("novelas", "Novelas y adaptaciones", "Por qué una novela nunca se recomienda") {
+            p("Una novela (texto) y su adaptación a manhwa son obras distintas para leer. Las novelas y formatos incompatibles nunca se recomiendan: se ven atenuadas con el motivo.")
+            p("Los capítulos de novela marcados en su título tampoco cuentan como capítulos.")
+        }
+        topic("confirmar", "Confirmar o rechazar referencias", "«Sí es esta obra» / «No es»") {
+            p("Si una fuente vinculada no es la obra (o lo es aunque no lo parezca), dilo con «Sí es esta obra» o «No es». Una fuente vinculada por error se puede separar sin borrar nada.")
+            p("Tus correcciones se guardan y van en las copias de seguridad.")
+        }
+        topic("cambiar", "Cambiar de proveedor", "Pasar la obra a otra fuente") {
+            steps(
+                "En la ficha, busca o compara fuentes.",
+                "Elige la fuente nueva.",
+                "La obra pasa a ella con su estado, capítulos leídos y vínculo con MyAnimeList.",
+            )
+        }
+        topic("identidad", "Conservar progreso e identidad", "Qué se mantiene al cambiar de fuente") {
+            p("Cada obra tiene un identificador de Shiori que no cambia al cambiar de fuente, quitar una extensión, desconectar MyAnimeList o cambiar su título.")
+            p("Al cambiar de fuente, el progreso, el historial y las descargas de la anterior se conservan, y en la nueva se marcan los capítulos que coinciden con seguridad. Nada se une solo.")
+            p("La ficha › Información técnica muestra el identificador, el número de MyAnimeList y las referencias de cada proveedor, con botón para copiarlos.")
+        }
+        topic("clasificar", "Clasificar capítulos y avisos", "Qué cuenta como capítulo") {
+            p("Cada entrada se clasifica: historia, intermedios, partes, extras, especiales, avisos, comunicados, reseñas, publicidad, repetidos o sin clasificar. Los avisos y reseñas no cuentan como capítulos, ni como nuevos, ni como leídos.")
+            p("Si una entrada está mal clasificada, mantenla pulsada en la ficha y usa «Corregir clasificación…».")
+        }
+        topic("diagnostico", "Diagnóstico de capítulos", "Comparar lo que da cada fuente") {
+            p("En la ficha › Información técnica, el diagnóstico de capítulos compara lo que devuelve cada fuente con lo que muestra Shiori: fuente activa, otras fuentes con la obra, candidatas, sin resultados, con error y sin respuesta. Solo lee; el texto se puede copiar.")
+        }
+    }
+
+    private fun reader() = category("lector", "Lector", "Leer cómodo y sin perder el sitio", TutorialIcon.READER) {
+        topic("modos", "Lectura horizontal y vertical", "Páginas o scroll continuo") {
+            steps(
+                "Páginas de derecha a izquierda (manga).",
+                "Páginas de izquierda a derecha.",
+                "Scroll vertical continuo (manhwa y manhua).",
+                "Automático: según el tipo de obra.",
+            )
+            p("Cámbialo en el lector con el botón de Modo de lectura (se recuerda por obra), o el de serie en Ajustes › Lector.")
+            image("lector", "Lector vertical (páginas de ejemplo).")
+            go(SETTINGS_READER)
+        }
+        topic("gestos", "Gestos", "Tocar, deslizar y ampliar") {
+            steps(
+                "Toca el centro para mostrar u ocultar los controles.",
+                "Por páginas: toca el lado hacia el que avanzas (izquierda en manga, derecha de izquierda a derecha) o desliza.",
+                "Por páginas: amplía con dos dedos o con doble toque.",
+                "Vertical: desliza para avanzar.",
+            )
+        }
+        topic("controles", "Controles", "La barra superior y la inferior") {
+            p("Arriba: Atrás, título y capítulo (con «Final» al llegar al final), Capítulos, Pantalla completa y Modo de lectura (con «Calidad de esta página»).")
+            p("Abajo: Capítulo anterior, número de página, Capítulo siguiente y la barra para saltar a una página. Al llegar al final aparece «Fin del capítulo» con «Siguiente».")
+        }
+        topic("ordenar", "Ordenar y localizar capítulos", "En la ficha") {
+            p("En la ficha, el botón de orden cambia entre «del 1 al último» y «del último al 1» (se recuerda por obra; admite decimales, especiales y volúmenes). «Ir al capítulo actual» te lleva a él.")
+        }
+        topic("selector", "Selector de capítulos", "Saltar de capítulo sin salir del lector") {
+            p("En el lector, el botón Capítulos abre la lista con el actual resaltado, búsqueda por número o nombre, y marcas de leídos y descargados. Sin conexión, solo se ven los descargados.")
+        }
+        topic("finalizacion", "Modos de finalización", "Cuándo un capítulo cuenta como leído") {
+            p("En Ajustes › Lector › Marcar capítulos como leídos:")
+            steps(
+                "Automático: al llegar al final leyendo, o al pulsar «Siguiente» después de ver la última página. Sin tiempo mínimo. Si saltas al final de golpe, el lector ofrece marcarlo.",
+                "Preguntar si salto al final: igual, pero si llegas de un salto te pregunta.",
+                "Manual: nunca se marca solo; el lector ofrece marcarlo.",
+            )
+            p("Si alguna página no cargó, nunca se da por leído solo: se avisa y decides tú. El registro se guarda en el móvil antes de cambiar de capítulo y no depende de MyAnimeList.")
+            go(SETTINGS_READER)
+        }
+        topic("posicion", "Restauración de la posición", "Volver exactamente donde estabas") {
+            p("Shiori guarda capítulo, página y altura dentro de la página. Si sales a mitad de un capítulo (o Android cierra la app en segundo plano), vuelves al mismo sitio.")
+            p("Al terminar un capítulo, queda guardado en su final: «Continuar» abre el siguiente.")
+        }
+        topic("precarga", "Precarga", "El siguiente capítulo, listo antes de llegar") {
+            p("En Ajustes › Lector › Precargar capítulos siguientes eliges Desactivada, el siguiente (recomendado) o los 2 siguientes. «Precargar solo con Wi-Fi» está activado de serie: con datos móviles solo se carga lo que lees.")
+            p("La precarga es temporal (caché), no una descarga.")
+        }
+        topic("cache", "Caché", "Espacio temporal de imágenes") {
+            p("La caché temporal de imágenes guarda lo leído y precargado para no volver a pedirlo. Su tamaño (de 150 MB a 1 GB) se elige en Ajustes › Lector › Caché temporal de imágenes y se aplica al volver a abrir la app.")
+            p("Es aparte de las descargas, que nunca se borran solas. En Ajustes › Almacenamiento puedes borrarla.")
+            go(SETTINGS_READER)
+        }
+        topic("errores", "Recuperación de errores", "Una página que no carga") {
+            steps(
+                "Pulsa «Reintentar página»: se vuelve a pedir sin caché.",
+                "Si sigue fallando, Shiori vuelve a pedir a la fuente la lista de páginas y usa la dirección nueva.",
+                "«Diagnóstico» explica el motivo.",
+            )
+            p("Nunca se reintenta solo en bucle.")
+        }
+        topic("alternativa", "Buscar alternativa", "Leer ese capítulo en otra fuente") {
+            p("Si un capítulo o una página no carga, «Buscar alternativa» busca el mismo número y parte en las otras fuentes vinculadas a la obra y lo abre desde ahí, sin cambiar la fuente activa.")
+            p("Lo que leas así cuenta para la misma obra: el capítulo de tu fuente activa también queda leído.")
+        }
+        topic("ampliar", "Ampliar búsqueda", "Cuando no hay alternativa en tus fuentes") {
+            p("Si no la encuentra, dice cuántas fuentes y candidatas revisó y ofrece «Ampliar búsqueda»: busca en otras fuentes por el título, con límites. Lo encontrado así no se vincula solo.")
+        }
+    }
+
+    private fun downloads() = category("descargas", "Descargas", "Leer sin conexión", TutorialIcon.DOWNLOADS) {
+        topic("individual", "Descargar capítulos individuales", "Uno a uno desde la ficha") {
+            p("En la ficha, pulsa el icono de descarga de un capítulo. Tócalo de nuevo mientras está en cola para cancelarlo. Si falla, toca para reintentar.")
+        }
+        topic("varios", "Descargar varios capítulos", "Los siguientes, los no leídos o todos") {
+            steps(
+                "Abre la ficha de la obra.",
+                "Pulsa «Descargar varios».",
+                "Elige: los 5 siguientes, los 10 siguientes, los no leídos o todos.",
+            )
+            p("Se ponen en cola y avanzan en Descargas. Cada capítulo se guarda comprimido (un archivo .cbz) dentro de Shiori.")
+        }
+        topic("automatica", "Descarga automática por obra", "Que se descarguen solos") {
+            steps(
+                "En la ficha, pulsa el botón de descarga automática (descarga en círculo), junto a Orden.",
+                "Activada se ve rellena y en el color principal.",
+                "Desde entonces, lo publicado se pone en cola solo en cada revisión.",
+            )
+            image("descargas", "Descargas con una obra automática.")
+            go(SETTINGS_AUTO_DOWNLOADS)
+        }
+        topic("modalidades", "Obra completa y Capítulos pendientes", "Qué se descarga") {
+            steps(
+                "Obra completa: todos los capítulos de la historia.",
+                "Capítulos pendientes: solo los que aún no has terminado.",
+            )
+            p("Nunca se descargan avisos, anuncios, reseñas, capítulos de novela ni repetidos, ni lo que quitaste a mano.")
+        }
+        topic("red", "Wi-Fi y datos móviles", "Cuándo se descarga") {
+            p("Con «Solo Wi-Fi» (Ajustes › Descargas automáticas), una descarga automática nunca usa datos móviles: espera al Wi-Fi y, si se pierde a mitad, se pausa sin dejar nada a medias. Las descargas manuales sí usan datos, porque las pides tú.")
+            p("Con menos de 300 MB libres se pausa todo y se reanuda al liberar espacio.")
+        }
+        topic("cola", "Cola de descargas", "Estados y acciones") {
+            p("En Descargas (Biblioteca › Descargas o Ajustes › Descargas) se ve la cola: pendiente, descargando, pausada por conexión o espacio, completada y error, con la marca «Automática». «Reintentar fallidas» vuelve a intentar los errores.")
+            go(DOWNLOADS)
+        }
+        topic("offline", "Lectura sin conexión", "Leer lo descargado") {
+            p("Lo descargado se guarda comprimido dentro de Shiori (no sale en la galería) y se lee sin internet. Al tocar una obra en Descargas se abre su ficha con «Solo descargados». El progreso es el mismo con o sin conexión.")
+        }
+        topic("borrar", "Eliminar archivos sin perder progreso", "Liberar espacio") {
+            p("Borra un capítulo, una obra o todo desde Descargas o la ficha (con confirmación). Nunca se quita el progreso, el historial ni la obra de la Biblioteca. Un capítulo automático que borras a mano no se vuelve a descargar solo.")
+        }
+        topic("precarga", "Descarga frente a precarga", "Permanente o temporal") {
+            p("Una descarga es permanente hasta que la borres y sirve para leer sin conexión. La precarga del lector es temporal (caché): adelanta el siguiente capítulo mientras lees y Android puede borrarla.")
+        }
+    }
+
+    private fun mal() = category("myanimelist", "MyAnimeList y metadatos", "Sincronizar tu lista y completar datos", TutorialIcon.MAL) {
+        topic("publico", "Consultas públicas sin cuenta", "Datos de MyAnimeList sin conectar nada") {
+            p("Cuando una obra tiene número de MyAnimeList, Shiori consulta sus datos públicos (tipo, títulos, autores, géneros, capítulos y estado) con o sin cuenta. Se guardan 30 días y se ven en la ficha con su fecha.")
+            p("Su tipo decide el formato y sus géneros, el +18.")
+        }
+        topic("conectar", "Conectar y desconectar la cuenta", "Opcional") {
+            steps(
+                "Ajustes › MyAnimeList › «Conectar con MyAnimeList».",
+                "Se abre el navegador: inicia sesión en MyAnimeList y acepta. Shiori nunca ve tu contraseña.",
+                "Para desconectar: «Desconectar» (se conservan los vínculos y el progreso importado).",
+            )
+            p("La sesión se guarda cifrada en el móvil y nunca entra en las copias de seguridad.")
+            go(SETTINGS_MAL)
+        }
+        topic("importar", "Importar la Biblioteca", "Traer tu lista entera") {
+            p("«Importar mi lista» trae toda tu lista (estado, valoración y capítulos leídos) y busca dónde leer cada obra en MangaDex y tus extensiones, comprobando que sea la misma obra. Las que no se encuentran quedan como «Sin fuente», sin perder nada.")
+        }
+        topic("vincular", "Vincular obras", "Unir una obra con su ficha de MyAnimeList") {
+            p("Las obras se vinculan solas cuando hay pruebas (MangaDex o título exacto). Si no, en la ficha puedes vincular a mano por Título, por Número o por Enlace. Nada se vincula por parecido; una coincidencia dudosa se propone y no se envía nada hasta confirmarla.")
+        }
+        topic("sincronizar", "Sincronización", "Qué se envía y cuándo") {
+            p("Lo que cambias en Shiori (estado y capítulos leídos) se envía a los pocos segundos. Cada pocas horas se sincroniza en los dos sentidos: gana el lado que cambió y los capítulos leídos solo avanzan.")
+            p("En Ajustes › MyAnimeList eliges qué se envía (capítulos, estados, valoraciones), si se añaden obras nuevas a tu lista y si se traen cambios. «Revisar vínculos» muestra, sin cambiar nada, el estado de tus vínculos.")
+        }
+        topic("offline", "Lectura sin conexión", "Lo pendiente se envía después") {
+            p("Si lees sin conexión, el progreso se guarda en el móvil primero. Con «enviar lo pendiente al volver la conexión», se envía cuando vuelva internet, aunque la app esté cerrada.")
+        }
+        topic("mangaupdates", "MangaUpdates y procedencia de los datos", "Datos complementarios") {
+            p("MangaUpdates es un catálogo público, sin cuenta. Si lo activas en Ajustes › Calendario y avisos, Shiori consulta el estado de publicación y los capítulos de la obra original, citando la fuente.")
+            p("Prioridad de los datos: lo que pongas a mano, MyAnimeList, MangaUpdates y la propia fuente. MangaDex y los proveedores añaden información.")
+            go(SETTINGS_CALENDAR)
+        }
+        topic("discrepancias", "Resolver discrepancias", "Cuando los catálogos no coinciden") {
+            p("Si un catálogo dice «terminada» y otro «en publicación» y nada lo aclara, la obra queda «Pendiente de confirmar» y se sigue comprobando. Puedes corregirlo a mano en la ficha › Publicación.")
+        }
+        topic("limitaciones", "Limitaciones conocidas", "Lo que aún no hace") {
+            steps(
+                "MyAnimeList no es una fuente de lectura: solo sigue y describe obras.",
+                "AniList no se consulta: sus condiciones exigen autorización para apps de listas o seguimiento. Está pendiente.",
+                "MangaUpdates solo se usa con una identidad suficiente; si hay varias obras con el mismo título, no se elige ninguna.",
+            )
+        }
+    }
+
+    private fun calendar() = category("calendario", "Calendario y notificaciones", "Cuándo sale cada obra", TutorialIcon.CALENDAR) {
+        topic("estados", "Estado personal y de publicación", "Dos cosas distintas") {
+            p("Tu estado personal (Leyendo, Pausado…) decide qué obras sigue el Calendario: las de Leyendo y, si lo activas, las pausadas y las de Plan para leer.")
+            p("El estado de publicación (en publicación, terminada, hiatus) dice si la obra sigue saliendo. Una obra terminada a la que aún le falta traducción también se sigue.")
+            image("calendario", "Calendario con obras de ejemplo.")
+            go(CALENDAR)
+        }
+        topic("original", "Publicación original y traducción", "Qué fechas usa Shiori") {
+            p("Shiori usa las fechas de disponibilidad en español que da la fuente (o otra fuente vinculada en español). Nunca la hora a la que Shiori revisó, ni las fechas de la obra original o de otros idiomas.")
+            p("Una fecha sin hora (solo el día) se muestra en ese mismo día, en tu zona horaria.")
+        }
+        topic("marcas", "Fechas confirmadas, habituales, estimadas y provisionales", "Qué significa cada marca") {
+            steps(
+                "Publicado: ya salió ese día.",
+                "Disponible: hoy ha salido un capítulo.",
+                "Pendiente: hoy es su día y aún no ha salido.",
+                "Manual: lo programaste tú.",
+                "Habitual: muchas publicaciones ese día.",
+                "Estimada: calculada con menos datos.",
+                "Provisional: pocas publicaciones o el día que calculaba una versión anterior.",
+            )
+            p("Con las flechas cambias de semana; «Hoy» vuelve a la actual. Lo que ya salió se ve como publicado y lo que viene, como previsión.")
+        }
+        topic("sin-dia", "Obras sin día fijo", "Cuando no hay patrón") {
+            p("Una sola publicación no es un patrón. Sin datos suficientes, la obra queda «Sin día fijo» en la pestaña Otros, con el motivo.")
+            p("En la ficha › Publicación, «Revisar programación» (o «Ampliar búsqueda de fechas») consulta otras fuentes vinculadas y muestra qué fuentes se revisaron, cuáles faltan y qué fechas se encontraron.")
+            image("ficha-publicacion", "Ficha › Publicación.")
+        }
+        topic("manual", "Programación manual", "Fijar tú el día") {
+            steps(
+                "Abre la ficha › Publicación.",
+                "Pulsa «Programar a mano» y elige frecuencia y día.",
+                "La obra sale ese día con la marca «Manual». Las detecciones automáticas no la cambian.",
+            )
+        }
+        topic("frecuencia", "Frecuencias de revisión", "Cada cuánto se comprueba") {
+            p("Las obras se revisan cada pocas horas. El día previsto, en Ajustes › Calendario y avisos › Frecuencia el día previsto, eliges revisar cada hora, cada pocas horas (de serie) o igual que los demás días.")
+            p("Actualizar la Biblioteca a mano revisa todas las obras.")
+            go(SETTINGS_CALENDAR)
+        }
+        topic("preferencias", "Preferencias", "Qué se sigue y cómo") {
+            steps(
+                "Incluir obras en pausa e Incluir Plan para leer.",
+                "Mirar en otras fuentes vinculadas: para fechas cuando la activa no las da.",
+                "Mostrar fechas estimadas.",
+                "Consultar MangaUpdates.",
+                "Avisar de capítulos nuevos.",
+            )
+            p("Un día previsto nunca avisa por sí solo: solo avisa un capítulo que de verdad ha salido.")
+            go(SETTINGS_CALENDAR)
+        }
+        topic("nuevo", "Etiqueta Nuevo", "Hasta la medianoche") {
+            p("Cuando se detectan capítulos nuevos, la obra lleva «NUEVO · N» hasta la medianoche de tu zona horaria, aunque la abras o la leas.")
+            p("Se avisa una vez por obra y capítulo, venga de donde venga la detección. Si abres ese mismo capítulo antes del aviso, el aviso ya no sale.")
+        }
+        topic("diagnostico", "Diagnóstico de publicaciones", "Por qué una obra sale (o no) en un día") {
+            p("En la ficha › Publicación › «Diagnóstico de publicaciones» se ve de dónde sale cada fecha, con qué precisión (día, hora con zona o sin zona confirmada), con qué confianza, las fuentes consultadas y las pendientes. El texto se puede copiar.")
+        }
+    }
+
+    private fun backups() = category("copias", "Copias de seguridad", "Guardar y recuperar tus datos", TutorialIcon.BACKUP) {
+        topic("manual", "Copia manual", "Crear una copia ahora") {
+            steps(
+                "Ajustes › Copias de seguridad.",
+                "Pulsa «Hacer una copia ahora».",
+                "Aparece en la lista con su tipo, fecha, tamaño, versión y formato.",
+            )
+            p("Las copias manuales nunca se borran solas.")
+            go(SETTINGS_BACKUP)
+        }
+        topic("automaticas", "Copias automáticas", "Cada día, semana o mes") {
+            p("Shiori hace copias automáticas cada día (de serie), cada semana, cada mes, o nunca. Elige una carpeta (por ejemplo Documentos/Shiori) para que sobrevivan a desinstalar la app.")
+        }
+        topic("retencion", "Retención", "Cuántas se conservan") {
+            p("Se conservan las 3, 7 (de serie), 14 o 30 automáticas más recientes. Antes de borrar una antigua se comprueba la nueva. Los archivos que no son de Shiori nunca se tocan.")
+        }
+        topic("protegidas", "Copias protegidas", "Las previas a una actualización") {
+            p("Antes de actualizar la base de datos, Shiori guarda una copia protegida. No se borra sola y no se restaura encima de tus datos: se usa con «Recuperar datos».")
+        }
+        topic("restaurar", "Restaurar", "Volver a una copia") {
+            steps(
+                "Ajustes › Copias de seguridad.",
+                "Elige la copia y pulsa «Restaurar».",
+                "Al terminar verás, por tipo, cuántos registros había, cuántos eran nuevos, cuántos se actualizaron y cuántos ya estaban al día.",
+            )
+            p("Si una copia asocia una misma fuente a obras distintas, no se unen: se mantienen separadas y se informa. Las obras con descarga automática esperan tu confirmación en Descargas antes de descargar nada.")
+        }
+        topic("recuperar", "Recuperar datos", "Juntar lo que falta sin borrar") {
+            steps(
+                "Ajustes › Copias de seguridad.",
+                "En una copia protegida (previa a una actualización), pulsa «Recuperar datos».",
+                "Shiori la abre aparte y añade lo que falte en tus datos actuales: obras, progreso, historial.",
+            )
+            p("Lo que ya tienes no se borra ni se sustituye. Sirve, por ejemplo, si tras una actualización echas algo en falta.")
+        }
+        topic("dispositivo", "Cambiar de dispositivo", "Llevar todo a otro móvil") {
+            steps(
+                "En el móvil antiguo, Ajustes › Copias de seguridad › «Guardar copia en un archivo» (por ejemplo, en la nube o para pasarlo por cable).",
+                "Instala Shiori en el nuevo y usa «Restaurar desde un archivo»: une la copia con lo que ya tengas.",
+                "Vuelve a conectar MyAnimeList si lo usabas: la sesión no viaja en las copias.",
+            )
+            p("Las extensiones se vuelven a descargar de sus repositorios y se comprueba su firma.")
+        }
+        topic("contenido", "Qué incluye y qué no", "Lo que va en una copia") {
+            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes, tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, y el progreso de estos tutoriales.")
+            p("No incluye: la sesión de MyAnimeList ni ninguna contraseña, los archivos de las extensiones ni los capítulos descargados.")
+        }
+    }
+
+    private fun customize() = category("personalizacion", "Personalización", "Colores, vista y consumo", TutorialIcon.CUSTOMIZE) {
+        topic("tema", "Tema claro y oscuro", "Temas listos") {
+            p("En Ajustes › Apariencia elige un tema: Shiori (oscuro con detalles rosas, el de serie), AMOLED, Océano, Bosque, Atardecer, Lavanda o Claro.")
+            p("Todo Shiori, también estos tutoriales, usa el tema que elijas.")
+            go(SETTINGS_APPEARANCE)
+        }
+        topic("colores", "Colores disponibles", "La rueda de color") {
+            p("Con la rueda de color cambias el color principal, el secundario, el fondo, la etiqueta «NUEVO» y el color de cada estado de lectura. «Restablecer todos los colores» vuelve a los de Shiori.")
+        }
+        topic("cuadriculas", "Cuadrículas", "Biblioteca y Descargas") {
+            p("La Biblioteca y Descargas tienen cada una su visualización: cuadrícula de 2, 3 o 4 columnas, o lista.")
+            steps(
+                "Biblioteca: botón de visualización de la propia Biblioteca, o Ajustes › Biblioteca › Visualización (3 columnas de serie).",
+                "Descargas: su propio botón de visualización (lista de serie), independiente de la Biblioteca.",
+            )
+        }
+        topic("lector", "Preferencias del lector", "Modo, leídos y datos") {
+            p("En Ajustes › Lector: modo de lectura de serie, cuándo marcar capítulos como leídos, precarga y ahorro de datos (imágenes más ligeras).")
+            go(SETTINGS_READER)
+        }
+        topic("almacenamiento", "Almacenamiento", "Caché y descargas") {
+            p("En Ajustes › Almacenamiento ves cuánto ocupa la caché de imágenes y puedes borrarla, y cuánto ocupan las descargas (tócalo para verlas o borrarlas).")
+            p("El tamaño máximo de la caché (de 150 MB a 1 GB) se elige en Ajustes › Lector › Caché temporal de imágenes. Borrar la caché no quita descargas ni progreso.")
+            go(SETTINGS_STORAGE)
+        }
+        topic("red", "Red", "Wi-Fi, datos y ahorro") {
+            steps(
+                "Precargar solo con Wi-Fi (Ajustes › Lector).",
+                "Descargas automáticas solo con Wi-Fi (Ajustes › Descargas automáticas).",
+                "Ahorro de datos en el lector.",
+            )
+        }
+    }
+
+    private fun trouble() = category("problemas", "Solución de problemas", "Qué hacer cuando algo falla", TutorialIcon.TROUBLE) {
+        topic("incompatibles", "Extensiones incompatibles", "Por qué una extensión no funciona") {
+            p("Una extensión puede no encajar con la versión de Shiori o con la API de Mihon que implementa. Shiori lo detecta, la marca «Incompatible» y la desactiva sin desinstalarla ni cerrarse.")
+            p("Busca una actualización de la extensión o usa otra fuente para esa obra.")
+            go(EXTENSIONS)
+        }
+        topic("no-aparecen", "Obras que no aparecen", "Revisa estos puntos") {
+            steps(
+                "La obra puede no tener capítulos en español.",
+                "Puede estar oculta por un filtro: +18, calidad de resultados o formato.",
+                "Prueba la búsqueda ampliada o «Buscar en todas».",
+                "Prueba con otro título (en inglés, japonés o coreano).",
+                "Una fuente con error o sin respuesta no dice nada de si tiene la obra.",
+            )
+        }
+        topic("capitulos", "Capítulos que no cargan", "En orden") {
+            steps(
+                "«Reintentar página».",
+                "«Buscar alternativa» (y «Ampliar búsqueda»).",
+                "Mira el estado de la extensión.",
+                "Cambia de fuente desde la ficha si la actual no responde.",
+            )
+        }
+        topic("diagnosticos", "Diagnósticos", "Dónde ver qué pasa") {
+            steps(
+                "Lector › Modo de lectura › «Calidad de esta página»: el progreso, la precarga y por qué un capítulo se marcó o no como leído.",
+                "Ficha › Información técnica: diagnóstico de capítulos.",
+                "Ficha › Publicación: diagnóstico de publicaciones.",
+                "Extensiones: «Copiar informe» de cada extensión.",
+            )
+            p("Todos se pueden copiar y no incluyen datos de tu cuenta.")
+        }
+        topic("modo-seguro", "Modo seguro", "Si Shiori se cierra varias veces") {
+            p("Si Shiori se cierra varias veces seguidas, arranca en modo seguro: sin ejecutar extensiones, con tu biblioteca, progreso, descargas y ajustes intactos.")
+            steps(
+                "Abre Extensiones.",
+                "Reactiva las extensiones una a una para encontrar la que falla.",
+                "«Salir del modo seguro» cuando esté resuelto.",
+            )
+        }
+        topic("actualizaciones", "Actualizaciones", "Si no llega o no se instala") {
+            steps(
+                "Ajustes › Actualizaciones › «Buscar actualizaciones ahora».",
+                "Si omitiste una versión, aquí puedes volver a buscarla.",
+                "Si Android no instala, permite instalar aplicaciones desde Shiori cuando lo pida.",
+            )
+            go(SETTINGS_UPDATES)
+        }
+        topic("informar", "Cómo informar de un error", "Qué enviar") {
+            steps(
+                "Si Shiori se cerró, al abrirlo verás el motivo con un botón para copiarlo.",
+                "Copia también el diagnóstico que corresponda (lector, capítulos, publicación o extensión).",
+                "Abre una incidencia en la página del proyecto en GitHub (sección Issues) con lo copiado y qué estabas haciendo.",
+            )
+            warn("No incluyas contraseñas, tokens ni datos de tu cuenta. Los diagnósticos de Shiori ya los excluyen.")
+        }
+    }
+}

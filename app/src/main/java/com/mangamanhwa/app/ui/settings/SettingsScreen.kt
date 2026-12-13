@@ -71,6 +71,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +95,14 @@ import java.text.DateFormat
 import java.util.Date
 
 /** Secciones de Ajustes (cada una es una pantalla propia, para encontrar todo más fácil). */
+/** Nombres de las páginas de Ajustes (los accesos de los tutoriales deben existir). */
+internal val SETTINGS_PAGE_NAMES: List<String> get() = SettingsPage.entries.map { it.name }
+
+/** Página de Ajustes que se pide abrir desde fuera (los tutoriales). Se consume al abrirla. */
+object SettingsRequests {
+    val page = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+}
+
 private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
     APPEARANCE("Apariencia", "Colores de toda la app, con rueda de color", Icons.Outlined.Palette),
     READER("Lector", "Modo de lectura, capítulos leídos y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
@@ -119,8 +129,16 @@ fun SettingsScreen(
     autoDownloads: com.mangamanhwa.app.data.download.AutoDownloads? = null,
     /** Fuentes de las extensiones activadas (para elegir proveedores principales, secundarios o excluidos). */
     searchSources: kotlinx.coroutines.flow.Flow<List<com.mangamanhwa.app.data.extensions.SourceInfo>> = kotlinx.coroutines.flow.flowOf(emptyList()),
+    onOpenTutorials: () -> Unit = {},
 ) {
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    // Un tutorial pidió abrir una página concreta («Abrir Ajustes › Lector»).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        SettingsRequests.page.collect { requested ->
+            if (requested != null && SettingsPage.entries.any { it.name == requested }) pageName = requested
+            if (requested != null) SettingsRequests.page.value = null
+        }
+    }
     val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
     BackHandler(enabled = page != null) { pageName = null }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(Settings())
@@ -131,6 +149,23 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState()),
     ) {
         if (page == null) {
+            // Tutoriales y ayuda: el mismo acceso que el birrete de Inicio (revisión v1.0.89 §16).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenTutorials)
+                    .testTag("settings_tutorials")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Icon(Icons.Outlined.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Tutoriales y ayuda", style = MaterialTheme.typography.titleMedium)
+                    Text("Aprende a usar cada parte de Shiori, paso a paso", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
             SettingsPage.entries.forEach { p ->
                 if (p == SettingsPage.BACKUP && backupManager == null) return@forEach
                 if (p == SettingsPage.MAL && malSync == null) return@forEach
@@ -166,7 +201,7 @@ fun SettingsScreen(
             SettingsPage.CALENDAR -> CalendarPage(settings, settingsRepository)
             SettingsPage.EXPLORE -> ExplorePage(settings, settingsRepository, onOpenExtensions, searchSources)
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
-            SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
+            SettingsPage.STORAGE -> StoragePage(onOpenDownloads, settings.prefetch.cacheMb)
             SettingsPage.DOWNLOADS -> Unit
             SettingsPage.AUTO_DOWNLOADS -> AutoDownloadsPage(settings, settingsRepository, autoDownloads)
             SettingsPage.MAL -> malSync?.let { MalPage(it, settings, settingsRepository) }
@@ -771,14 +806,14 @@ private fun BackupPage(settings: Settings, repo: SettingsRepository, manager: Ba
 }
 
 @Composable
-private fun StoragePage(onOpenDownloads: () -> Unit) {
+private fun StoragePage(onOpenDownloads: () -> Unit, cacheMb: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheSize by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) {
         cacheSize = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
     }
-    ActionRow("Borrar caché de imágenes", "Usado: ${cacheSize?.let(::formatBytes) ?: "…"} (máx. 200 MB, se limpia solo)") {
+    ActionRow("Borrar caché de imágenes", "Usado: ${cacheSize?.let(::formatBytes) ?: "…"} (máx. ${if (cacheMb >= 1000) "${cacheMb / 1000} GB" else "$cacheMb MB"}, se limpia solo; el tamaño se elige en Lector)") {
         scope.launch {
             withContext(Dispatchers.IO) {
                 SingletonImageLoader.get(context).diskCache?.clear()
