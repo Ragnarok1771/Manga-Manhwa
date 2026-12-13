@@ -53,7 +53,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, "migracion.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
             .allowMainThreadQueries()
             .build()
         try {
@@ -83,6 +83,21 @@ class LibraryTest {
             // v8: los vínculos con MyAnimeList guardan la cuenta (los de antes quedan "sin cuenta").
             room.malLinkDao().upsert(com.mangamanhwa.app.data.mal.MalLinkEntity(entry.mangaId, 7, "Obra", 3, 1))
             assertEquals(null, room.malLinkDao().get(entry.mangaId)!!.account)
+            // v17 (M1): ninguna obra con descarga automática tras actualizar; las tablas nuevas funcionan y
+            // las descargas que había quedan como manuales.
+            assertTrue(room.autoDownloadDao().all().isEmpty())
+            room.autoDownloadDao().exclude(listOf(com.mangamanhwa.app.data.download.DownloadExclusionEntity("c1", entry.mangaId, 1)))
+            assertEquals(listOf("c1"), room.autoDownloadDao().excluded(entry.mangaId))
+            room.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA table_info(downloads)")).use { c ->
+                var found = false
+                while (c.moveToNext()) {
+                    if (c.getString(1) == "auto") {
+                        found = true
+                        assertEquals("0", c.getString(4)) // valor por defecto: manual
+                    }
+                }
+                assertTrue(found)
+            }
         } finally {
             room.close()
         }

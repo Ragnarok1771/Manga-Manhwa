@@ -42,6 +42,9 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
    **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario, publicaciones y avisos; requisitos en
    `docs/documento-maestro.md`). Cada uno con su compilación. Al terminar M1.1 se detiene el trabajo; no
    se empieza M2 sin aprobación.
+   - Fase previa: entregada (compilación propia). Pendiente de comprobar en el móvil.
+   - M1: implementado, con las 17 pruebas de aceptación automáticas (`docs/m1-descargas-automaticas.md`).
+     Pendiente de comprobar en el móvil.
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
@@ -192,6 +195,8 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 
 ### Descargas
 
+- Descargas automáticas por obra (obra completa o capítulos pendientes, solo Wi-Fi, pausas por
+  conexión y espacio, exclusiones manuales, copias): **hechas en M1** (`docs/m1-descargas-automaticas.md`).
 - Abrir la ficha desde Descargas (también sin internet), filtro «Solo descargados», número y tamaño,
   borrar por capítulo o por obra: **adelantados y hechos en la etapa B.1** (v1.0.60), junto con la
   vista de lista o cuadrícula de 2/3/4 columnas.

@@ -16,6 +16,7 @@ import com.mangamanhwa.app.ui.theme.ThemeColor
 import com.mangamanhwa.app.ui.theme.ThemeColors
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Sync
 import com.mangamanhwa.app.data.mal.MalSync
 import android.net.Uri
@@ -96,6 +97,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
     READER("Lector", "Modo de lectura, capítulos leídos y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
     LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
     DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
+    AUTO_DOWNLOADS("Descargas automáticas", "Modalidad y conexión de las obras que la tengan activada", Icons.Outlined.DownloadForOffline),
     MAL("MyAnimeList", "Sincroniza tu lista de lectura", Icons.Outlined.Sync),
     EXPLORE("Explorar y fuentes", "Extensiones, contenido +18 y obras incompletas", Icons.Outlined.Explore),
     BACKUP("Copias de seguridad", "Automáticas, restaurar, exportar e importar", Icons.Outlined.Backup),
@@ -112,6 +114,7 @@ fun SettingsScreen(
     backupManager: BackupManager? = null,
     onOpenDownloads: () -> Unit = {},
     malSync: MalSync? = null,
+    autoDownloads: com.mangamanhwa.app.data.download.AutoDownloads? = null,
     /** Fuentes de las extensiones activadas (para elegir proveedores principales, secundarios o excluidos). */
     searchSources: kotlinx.coroutines.flow.Flow<List<com.mangamanhwa.app.data.extensions.SourceInfo>> = kotlinx.coroutines.flow.flowOf(emptyList()),
 ) {
@@ -162,6 +165,7 @@ fun SettingsScreen(
             SettingsPage.BACKUP -> backupManager?.let { BackupPage(settings, settingsRepository, it) }
             SettingsPage.STORAGE -> StoragePage(onOpenDownloads)
             SettingsPage.DOWNLOADS -> Unit
+            SettingsPage.AUTO_DOWNLOADS -> AutoDownloadsPage(settings, settingsRepository, autoDownloads)
             SettingsPage.MAL -> malSync?.let { MalPage(it, settings, settingsRepository) }
             SettingsPage.UPDATES -> UpdatesPage(settings, settingsRepository, updateViewModel)
             SettingsPage.ABOUT -> Text(
@@ -285,6 +289,56 @@ private fun ReaderPage(settings: Settings, repo: SettingsRepository) {
         subtitle = "Imágenes comprimidas: cargan antes y ocupan menos, con algo menos de calidad.",
         checked = settings.dataSaver,
         onChange = { scope.launch { repo.setDataSaver(it) } },
+    )
+}
+
+@Composable
+internal fun AutoDownloadsPage(settings: Settings, repo: SettingsRepository, auto: com.mangamanhwa.app.data.download.AutoDownloads?) {
+    val scope = rememberCoroutineScope()
+    val works by (auto?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsStateWithLifecycle(emptyList())
+    Text(
+        "Se activa obra por obra con el botón de descarga automática de su ficha (junto al orden de los " +
+            "capítulos). Ahora está activada en ${works.size} ${if (works.size == 1) "obra" else "obras"}.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+    Section("Modalidad")
+    com.mangamanhwa.app.data.download.AutoDownloadMode.entries.forEach { mode ->
+        RadioRow(mode.label, mode.description, settings.autoDownloadMode == mode) {
+            if (settings.autoDownloadMode != mode) {
+                scope.launch {
+                    repo.setAutoDownloadMode(mode)
+                    runCatching { auto?.modeChanged() }
+                }
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    SwitchRow(
+        title = "Solo con Wi-Fi",
+        subtitle = if (settings.autoDownloadWifiOnly) {
+            "Sin Wi-Fi las descargas automáticas se pausan y siguen al volver. Nunca usan datos móviles."
+        } else {
+            "También con datos móviles."
+        },
+        checked = settings.autoDownloadWifiOnly,
+        onChange = { on ->
+            scope.launch {
+                repo.setAutoDownloadWifiOnly(on)
+                runCatching { auto?.connectionChanged(on) }
+            }
+        },
+    )
+    Text(
+        "Se descargan solo capítulos del cómic de la fuente elegida en cada obra: sin avisos, anuncios, " +
+            "capítulos de novela ni repetidos. Lo nuevo se descarga cuando Shiori lo detecta (revisión " +
+            "periódica, actualizar la Biblioteca o abrir la ficha), no al instante. Si borras a mano un " +
+            "capítulo descargado, no se vuelve a descargar solo. Las descargas no se borran al leerlas.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 

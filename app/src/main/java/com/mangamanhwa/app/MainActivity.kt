@@ -324,6 +324,7 @@ private fun App() {
                     backupManager = container.backupManager,
                     onOpenDownloads = { NavGuard.navigate(navController, entry, DownloadsRoute) },
                     malSync = container.malSync,
+                    autoDownloads = container.autoDownloads,
                     searchSources = container.extensionCatalog.sources,
                 )
             }

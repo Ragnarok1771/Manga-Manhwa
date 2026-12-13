@@ -41,7 +41,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 16
+private const val DB_VERSION = 17
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -76,6 +76,23 @@ class AppContainer(context: Context) {
     val downloads = DownloadManager(context, database)
     val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads).also { repo ->
         repo.isOnline = { com.mangamanhwa.app.data.Network.isOnline(context) }
+    }
+    /** Descargas automáticas por obra (M1), sobre la misma cola que las manuales. */
+    val autoDownloads = com.mangamanhwa.app.data.download.AutoDownloads(
+        context, database, downloads, settings,
+        chaptersOf = { source -> repository.chapters(source) },
+        mangaOf = { workId, source ->
+            database.libraryDao().get(workId)?.let { entry ->
+                com.mangamanhwa.app.data.Manga(
+                    id = source, title = entry.title, coverUrl = entry.coverUrl, description = "", status = null,
+                    year = null, originalLanguage = entry.originalLanguage, genres = emptyList(), authors = emptyList(),
+                )
+            } ?: runCatching { repository.manga(source) }.getOrNull()
+        },
+        isOnline = { com.mangamanhwa.app.data.Network.isOnline(context) },
+    ).also { auto ->
+        repository.autoDownloads = auto
+        repository.onChaptersChecked = { workId, chapters -> auto.reconcile(workId, chapters) }
     }
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager).also { backups ->
@@ -153,7 +170,10 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             }
         }
         // Si la app se cerró con descargas pendientes, siguen solas.
-        ProcessScope.launch { runCatching { container.downloads.resume() } }
+        ProcessScope.launch {
+            runCatching { container.downloads.resume() }
+            runCatching { container.autoDownloads.resumePaused() }
+        }
         // MyAnimeList: si hace más de unas horas de la última sincronización, se hace al rato de abrir.
         ProcessScope.launch {
             kotlinx.coroutines.delay(20_000)

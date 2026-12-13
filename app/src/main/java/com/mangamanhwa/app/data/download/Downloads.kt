@@ -43,8 +43,21 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-/** Estado de una descarga. */
-enum class DownloadState { QUEUED, RUNNING, DONE, FAILED }
+/**
+ * Estado de una descarga. PAUSED_NETWORK: esperando una red permitida (sin conexión, o sin Wi-Fi con
+ * «solo Wi-Fi» en las automáticas). PAUSED_SPACE: el móvil se quedaba sin espacio.
+ */
+enum class DownloadState(val label: String) {
+    QUEUED("Pendiente"),
+    RUNNING("Descargando"),
+    DONE("Completada"),
+    FAILED("Error"),
+    PAUSED_NETWORK("Pausada: esperando conexión"),
+    PAUSED_SPACE("Pausada: falta espacio"),
+}
+
+/** Una descarga se detiene a medias y queda pausada (no es un error): se reanuda sola. */
+internal class DownloadPaused(val state: DownloadState) : Exception(state.label)
 
 /**
  * Un capítulo descargado (o en cola). Guarda lo necesario para mostrar la obra y el capítulo
@@ -72,6 +85,8 @@ data class DownloadEntity(
     val createdAt: Long,
     /** La obra en la fuente del capítulo ([mangaId] es la identidad de Shiori). Da también su carpeta. */
     val sourceId: String? = null,
+    /** La puso en cola la descarga automática de la obra (M1), no el usuario. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val auto: Boolean = false,
 ) {
     val downloadState: DownloadState get() = DownloadState.entries.firstOrNull { it.name == state } ?: DownloadState.FAILED
 
@@ -145,6 +160,10 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE chapterId IN (:ids)")
     suspend fun delete(ids: List<String>)
+
+    /** Lo pausado por [state] vuelve a la cola. */
+    @Query("UPDATE downloads SET state = 'QUEUED', error = NULL WHERE state = :state")
+    suspend fun resume(state: String): Int
 }
 
 /**
@@ -164,10 +183,14 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         workId?.let { dao.observeManga(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }
 
-    /** Pone en cola los capítulos que aún no están descargados ni en cola. */
-    suspend fun enqueue(manga: Manga, chapters: List<Chapter>) {
+    /**
+     * Pone en cola los capítulos que aún no están descargados ni en cola. [auto]: los pide la descarga
+     * automática; si los pide el usuario, dejan de estar excluidos de la automática.
+     */
+    suspend fun enqueue(manga: Manga, chapters: List<Chapter>, auto: Boolean = false) {
         if (chapters.isEmpty()) return
         val workId = works.ensure(manga.id, manga.title, manga.coverUrl, manga.originalLanguage)
+        if (!auto) db.autoDownloadDao().unexclude(chapters.map { it.id })
         val existing = dao.get(chapters.map { it.id }).associateBy { it.chapterId }
         val now = System.currentTimeMillis()
         // Se descargan en orden de lectura (del primero al último).
@@ -190,6 +213,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 publishedAt = c.publishedAt,
                 state = DownloadState.QUEUED.name,
                 createdAt = now + index,
+                auto = auto,
             )
         }
         if (rows.isEmpty()) return
@@ -203,11 +227,23 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         DownloadWorker.start(context)
     }
 
-    /** Quita de la cola o borra lo descargado. */
-    suspend fun delete(chapterIds: List<String>) {
+    /**
+     * Quita de la cola o borra lo descargado. [byUser]: lo pide el usuario; si la obra tiene descarga
+     * automática (o la fila la puso ella), esos capítulos quedan excluidos de la automática hasta que el
+     * usuario vuelva a pedirlos (si no, se volverían a bajar enseguida).
+     */
+    suspend fun delete(chapterIds: List<String>, byUser: Boolean = true) {
         if (chapterIds.isEmpty()) return
         val rows = dao.get(chapterIds)
+        if (byUser) {
+            val autoWorks = db.autoDownloadDao().all().mapTo(HashSet()) { it.workId }
+            val now = System.currentTimeMillis()
+            val excluded = rows.filter { it.auto || it.mangaId in autoWorks }.map { DownloadExclusionEntity(it.chapterId, it.mangaId, now) }
+            if (excluded.isNotEmpty()) db.autoDownloadDao().exclude(excluded)
+        }
         dao.delete(chapterIds)
+        // Al liberar sitio, lo pausado por falta de espacio sigue.
+        if (byUser && hasSpace() && dao.resume(DownloadState.PAUSED_SPACE.name) > 0) DownloadWorker.start(context)
         withContext(Dispatchers.IO) {
             rows.forEach { row ->
                 val file = fileFor(row)
@@ -228,6 +264,36 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
             }
         }
     }
+
+    /**
+     * Espacio que se puede usar en la carpeta de las descargas, contando la caché que Android puede liberar
+     * (se puede cambiar en las pruebas). Si no se puede saber, no se bloquea nada.
+     */
+    @Volatile var freeSpace: () -> Long = {
+        runCatching {
+            val storage = context.getSystemService(android.os.storage.StorageManager::class.java)
+            storage.getAllocatableBytes(storage.getUuidForPath(context.filesDir))
+        }.getOrElse { runCatching { context.filesDir.usableSpace }.getOrDefault(Long.MAX_VALUE) }
+    }
+
+    /** Queda sitio para seguir descargando sin llenar el móvil. */
+    fun hasSpace(): Boolean = freeSpace() >= MIN_FREE_BYTES
+
+    /** Si hay ahora una red sin límite de datos (Wi-Fi); se puede cambiar en las pruebas. */
+    @Volatile var unmetered: () -> Boolean = {
+        runCatching {
+            val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+            manager?.getNetworkCapabilities(manager.activeNetwork)
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        }.getOrDefault(false)
+    }
+
+    @Volatile var online: () -> Boolean = { com.mangamanhwa.app.data.Network.isOnline(context) }
+
+    /** Solo para las pruebas: de dónde salen las páginas, sus bytes y la preferencia «solo Wi-Fi». */
+    @Volatile internal var pagesOf: (suspend (String) -> List<String>)? = null
+    @Volatile internal var bytesOf: (suspend (String) -> ByteArray)? = null
+    @Volatile internal var wifiOnlyOf: (suspend () -> Boolean)? = null
 
     suspend fun deleteAll() {
         val ids = dao.all().map { it.chapterId }
@@ -269,6 +335,45 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     internal fun fileFor(mangaId: String, chapterId: String) = File(mangaDir(mangaId), "${hash(chapterId)}.cbz")
 
     /**
+     * Descarga la cola, de uno en uno, hasta vaciarla o hasta [isStopped]. Lo que no puede seguir queda
+     * pausado (sin red permitida o sin espacio), no fallido. Devuelve si hay que esperar a una red.
+     */
+    internal suspend fun processQueue(wifiOnly: Boolean, isStopped: () -> Boolean): Boolean {
+        var waitNetwork = false
+        while (!isStopped()) {
+            val row = dao.nextQueued() ?: break
+            try {
+                // Automática con «solo Wi-Fi» sin Wi-Fi: espera, sin gastar datos móviles (ni pedir la lista).
+                if (row.auto && wifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
+                if (!hasSpace()) throw DownloadPaused(DownloadState.PAUSED_SPACE)
+                download(row, isStopped)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: DownloadPaused) {
+                if (dao.get(row.chapterId) != null) dao.setState(row.chapterId, e.state.name, 0, row.pageCount, null)
+                if (e.state == DownloadState.PAUSED_NETWORK) waitNetwork = true
+                // Sin sitio no se sigue con ninguna: se reanuda cuando vuelva a haber espacio.
+                if (e.state == DownloadState.PAUSED_SPACE) {
+                    dao.all().filter { it.downloadState == DownloadState.QUEUED }
+                        .forEach { dao.setState(it.chapterId, DownloadState.PAUSED_SPACE.name, 0, it.pageCount, null) }
+                }
+            } catch (e: Exception) {
+                if (dao.get(row.chapterId) != null) {
+                    if (row.auto && !online()) {
+                        // Se cortó la conexión: una automática espera a que vuelva (no es un error).
+                        dao.setState(row.chapterId, DownloadState.PAUSED_NETWORK.name, 0, row.pageCount, null)
+                        waitNetwork = true
+                    } else {
+                        val message = (e as? IOException)?.message ?: "No se pudo descargar."
+                        dao.setState(row.chapterId, DownloadState.FAILED.name, 0, row.pageCount, message)
+                    }
+                }
+            }
+        }
+        return waitNetwork
+    }
+
+    /**
      * Archivo de un capítulo descargado. La carpeta sale del identificador de la obra en su fuente,
      * igual que antes de la identidad propia: los archivos ya descargados no se mueven.
      */
@@ -276,13 +381,15 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
 
     /** Descarga un capítulo de la cola. Devuelve false si se canceló mientras tanto. */
     internal suspend fun download(row: DownloadEntity, isStopped: () -> Boolean): Boolean {
-        val container = context.appContainer
-        val dataSaver = container.settings.current().dataSaver
-        val urls = container.repository.remotePageUrls(row.chapterId, dataSaver)
+        val urls = pagesOf?.invoke(row.chapterId) ?: run {
+            val container = context.appContainer
+            container.repository.remotePageUrls(row.chapterId, container.settings.current().dataSaver)
+        }
         if (urls.isEmpty()) throw IOException("El capítulo no tiene páginas.")
         dao.setState(row.chapterId, DownloadState.RUNNING.name, 0, urls.size, null)
         val target = fileFor(row)
         val partial = File(target.parentFile, target.name + ".part")
+        val autoWifiOnly = row.auto && (wifiOnlyOf?.invoke() ?: context.appContainer.settings.current().autoDownloadWifiOnly)
         com.mangamanhwa.app.data.ReaderPriority.downloading = true
         try {
             withContext(Dispatchers.IO) {
@@ -290,6 +397,10 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 ZipOutputStream(partial.outputStream().buffered()).use { zip ->
                     urls.forEachIndexed { index, url ->
                         if (isStopped() || dao.get(row.chapterId) == null) return@withContext
+                        // Sin sitio, o una automática con «solo Wi-Fi» que perdió el Wi-Fi: se pausa (nunca
+                        // datos móviles sin permiso) y no queda nada a medias.
+                        if (!hasSpace()) throw DownloadPaused(DownloadState.PAUSED_SPACE)
+                        if (autoWifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
                         // Si el lector está cargando una página que se ve, la descarga le cede el paso un
                         // momento (Anexo I §9): no se detiene, solo espera a que termine esa página.
                         com.mangamanhwa.app.data.ReaderPriority.awaitReader()
@@ -301,6 +412,9 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                     }
                 }
             }
+        } catch (e: DownloadPaused) {
+            partial.delete()
+            throw e
         } finally {
             com.mangamanhwa.app.data.ReaderPriority.downloading = false
         }
@@ -333,6 +447,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     }
 
     private suspend fun fetch(url: String): ByteArray {
+        bytesOf?.let { return it(url) }
         val container = context.appContainer
         if (url.startsWith("${ExtImages.SCHEME}://")) return container.extensionCatalog.imageBytes(url)
         return withContext(Dispatchers.IO) {
@@ -354,9 +469,16 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         if (all.any { it.downloadState == DownloadState.QUEUED || it.downloadState == DownloadState.RUNNING }) {
             DownloadWorker.start(context)
         }
+        // Las pausadas por la conexión esperan a una red permitida (Android avisa cuando la hay).
+        if (all.any { it.downloadState == DownloadState.PAUSED_NETWORK }) {
+            AutoDownloads.scheduleResume(context, context.appContainer.settings.current().autoDownloadWifiOnly)
+        }
     }
 
-    private companion object {
+    companion object {
+        /** Se deja siempre libre al menos esto (no se llena el móvil con descargas). */
+        const val MIN_FREE_BYTES = 300L * 1024 * 1024
+
         fun hash(text: String): String =
             MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
 
@@ -379,19 +501,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // Lo que quedó "descargando" de una vez anterior vuelve a la cola.
         dao.all().filter { it.downloadState == DownloadState.RUNNING }
             .forEach { dao.setState(it.chapterId, DownloadState.QUEUED.name, 0, it.pageCount, null) }
-        while (!isStopped) {
-            val row = dao.nextQueued() ?: break
-            try {
-                manager.download(row) { isStopped }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (dao.get(row.chapterId) != null) {
-                    val message = (e as? IOException)?.message ?: "No se pudo descargar."
-                    dao.setState(row.chapterId, DownloadState.FAILED.name, 0, row.pageCount, message)
-                }
-            }
-        }
+        val wifiOnly = container.settings.current().autoDownloadWifiOnly
+        val waitNetwork = manager.processQueue(wifiOnly) { isStopped }
+        if (waitNetwork) AutoDownloads.scheduleResume(applicationContext, wifiOnly)
         return Result.success()
     }
 

@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.MyLocation
@@ -156,6 +158,16 @@ fun DetailScreen(
                 else "$name no está descargado y no hay conexión. Estos son los capítulos que tienes sin internet.",
             )
         }
+    }
+
+    state.autoNotice?.let { notice ->
+        androidx.compose.runtime.LaunchedEffect(notice) {
+            viewModel.consumeAutoNotice()
+            snackbar.showSnackbar(notice)
+        }
+    }
+    state.autoConfirm?.let { confirm ->
+        AutoDownloadConfirmDialog(confirm, onConfirm = viewModel::confirmAutoDownload, onDismiss = viewModel::dismissAutoConfirm)
     }
 
     Scaffold(
@@ -286,6 +298,7 @@ fun DetailScreen(
                         onToggleOrder = viewModel::toggleOrder,
                         onLocate = ::locateCurrent,
                         onDownloadedOnly = viewModel::setDownloadedOnly,
+                        onAutoDownload = viewModel::toggleAutoDownload,
                     )
                 }
                 when {
@@ -639,6 +652,7 @@ internal fun ChaptersHeader(
     onToggleOrder: () -> Unit,
     onLocate: () -> Unit,
     onDownloadedOnly: (Boolean) -> Unit,
+    onAutoDownload: () -> Unit = {},
 ) {
     Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -662,6 +676,7 @@ internal fun ChaptersHeader(
             IconButton(onClick = onLocate, enabled = enabled, modifier = Modifier.testTag(LOCATE_TAG)) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Ir al capítulo actual")
             }
+            AutoDownloadButton(on = state.autoDownload, enabled = state.manga != null, onClick = onAutoDownload)
         }
         if (state.downloadedCount > 0 || state.downloadedOnly) {
             androidx.compose.material3.FilterChip(
@@ -678,6 +693,77 @@ internal fun ChaptersHeader(
     }
 }
 
+/**
+ * Descarga automática de la obra: un icono propio (no el de descargar un capítulo), relleno y en el
+ * color principal cuando está activada, de contorno y apagado cuando no; la descripción dice el estado.
+ */
+@Composable
+internal fun AutoDownloadButton(on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val colors = if (on) {
+        androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors()
+    } else {
+        androidx.compose.material3.IconButtonDefaults.iconButtonColors()
+    }
+    androidx.compose.material3.FilledTonalIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = colors,
+        modifier = Modifier.testTag(AUTO_DOWNLOAD_TAG),
+    ) {
+        Icon(
+            if (on) Icons.Filled.DownloadForOffline else Icons.Outlined.DownloadForOffline,
+            contentDescription = if (on) "Descarga automática activada. Desactivar" else "Descarga automática desactivada. Activar",
+            tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Antes de activar la descarga automática: la modalidad, la conexión y cuánto se pondría en cola. */
+@Composable
+internal fun AutoDownloadConfirmDialog(confirm: AutoConfirm, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Descarga automática") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Modalidad: ${confirm.mode.label}. ${confirm.mode.description}")
+                Text(
+                    when (confirm.count) {
+                        null -> "Los capítulos que toquen se pondrán en cola en cuanto se cargue la lista."
+                        0 -> "Ahora no hay capítulos que descargar; se descargarán los que se publiquen."
+                        1 -> "Se pondrá en cola 1 capítulo ahora, y después los que se publiquen."
+                        else -> "Se pondrán en cola ${confirm.count} capítulos ahora, y después los que se publiquen."
+                    },
+                    fontWeight = if ((confirm.count ?: 0) >= LARGE_AUTO_DOWNLOAD) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                )
+                Text(
+                    if (confirm.wifiOnly) "Solo con Wi-Fi: sin Wi-Fi se pausa y sigue al volver."
+                    else "También con datos móviles (puedes cambiarlo en Ajustes).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!confirm.inLibrary) {
+                    Text(
+                        "No está en tu biblioteca: no recibirás avisos de esta obra, pero sus capítulos nuevos se descargarán en la revisión periódica o al abrir esta ficha.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "La modalidad y la conexión se cambian en Ajustes › Descargas automáticas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Activar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** A partir de cuántos capítulos se resalta que es una descarga grande. */
+internal const val LARGE_AUTO_DOWNLOAD = 20
+internal const val AUTO_DOWNLOAD_TAG = "chapters-auto-download"
 internal const val SORT_TAG = "chapters-sort"
 internal const val LOCATE_TAG = "chapters-locate"
 internal const val ENDED_UNMARKED_TAG = "ended-unmarked"
@@ -891,6 +977,11 @@ private fun DownloadButton(
                 Icons.Outlined.ErrorOutline,
                 contentDescription = "Falló la descarga, reintentar",
                 tint = MaterialTheme.colorScheme.error,
+            )            // Pausada (sin red permitida o sin espacio): se reanuda sola; tocar la cancela.
+            DownloadState.PAUSED_NETWORK, DownloadState.PAUSED_SPACE -> Icon(
+                Icons.Outlined.Schedule,
+                contentDescription = "${state.label}, tocar para cancelar",
+                tint = MaterialTheme.colorScheme.tertiary,
             )
         }
     }

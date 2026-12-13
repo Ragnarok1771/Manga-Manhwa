@@ -79,6 +79,12 @@ data class ShioriBackup(
     val chapterKinds: Map<String, String> = emptyMap(),
     /** Lo que dijo el usuario de cada fuente («Sí es esta obra» / «No es»): referencia → veredicto. */
     val sourceVerdicts: Map<String, String> = emptyMap(),
+    /**
+     * Obras con descarga automática y capítulos que el usuario quitó a mano (M1). Añadido sin cambiar
+     * el número de formato: las versiones que no lo conocen lo ignoran. Nunca los archivos descargados.
+     */
+    val autoDownloads: List<com.mangamanhwa.app.data.download.AutoDownloadEntity> = emptyList(),
+    val downloadExclusions: List<com.mangamanhwa.app.data.download.DownloadExclusionEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -168,6 +174,8 @@ class BackupManager(
             formatOverrides = db.formatDao().overrides(),
             chapterKinds = com.mangamanhwa.app.data.works.ChapterKindOverrides.all(),
             sourceVerdicts = runCatching { com.mangamanhwa.app.data.works.RefMetaStore(db).verdicts() }.getOrDefault(emptyMap()),
+            autoDownloads = runCatching { db.autoDownloadDao().all() }.getOrDefault(emptyList()),
+            downloadExclusions = runCatching { db.autoDownloadDao().allExclusions() }.getOrDefault(emptyList()),
         )
     }
 
@@ -426,6 +434,7 @@ class BackupManager(
         val linksTally = Tally(backup.malLinks.size)
         var separated = 0
         var corrections = 0
+        var newAutoDownloads = 0
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
             val identity = BackupIdentity(db)
@@ -496,7 +505,16 @@ class BackupManager(
             formatDao.upsert(backup.formatOverrides.map { it.copy(mangaId = ids[it.mangaId] ?: it.mangaId) }.filter { it.mangaId !in currentFormats })
             // «Sí es» / «No es» de cada fuente: se añaden los que falten (los del móvil mandan).
             corrections += com.mangamanhwa.app.data.works.RefMetaStore(db).mergeVerdicts(backup.sourceVerdicts)
+            // Descargas automáticas: se añaden las obras que falten y sus exclusiones (las del móvil mandan).
+            val autoDao = db.autoDownloadDao()
+            val enabled = autoDao.all().mapTo(HashSet()) { it.workId }
+            val restoredAuto = backup.autoDownloads.map { it.copy(workId = ids[it.workId] ?: it.workId) }.filter { it.workId !in enabled }
+            autoDao.upsert(restoredAuto)
+            newAutoDownloads = restoredAuto.size
+            autoDao.exclude(backup.downloadExclusions.map { it.copy(workId = ids[it.workId] ?: it.workId) })
         }
+        // No se empieza ninguna descarga por lo recuperado hasta que el usuario lo confirme (sin avalanchas).
+        if (newAutoDownloads > 0) settings.setAutoDownloadsAwaitConfirm(true)
         // Tipos de capítulo corregidos: igual, sin pisar los del móvil.
         corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.

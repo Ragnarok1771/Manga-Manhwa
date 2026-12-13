@@ -94,6 +94,14 @@ data class DetailState(
     val comparing: Boolean = false,
     /** Mostrar solo los capítulos descargados (al entrar desde Descargas, o a mano). */
     val downloadedOnly: Boolean = false,
+    /** Descarga automática de esta obra (M1): activada o no, y la modalidad y conexión generales. */
+    val autoDownload: Boolean = false,
+    val autoMode: com.mangamanhwa.app.data.download.AutoDownloadMode = com.mangamanhwa.app.data.download.AutoDownloadMode.PENDING,
+    val autoWifiOnly: Boolean = true,
+    /** Confirmación antes de activarla (cuántos capítulos se pondrían en cola ahora). */
+    val autoConfirm: AutoConfirm? = null,
+    /** Lo último que pasó al activarla o desactivarla (se muestra un momento). */
+    val autoNotice: String? = null,
 ) {
     /** Los capítulos descargados (de cualquier fuente de la obra): se leen sin internet. */
     // Se calculan una vez por estado (no en cada recomposición): con cientos de capítulos se nota.
@@ -193,6 +201,17 @@ data class WorkIdentity(
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+/** Lo que se muestra antes de activar la descarga automática de una obra. */
+data class AutoConfirm(
+    /** Capítulos que se pondrían en cola ahora (null = aún no se sabe: la lista no ha cargado). */
+    val count: Int?,
+    val mode: com.mangamanhwa.app.data.download.AutoDownloadMode,
+    val wifiOnly: Boolean,
+    /** Si no está en la biblioteca, no hay avisos: lo nuevo se detecta en la revisión periódica o al abrir su ficha. */
+    val inLibrary: Boolean,
+    val title: String,
+)
+
 class DetailViewModel(
     private val mangaId: String,
     private val repository: MangaRepository,
@@ -279,7 +298,19 @@ class DetailViewModel(
         viewModelScope.launch {
             repository.observeSourceCheck(mangaId).collect { check -> remote.update { it.copy(sourceCheck = check) } }
         }
+        repository.autoDownloads?.let { auto ->
+            viewModelScope.launch {
+                repository.works.observeWorkId(mangaId)
+                    .flatMapLatest { workId -> workId?.let { auto.observe(it).map { row -> row != null } } ?: flowOf(false) }
+                    .distinctUntilChanged()
+                    .collect { on -> remote.update { it.copy(autoDownload = on) } }
+            }
+        }
         settings?.let { prefs ->
+            viewModelScope.launch {
+                prefs.settings.map { it.autoDownloadMode to it.autoDownloadWifiOnly }.distinctUntilChanged()
+                    .collect { (mode, wifi) -> remote.update { it.copy(autoMode = mode, autoWifiOnly = wifi) } }
+            }
             viewModelScope.launch {
                 repository.works.observeWorkId(mangaId)
                     .flatMapLatest { workId -> workId?.let { prefs.chapterOrder(it) } ?: flowOf(false) }
@@ -348,6 +379,8 @@ class DetailViewModel(
                     repository.markSeen(mangaId, ChapterClassifier.narrativeNumbers(chapters).maxOrNull(), chapters)
                     // Lo leído en MyAnimeList se marca también aquí (solo avanza).
                     runCatching { mal?.applyProgress(mangaId, chapters) }
+                    // Descarga automática: lo publicado que se ve al abrir la ficha también se pone en cola.
+                    reconcileAuto(chapters)
                 }
                 .onFailure { e -> remote.update { it.copy(chaptersLoading = false, chaptersError = e.toUserMessage()) } }
         }
@@ -757,6 +790,70 @@ class DetailViewModel(
         val manga = state.value.manga ?: return
         val manager = repository.downloads ?: return
         viewModelScope.launch { runCatching { manager.enqueue(manga, chapters) } }
+    }
+
+    private suspend fun reconcileAuto(chapters: List<Chapter>) {
+        val auto = repository.autoDownloads ?: return
+        val workId = repository.works.workIdOf(mangaId) ?: return
+        if (!auto.isEnabled(workId)) return
+        runCatching { auto.reconcile(workId, chapters) }
+    }
+
+    /** La fuente que se descargaría: la activa de la biblioteca o la de esta ficha. */
+    private fun autoSource(s: DetailState): String? =
+        s.library?.sourceId ?: s.chapters.firstOrNull()?.mangaId ?: s.activeRef
+
+    /**
+     * Botón de descarga automática: si está activada, se desactiva (lo pendiente automático se
+     * cancela; lo descargado y lo manual se conserva). Si no, se calcula cuántos capítulos tocarían y
+     * se pide confirmación con la modalidad y la conexión configuradas.
+     */
+    fun toggleAutoDownload() {
+        val auto = repository.autoDownloads ?: return
+        val s = state.value
+        val manga = s.manga ?: return
+        viewModelScope.launch {
+            if (s.autoDownload) {
+                val workId = repository.works.workIdOf(mangaId) ?: return@launch
+                runCatching { auto.disable(workId) }
+                remote.update { it.copy(autoNotice = "Descarga automática desactivada. Lo ya descargado se conserva.") }
+                return@launch
+            }
+            val workId = repository.works.workIdOf(mangaId)
+            val source = autoSource(s)
+            val own = s.chapters.filter { it.mangaId == source }
+            val count = if (workId != null && own.isNotEmpty()) runCatching { auto.preview(workId, own) }.getOrNull() else null
+            remote.update {
+                it.copy(autoConfirm = AutoConfirm(count = count, mode = s.autoMode, wifiOnly = s.autoWifiOnly, inLibrary = s.library != null, title = manga.title))
+            }
+        }
+    }
+
+    fun dismissAutoConfirm() = remote.update { it.copy(autoConfirm = null) }
+
+    fun consumeAutoNotice() = remote.update { it.copy(autoNotice = null) }
+
+    fun confirmAutoDownload() {
+        val auto = repository.autoDownloads ?: return
+        val s = state.value
+        val manga = s.manga ?: return
+        remote.update { it.copy(autoConfirm = null) }
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId)
+                ?: runCatching { repository.works.ensure(manga.id, manga.title, manga.coverUrl, manga.originalLanguage) }.getOrNull()
+                ?: return@launch
+            val source = autoSource(s)
+            val own = s.chapters.filter { it.mangaId == source }.takeIf { it.isNotEmpty() }
+            val queued = runCatching { auto.enable(workId, source, own) }.getOrDefault(0)
+            remote.update {
+                it.copy(
+                    autoNotice = when {
+                        queued > 0 -> "Descarga automática activada: $queued ${if (queued == 1) "capítulo" else "capítulos"} en cola."
+                        else -> "Descarga automática activada. Los capítulos nuevos se descargarán cuando se detecten."
+                    },
+                )
+            }
+        }
     }
 
     /** Los [count] siguientes sin leer (desde donde se va). */

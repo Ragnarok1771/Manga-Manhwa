@@ -14,7 +14,7 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 | Bloque | Contenido | Estado |
 |---|---|---|
 | Previa | Fluidez del lector e integridad del progreso (Anexo I) | **Autorizada** — ver `docs/fase-previa-m1.md` |
-| M1 | Descargas automáticas por obra | **Autorizado** (después de la fase previa) |
+| M1 | Descargas automáticas por obra | **Implementado** — ver `docs/m1-descargas-automaticas.md` (pendiente de comprobar en el móvil) |
 | M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Autorizado** (después de M1) |
 | M2 | Lector avanzado | Sin autorizar |
 | M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
@@ -40,7 +40,9 @@ y contención de extensiones, compatibilidad ABI, R8 y modo seguro. No se cambia
 causa justificada. Sin servidores de pago, root, Shizuku ni dependencias de aplicaciones externas.
 Shiori sigue siendo una app para teléfonos Android. El nombre y el icono no cambian.
 
-## M1 — Descargas automáticas por obra (autorizado)
+## M1 — Descargas automáticas por obra (autorizado; implementado)
+
+Cómo se ha hecho, pruebas y comprobaciones pendientes: `docs/m1-descargas-automaticas.md`.
 
 ### Botón en la ficha
 

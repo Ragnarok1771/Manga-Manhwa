@@ -92,6 +92,7 @@ data class DownloadsState(
     val totalChapters: Int get() = works.sumOf { it.chapters.size }
     val totalBytes: Long get() = works.sumOf { it.bytes }
     val failed: Int get() = queue.count { it.downloadState == DownloadState.FAILED }
+    val paused: Int get() = queue.count { it.downloadState == DownloadState.PAUSED_NETWORK || it.downloadState == DownloadState.PAUSED_SPACE }
 }
 
 class DownloadsViewModel(
@@ -99,6 +100,28 @@ class DownloadsViewModel(
     private val settings: com.mangamanhwa.app.data.SettingsRepository? = null,
     repository: com.mangamanhwa.app.data.MangaRepository? = null,
 ) : ViewModel() {
+    private val auto = repository?.autoDownloads
+
+    /**
+     * Obras con descarga automática recuperadas de una copia que esperan confirmación antes de empezar
+     * (0 = nada pendiente).
+     */
+    val restorePending: StateFlow<Int> = if (auto == null || settings == null) {
+        kotlinx.coroutines.flow.MutableStateFlow(0)
+    } else {
+        kotlinx.coroutines.flow.combine(settings.settings.map { it.autoDownloadsAwaitConfirm }, auto.observeAll()) { waiting, works ->
+            if (waiting) works.size else 0
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    }
+
+    fun confirmRestored() {
+        viewModelScope.launch { runCatching { auto?.confirmRestored() } }
+    }
+
+    fun declineRestored() {
+        viewModelScope.launch { runCatching { auto?.declineRestored() } }
+    }
+
     val state: StateFlow<DownloadsState> = kotlinx.coroutines.flow.combine(
         manager.observeAll(),
         repository?.observeLatestProgress() ?: kotlinx.coroutines.flow.flowOf(emptyMap()),
@@ -181,10 +204,11 @@ fun DownloadsContent(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val layout by viewModel.layout.collectAsStateWithLifecycle()
+    val restorePending by viewModel.restorePending.collectAsStateWithLifecycle()
     var confirmAll by remember { mutableStateOf(false) }
     var confirmWork by remember { mutableStateOf<DownloadedWork?>(null) }
 
-    if (state.loaded && state.queue.isEmpty() && state.works.isEmpty()) {
+    if (state.loaded && state.queue.isEmpty() && state.works.isEmpty() && restorePending == 0) {
         MessageBox(
             "Aún no tienes descargas.\n\nEn la ficha de una obra, toca el icono de descarga de un capítulo " +
                 "(o el de arriba para bajar varios) y podrás leerlo sin internet.",
@@ -223,6 +247,11 @@ fun DownloadsContent(
                         )
                     }
                     com.mangamanhwa.app.ui.library.LayoutPicker(layout, viewModel::setLayout)
+                }
+            }
+            if (restorePending > 0) {
+                item(key = "restore-confirm", span = full) {
+                    RestoredAutoCard(restorePending, onStart = viewModel::confirmRestored, onDecline = viewModel::declineRestored)
                 }
             }
             item(key = "delete-all", span = full) {
@@ -286,7 +315,7 @@ fun DownloadsContent(
 }
 
 @Composable
-private fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
+internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -309,20 +338,64 @@ private fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
                     )
                 }
                 DownloadState.FAILED -> Text(
-                    item.error ?: "No se pudo descargar.",
+                    "${item.downloadState.label}: ${item.error ?: "No se pudo descargar."}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                DownloadState.PAUSED_NETWORK -> Text(
+                    "${item.downloadState.label} (sigue sola al volver ${if (item.auto) "la conexión permitida" else "la conexión"})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                DownloadState.PAUSED_SPACE -> Text(
+                    "${item.downloadState.label} (sigue sola al liberar espacio)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
                 else -> Text(
-                    "En espera (se descarga con internet)",
+                    "${item.downloadState.label} (se descarga con internet)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (item.auto) {
+                Text(
+                    "Automática",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
-        IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, contentDescription = "Cancelar") }
+        IconButton(onClick = onCancel) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = if (item.auto) "Cancelar (no se volverá a descargar sola)" else "Cancelar",
+            )
+        }
+    }
+}
+
+/** Tras restaurar una copia: obras con descarga automática que no empiezan hasta que el usuario lo diga. */
+@Composable
+internal fun RestoredAutoCard(works: Int, onStart: () -> Unit, onDecline: () -> Unit) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "La copia restaurada tiene la descarga automática activada en $works ${if (works == 1) "obra" else "obras"}.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "Puede suponer muchas descargas. No empieza ninguna hasta que lo confirmes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDecline) { Text("Desactivarla") }
+                TextButton(onClick = onStart) { Text("Empezar") }
+            }
+        }
     }
 }
 

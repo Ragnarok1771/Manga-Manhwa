@@ -306,8 +306,10 @@ interface ProgressDao {
         com.mangamanhwa.app.data.works.RefMetaEntity::class,
         com.mangamanhwa.app.data.mal.MalMetaEntity::class,
         com.mangamanhwa.app.data.update.PublicationEventEntity::class,
+        com.mangamanhwa.app.data.download.AutoDownloadEntity::class,
+        com.mangamanhwa.app.data.download.DownloadExclusionEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -327,6 +329,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun refMetaDao(): com.mangamanhwa.app.data.works.RefMetaDao
     abstract fun malMetaDao(): com.mangamanhwa.app.data.mal.MalMetaDao
     abstract fun publicationEventDao(): com.mangamanhwa.app.data.update.PublicationEventDao
+    abstract fun autoDownloadDao(): com.mangamanhwa.app.data.download.AutoDownloadDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -334,8 +337,26 @@ abstract class AppDatabase : RoomDatabase() {
             arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-                MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
+                MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
             )
+        }
+
+        /**
+         * v17 (solo añade dos tablas y una columna, sin tocar los datos; M1): obras con descarga automática,
+         * capítulos que el usuario quitó a mano (no se vuelven a bajar solos) y qué descargas puso en
+         * cola la automática. Las descargas que ya había quedan como manuales.
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `auto_downloads` (`workId` TEXT NOT NULL, `sourceId` TEXT, `enabledAt` INTEGER NOT NULL, PRIMARY KEY(`workId`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `download_exclusions` (`chapterId` TEXT NOT NULL, `workId` TEXT NOT NULL, `excludedAt` INTEGER NOT NULL, PRIMARY KEY(`chapterId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_exclusions_workId` ON `download_exclusions` (`workId`)")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN `auto` INTEGER NOT NULL DEFAULT 0")
+            }
         }
 
         /**

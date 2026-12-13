@@ -63,6 +63,11 @@ data class Settings(
     val mal: MalOptions = MalOptions(),
     /** Precarga de los capítulos siguientes en el lector (auditoría v1.0.62 §4). */
     val prefetch: PrefetchOptions = PrefetchOptions(),
+    /** Descargas automáticas por obra (M1): qué se baja y si solo con Wi-Fi (por defecto, sí). */
+    val autoDownloadMode: com.mangamanhwa.app.data.download.AutoDownloadMode = com.mangamanhwa.app.data.download.AutoDownloadMode.PENDING,
+    val autoDownloadWifiOnly: Boolean = true,
+    /** Se restauró una copia con descargas automáticas: no se empieza hasta que el usuario lo confirme. */
+    val autoDownloadsAwaitConfirm: Boolean = false,
 )
 
 /**
@@ -254,6 +259,9 @@ class SettingsRepository(private val context: Context) {
         val prefetchChapters = stringPreferencesKey("prefetch_chapters")
         val prefetchWifiOnly = booleanPreferencesKey("prefetch_wifi_only")
         val readerCacheMb = stringPreferencesKey("reader_cache_mb")
+        val autoDownloadMode = stringPreferencesKey("auto_download_mode")
+        val autoDownloadWifiOnly = booleanPreferencesKey("auto_download_wifi_only")
+        val autoDownloadsAwaitConfirm = booleanPreferencesKey("auto_downloads_await_confirm")
         val malChapters = booleanPreferencesKey("mal_send_chapters")
         val malStatus = booleanPreferencesKey("mal_send_status")
         val malScore = booleanPreferencesKey("mal_import_score")
@@ -315,6 +323,9 @@ class SettingsRepository(private val context: Context) {
             wifiOnly = this[Keys.prefetchWifiOnly] ?: true,
             cacheMb = this[Keys.readerCacheMb]?.toIntOrNull()?.takeIf { it in PrefetchOptions.CACHE_OPTIONS } ?: PrefetchOptions.DEFAULT_CACHE_MB,
         ),
+        autoDownloadMode = com.mangamanhwa.app.data.download.AutoDownloadMode.from(this[Keys.autoDownloadMode]),
+        autoDownloadWifiOnly = this[Keys.autoDownloadWifiOnly] ?: true,
+        autoDownloadsAwaitConfirm = this[Keys.autoDownloadsAwaitConfirm] ?: false,
     )
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
@@ -386,6 +397,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCompletion(mode: CompletionMode) = edit { it[Keys.completion] = mode.name }
     suspend fun setPrefetchChapters(count: Int) = edit { it[Keys.prefetchChapters] = count.coerceIn(0, 2).toString() }
     suspend fun setPrefetchWifiOnly(enabled: Boolean) = edit { it[Keys.prefetchWifiOnly] = enabled }
+    suspend fun setAutoDownloadMode(mode: com.mangamanhwa.app.data.download.AutoDownloadMode) = edit { it[Keys.autoDownloadMode] = mode.name }
+    suspend fun setAutoDownloadWifiOnly(enabled: Boolean) = edit { it[Keys.autoDownloadWifiOnly] = enabled }
+    suspend fun setAutoDownloadsAwaitConfirm(waiting: Boolean) = edit { it[Keys.autoDownloadsAwaitConfirm] = waiting }
 
     /**
      * Tamaño de la caché temporal de imágenes. También se apunta aparte (lectura inmediata al abrir la
@@ -456,7 +470,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     /** Ajustes que dependen de este móvil y no van en las copias. */
-    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb")
+    private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb", "auto_downloads_await_confirm")
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

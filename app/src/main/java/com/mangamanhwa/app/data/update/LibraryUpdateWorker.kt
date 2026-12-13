@@ -25,6 +25,9 @@ class LibraryUpdateWorker(context: Context, params: WorkerParameters) : Coroutin
         runCatching { deliver(applicationContext) }
         runCatching { repository.checkUpdates(via = PublicationLog.VIA_PERIODIC) }.getOrElse { return Result.retry() }
         runCatching { deliver(applicationContext) }
+        // Descargas automáticas: lo pausado por espacio y las obras que no están en la biblioteca (las de la
+        // biblioteca ya se pusieron en cola al revisarlas, con o sin notificaciones).
+        runCatching { container.autoDownloads.reconcileOutsideLibrary() }
         // Aprovecha la misma revisión (ya con internet) para sincronizar con MyAnimeList.
         if (container.malSync.autoSync) container.malSync.syncIfDue(maxAgeMs = 5 * 60 * 60 * 1000L)
         return Result.success()

@@ -135,6 +135,15 @@ class MangaRepository(
     /** Se llama cuando el usuario ve la ficha de una obra con avisos (la app los quita). */
     @Volatile var onSeen: ((String) -> Unit)? = null
 
+    /**
+     * La revisión de capítulos de una obra de la biblioteca trajo su lista (de su fuente activa): la
+     * descarga automática (M1) la aprovecha sin pedirla otra vez.
+     */
+    @Volatile var onChaptersChecked: (suspend (workId: String, chapters: List<Chapter>) -> Unit)? = null
+
+    /** Descargas automáticas por obra (M1); null en las pruebas que no las usan. */
+    @Volatile var autoDownloads: com.mangamanhwa.app.data.download.AutoDownloads? = null
+
     /** Lo que dice cada fuente de sí misma (título, etiquetas, formato propio, lo que dijo el usuario). */
     val refMeta = com.mangamanhwa.app.data.works.RefMetaStore(db)
 
@@ -1158,6 +1167,8 @@ class MangaRepository(
         if (via != null && previousLatest != null) {
             runCatching { publications.record(entry.mangaId, current.title, chapters, previousLatest, via) }
         }
+        // Descarga automática: independiente del aviso (aunque los avisos estén desactivados o ya se vieran).
+        onChaptersChecked?.let { hook -> runCatching { hook(entry.mangaId, chapters) } }
         val isNew = latest != null && previousLatest != null && latest > previousLatest && newCount > 0
         return EntryOutcome(ok = true, newChapters = if (isNew) NewChapters(entry.mangaId, entry.title, newCount) else null)
     }

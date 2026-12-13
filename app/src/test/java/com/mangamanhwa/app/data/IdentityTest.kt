@@ -156,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
         .allowMainThreadQueries()
         .build()
 
@@ -184,7 +184,12 @@ class IdentityTest {
         try {
             val works = WorkStore(db)
             // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
-            assertEquals(16, db.openHelper.readableDatabase.version)
+            assertEquals(17, db.openHelper.readableDatabase.version)
+            // M1 (v17, solo añade): la descarga que había se conserva como manual; ninguna obra automática.
+            assertEquals(1, db.downloadDao().all().size)
+            assertTrue(db.downloadDao().all().none { it.auto })
+            assertEquals(0, count(db, "auto_downloads"))
+            assertEquals(0, count(db, "download_exclusions"))
             // Etapa C.2 (v14, solo añade): la tabla de lo comprobado de cada fuente, vacía y usable.
             assertTrue(db.providerCoverageDao().get(listOf("x")).isEmpty())
             // Etapa B.1 (v12, solo añade): la posición dentro de la página empieza en 0 y no se pierde nada.
