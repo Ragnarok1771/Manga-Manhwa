@@ -140,7 +140,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("liveTests", System.getProperty("liveTests") ?: "false")
     // Capturas de pantalla de la app (solo bajo demanda: -Dscreenshots=<carpeta>).
     val shots = System.getProperty("screenshots")
-    if (shots != null) systemProperty("screenshots", shots) else exclude("**/ScreenshotTour*")
+    if (shots != null) systemProperty("screenshots", shots) else exclude("**/ScreenshotTour*", "**/DemoTour*")
     System.getProperty("quick")?.let { systemProperty("quick", it) }
     maxHeapSize = "3g"
     // Cada prueba deja constancia de su inicio: si una se queda bloqueada, el registro de la compilación

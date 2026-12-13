@@ -61,7 +61,14 @@ class AppContainer(context: Context) {
                     .build(),
             )
         }
+        // Solo en pruebas: sirve respuestas simuladas (obras de ejemplo) sin salir a la red.
+        .addInterceptor { chain -> testInterceptor?.intercept(chain) ?: chain.proceed(chain.request()) }
         .build()
+
+    companion object {
+        /** Solo para pruebas (capturas con datos de ejemplo); en la app siempre es null. */
+        @Volatile internal var testInterceptor: okhttp3.Interceptor? = null
+    }
 
     /** Copia del archivo de la base de datos hecha antes de migrarla (null si no hacía falta). */
     val preMigrationCopy = PreMigrationCopy.copyIfNeeded(context, DB_NAME, DB_VERSION)
