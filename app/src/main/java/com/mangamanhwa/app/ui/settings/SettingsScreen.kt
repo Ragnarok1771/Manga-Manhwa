@@ -382,10 +382,19 @@ internal fun CalendarPage(settings: Settings, repo: SettingsRepository) {
     )
     SwitchRow(
         title = "Mostrar fechas estimadas",
-        subtitle = "Las obras con ritmo estimado (no confirmado) salen en su día con la marca «Estimada». " +
-            "Desactivado, solo salen las confirmadas o puestas a mano.",
+        subtitle = "Las obras con ritmo estimado o provisional salen en su día con esa marca. " +
+            "Desactivado, solo salen las de patrón habitual o puestas a mano.",
         checked = t.showEstimated,
         onChange = { scope.launch { repo.setCalendarShowEstimated(it) } },
+    )
+    Section("Estado de publicación")
+    SwitchRow(
+        title = "Consultar MangaUpdates",
+        subtitle = "Catálogo público, sin cuenta: si la obra está en publicación, terminada, en hiatus o " +
+            "cancelada, además de MyAnimeList (si está vinculada). Se guarda una semana y se consulta poco a poco. " +
+            "Si no coinciden, queda «Pendiente de confirmar». AniList no se consulta: sus condiciones exigen su autorización.",
+        checked = t.catalogs,
+        onChange = { scope.launch { repo.setCalendarCatalogs(it) } },
     )
     Section("Frecuencia el día previsto")
     com.mangamanhwa.app.data.calendar.TrackingPrefs.EXPECTED_DAY_OPTIONS.forEach { hours ->

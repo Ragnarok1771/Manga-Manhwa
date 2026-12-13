@@ -149,8 +149,10 @@ bloqueo antes de aprobarla. No hay modalidades «Solo capítulos nuevos» ni «P
 
 ## M1.1 — Calendario, publicaciones y notificaciones (implementado, Anexo II)
 
-Estado: implementado y probado automáticamente (30 pruebas de aceptación simuladas). Diseño, decisiones
-y comprobaciones pendientes en el móvil: `docs/m1-1-calendario.md`.
+Estado: implementado y probado automáticamente (30 pruebas de aceptación simuladas), con su **cierre
+correctivo** (revisión de la v1.0.87: 25 pruebas de regresión y 5 de avisos, simuladas). Diseño,
+decisiones y comprobaciones pendientes en el móvil: `docs/m1-1-calendario.md` (§16 para el cierre).
+Pendiente de verificar en el dispositivo.
 
 Problema de partida (56 obras en Biblioteca): en el Calendario salen obras ya finalizadas, terminadas de
 leer, abandonadas o en «Plan para leer»; algunas activas salen como «Sin día fijo»; algunas
@@ -254,6 +256,9 @@ la solución vale para todas las obras.
 - Nunca datos personales, tokens, claves privadas, archivos de firma ni la biblioteca del usuario: las
   capturas públicas con datos ficticios o anonimizados. El nombre y el icono no cambian.
 - Se puede hacer una reorganización preliminar más adelante; no hace falta durante M1.
+- Reorganización preliminar hecha en el cierre correctivo de M1.1 (README nuevo, guías en `docs/usuario/`,
+  índice en `docs/README.md`, capturas con datos de ejemplo). Quedan para M11: tutoriales y el apartado
+  de fuentes recomendadas por el creador (sin recomendar ninguna hasta comprobarla).
 
 ## Notas para revisiones futuras (de la aprobación de la v1.0.80)
 

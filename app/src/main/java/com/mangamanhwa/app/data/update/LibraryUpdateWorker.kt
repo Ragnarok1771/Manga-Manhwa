@@ -29,8 +29,11 @@ class LibraryUpdateWorker(context: Context, params: WorkerParameters) : Coroutin
         runCatching { deliver(applicationContext) }
         // Si cambió la zona horaria, los días previstos se recalculan con el historial (sin peticiones).
         runCatching { repository.tracking.recomputeIfZoneChanged() }
+        runCatching { repository.recoverPreviousSchedules(com.mangamanhwa.app.data.local.PreMigrationCopy.list(applicationContext)) }
         runCatching { repository.checkDue(via = PublicationLog.VIA_PERIODIC) }.getOrElse { return Result.retry() }
         runCatching { deliver(applicationContext) }
+        // Catálogos públicos caducados de las obras que se siguen (pocas por vuelta, espaciadas).
+        runCatching { repository.refreshCatalogs(repository.followedIds(), max = CATALOGS_PER_RUN) }
         // Descargas automáticas: lo pausado por espacio y las obras que no están en la biblioteca (las de la
         // biblioteca ya se pusieron en cola al revisarlas, con o sin notificaciones).
         runCatching { container.autoDownloads.reconcileOutsideLibrary() }
@@ -44,6 +47,9 @@ class LibraryUpdateWorker(context: Context, params: WorkerParameters) : Coroutin
 
         /** Cada cuánto se despierta (lo que revisa en cada vuelta lo decide el seguimiento). */
         const val PERIOD_HOURS = 1L
+
+        /** Obras cuyo catálogo se actualiza como mucho en cada vuelta. */
+        const val CATALOGS_PER_RUN = 5
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<LibraryUpdateWorker>(PERIOD_HOURS, TimeUnit.HOURS)

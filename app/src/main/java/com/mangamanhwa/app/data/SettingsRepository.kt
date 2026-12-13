@@ -268,6 +268,7 @@ class SettingsRepository(private val context: Context) {
         val calendarPlanned = booleanPreferencesKey("calendar_include_planned")
         val calendarAltSources = booleanPreferencesKey("calendar_alt_sources")
         val calendarEstimated = booleanPreferencesKey("calendar_show_estimated")
+        val calendarCatalogs = booleanPreferencesKey("calendar_public_catalogs")
         val calendarExpectedHours = stringPreferencesKey("calendar_expected_day_hours")
         val malChapters = booleanPreferencesKey("mal_send_chapters")
         val malStatus = booleanPreferencesKey("mal_send_status")
@@ -338,6 +339,7 @@ class SettingsRepository(private val context: Context) {
             includePlanned = this[Keys.calendarPlanned] ?: false,
             altSources = this[Keys.calendarAltSources] ?: true,
             showEstimated = this[Keys.calendarEstimated] ?: true,
+            catalogs = this[Keys.calendarCatalogs] ?: true,
             expectedDayHours = this[Keys.calendarExpectedHours]?.toIntOrNull()
                 ?.takeIf { it in com.mangamanhwa.app.data.calendar.TrackingPrefs.EXPECTED_DAY_OPTIONS } ?: 3,
         ),
@@ -419,6 +421,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCalendarIncludePlanned(on: Boolean) = edit { it[Keys.calendarPlanned] = on }
     suspend fun setCalendarAltSources(on: Boolean) = edit { it[Keys.calendarAltSources] = on }
     suspend fun setCalendarShowEstimated(on: Boolean) = edit { it[Keys.calendarEstimated] = on }
+    suspend fun setCalendarCatalogs(on: Boolean) = edit { it[Keys.calendarCatalogs] = on }
     suspend fun setCalendarExpectedDayHours(hours: Int) = edit { it[Keys.calendarExpectedHours] = hours.toString() }
 
     /**

@@ -124,8 +124,40 @@ class M11ScreensTest {
     @Test fun calendarLaterDay() {
         val state = CalendarViewModel.build(works(), prefs, today, zone)
         rule.setContent { MaterialTheme { Surface { CalendarContent(state, 2, {}, null, {}, {}, {}) } } }
-        rule.onAllNodesWithText("Confirmada").assertCountEquals(2) // la de ritmo comprobado y la puesta a mano
+        // Cierre de M1.1: «Confirmada» queda para el calendario oficial; el ritmo comprobado es «Habitual».
+        rule.onNodeWithText("Habitual").assertExists()
+        rule.onNodeWithText("Manual").assertExists()
+        rule.onAllNodesWithText("Confirmada").assertCountEquals(0)
         shot("m11-2-calendario-otro-dia")
+    }
+
+    /**
+     * Cierre de M1.1: recién actualizado Shiori, sin publicaciones nuevas aún. Las obras conservan el día que
+     * calculaba la versión anterior (marcado «Provisional») y las que tienen ritmo, el suyo; el Calendario no
+     * queda vacío ni todo en «Sin día fijo».
+     */
+    @Test fun calendarRightAfterUpdating() {
+        fun previous(n: Int, daysAgo: Long) = WorkTrackingEntity(
+            "w:$n", frequency = Frequency.UNKNOWN.name, computedAt = 1, scheduleReason = "Sin fechas aún.",
+            prevFrequency = Frequency.WEEKLY.name, prevDays = DayBits.of(setOf(today.minusDays(daysAgo).dayOfWeek)),
+            prevAt = lastRelease(daysAgo), prevSource = "copia de la base de datos anterior a la actualización",
+        )
+        fun build(e: LibraryEntity, t: WorkTrackingEntity?) = TrackedWork.build(e, t, null, null, false, prefs, today)
+        val list = listOf(
+            build(entry(0), previous(0, 5)),
+            build(entry(1), previous(1, 5)),
+            build(entry(2), weekly(2, 5, Confidence.HIGH, 9)),
+            build(entry(3), previous(3, 3)),
+            build(entry(4), WorkTrackingEntity("w:4", frequency = Frequency.WEEKLY.name, days = DayBits.of(setOf(today.minusDays(5).dayOfWeek)), confidence = Confidence.LOW.name, samples = 3, scheduleReason = "Estimación provisional: solo 3 publicaciones.", lastRelease = lastRelease(5), computedAt = 1, zone = zone.id)),
+        )
+        val state = CalendarViewModel.build(list, prefs, today, zone)
+        assertEquals(4, state.days[2].items.size)
+        assertEquals(3, state.days[2].items.count { it.badge == DayBadge.PROVISIONAL })
+        assertEquals(DayBadge.HABITUAL, state.days[2].items.single { it.work.workId == "w:2" }.badge)
+        assertEquals(0, state.others.sumOf { it.items.size })
+        rule.setContent { MaterialTheme { Surface { CalendarContent(state, 2, {}, null, {}, {}, {}) } } }
+        rule.onAllNodesWithText("Provisional").assertCountEquals(3)
+        shot("cm11-calendario-tras-actualizar")
     }
 
     @Test fun calendarOthersWithReasons() {

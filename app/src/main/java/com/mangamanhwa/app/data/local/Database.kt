@@ -310,8 +310,9 @@ interface ProgressDao {
         com.mangamanhwa.app.data.download.DownloadExclusionEntity::class,
         com.mangamanhwa.app.data.calendar.WorkTrackingEntity::class,
         com.mangamanhwa.app.data.calendar.ReleaseEntity::class,
+        com.mangamanhwa.app.data.meta.ExternalMetaEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -333,6 +334,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun publicationEventDao(): com.mangamanhwa.app.data.update.PublicationEventDao
     abstract fun autoDownloadDao(): com.mangamanhwa.app.data.download.AutoDownloadDao
     abstract fun trackingDao(): com.mangamanhwa.app.data.calendar.TrackingDao
+    abstract fun externalMetaDao(): com.mangamanhwa.app.data.meta.ExternalMetaDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -341,6 +343,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
                 MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
+                MIGRATION_18_19,
             )
         }
 
@@ -354,6 +357,31 @@ abstract class AppDatabase : RoomDatabase() {
          * correcciones del usuario), historial de publicaciones para el ritmo, y en el registro de avisos
          * por qué no se avisó y en qué fuente se encontró. Ningún dato se borra ni se cambia.
          */
+        /**
+         * v19 (solo añade; cierre de M1.1): el día que calculaba la versión anterior (provisional) y la
+         * importación del historial en el seguimiento de cada obra; qué fecha es cada una del historial
+         * de publicaciones y de qué fuente sale; y la caché de catálogos públicos (MangaUpdates). Ningún
+         * dato se borra ni se cambia.
+         */
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `prevFrequency` TEXT")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `prevDays` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `prevAt` INTEGER")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `prevSource` TEXT")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `historyImportedAt` INTEGER")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `historyNote` TEXT")
+                db.execSQL("ALTER TABLE release_history ADD COLUMN `dateKind` TEXT")
+                db.execSQL("ALTER TABLE release_history ADD COLUMN `dateSource` TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `external_meta` (`workId` TEXT NOT NULL, `service` TEXT NOT NULL, `externalId` TEXT, " +
+                        "`url` TEXT, `title` TEXT, `type` TEXT, `year` INTEGER, `status` TEXT, `statusText` TEXT, `totalChapters` INTEGER, " +
+                        "`authors` TEXT NOT NULL, `altTitles` TEXT NOT NULL, `identity` TEXT NOT NULL, `matchNote` TEXT, " +
+                        "`dataUpdatedAt` INTEGER, `fetchedAt` INTEGER NOT NULL, `error` TEXT, PRIMARY KEY(`workId`, `service`))",
+                )
+            }
+        }
+
         val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

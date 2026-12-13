@@ -1,0 +1,17 @@
+# Historial de versiones
+
+Todas las versiones están en [Releases](https://github.com/Ragnarok1771/Manga-Manhwa/releases). Las
+más importantes:
+
+| Versión | Qué trajo |
+|---|---|
+| Siguiente (cierre de M1.1) | Calendario que no se vacía al actualizar (día anterior como provisional), importación de fechas históricas, niveles de confianza, estado de MangaUpdates, revisión inmediata al pasar a Leyendo, gestor de repositorios con validación y primeros pasos, documentación nueva |
+| v1.0.87 | M1.1: Calendario, publicaciones y avisos |
+| v1.0.85 | M1: descargas automáticas por obra |
+| v1.0.83 | Fase previa a M1: capítulos leídos y lector vertical |
+| v1.0.80 / v1.0.74 | Avisos centralizados, MyAnimeList como referencia de metadatos, +18 por contenido sexual |
+| v1.0.62 | Obras equivalentes, clasificación de capítulos y comparador de fuentes |
+| v1.0.54 – v1.0.60 | Estabilidad y rendimiento de extensiones, modo seguro, búsqueda en tres modalidades |
+| v1.0.47 – v1.0.51 | Identidad propia de cada obra, copias con MyAnimeList |
+
+El detalle técnico de cada etapa está en los informes de [docs](../README.md).

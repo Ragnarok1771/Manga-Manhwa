@@ -23,6 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -156,6 +160,10 @@ data class ExtensionsUiState(
     val initialized: Int = 0,
     /** Comprobación colectiva en curso o la última. */
     val bulk: com.mangamanhwa.app.data.extensions.BulkCheck? = null,
+    /** Por qué no se pudo añadir el último repositorio (se ve bajo la dirección). */
+    val addError: String? = null,
+    /** El usuario cerró la guía de primeros pasos. */
+    val guideHidden: Boolean = false,
 ) {
     /** Las que se ven y se pueden comprobar (activadas: las desactivadas por el usuario no se tocan). */
     val checkableShown: List<InstalledExtension> get() = shownInstalled.filter { it.enabled }
@@ -190,7 +198,7 @@ data class ExtensionsUiState(
     }
 
     val repoNames: Map<String, String> by lazy {
-        repos.mapNotNull { r -> r.url?.let { it to (r.info?.name ?: it) } }.toMap()
+        repos.mapNotNull { r -> r.url?.let { it to r.displayName } }.toMap()
     }
 
     val notInstalled: List<AvailableExtension> by lazy {
@@ -216,6 +224,7 @@ private data class LocalState(
     val filter: String = "",
     val message: String? = null,
     val addingRepo: Boolean = false,
+    val addError: String? = null,
     val installedQuery: String = "",
     val installedFilter: InstalledFilter? = null,
 )
@@ -248,9 +257,11 @@ class ExtensionsViewModel(
                 probe = l.probe,
                 installedQuery = l.installedQuery,
                 installedFilter = l.installedFilter,
+                addError = l.addError,
             )
         }.combine(status) { ui, (health, safe) -> ui.copy(health = health, safeMode = safe) }
             .combine(manager.initializedCount) { ui, count -> ui.copy(initialized = count) }
+            .combine(manager.guideHidden) { ui, hidden -> ui.copy(guideHidden = hidden) }
             .combine(catalog?.bulk ?: kotlinx.coroutines.flow.flowOf(null)) { ui, bulk ->
                 ui.copy(bulk = bulk, checking = ui.checking + bulk?.current.orEmpty())
             }
@@ -296,16 +307,36 @@ class ExtensionsViewModel(
         viewModelScope.launch { manager.refreshRepos() }
     }
 
-    fun addRepo(url: String) {
-        if (url.isBlank() || local.value.addingRepo) return
-        local.update { it.copy(addingRepo = true) }
+    /**
+     * Añade un repositorio que escribió el usuario (cierre de M1.1 §10): se comprueba la dirección antes de
+     * pedirla y, al leerlo, se dice qué ofrece. No se instala nada: eso lo decide el usuario después.
+     */
+    fun addRepo(url: String, alias: String? = null) {
+        if (local.value.addingRepo) return
+        val problem = com.mangamanhwa.app.data.extensions.RepoAddress.problem(url)
+        if (problem != null) {
+            local.update { it.copy(addError = problem) }
+            return
+        }
+        val base = com.mangamanhwa.app.data.extensions.ExtensionRepoClient.baseUrl(url)
+        manager.repos.value.firstOrNull { it.url == base }?.let { known ->
+            local.update { it.copy(addError = "Ese repositorio ya está en tu lista (${known.displayName}).") }
+            return
+        }
+        local.update { it.copy(addingRepo = true, addError = null) }
         viewModelScope.launch {
-            runCatching { manager.addRepo(url) }
-                .onSuccess { say("Repositorio añadido: ${it.info?.name ?: it.url}.") }
-                .onFailure { e -> say(e.message ?: "No se pudo leer el repositorio.") }
+            runCatching { manager.addRepo(url, alias = alias) }
+                .onSuccess { repo -> say("Repositorio añadido: ${repo.displayName}. ${repo.compatibility?.note.orEmpty()}".trim()) }
+                .onFailure { e -> local.update { it.copy(addError = e.message ?: "No se pudo leer el repositorio.") } }
             local.update { it.copy(addingRepo = false) }
         }
     }
+
+    fun clearAddError() = local.update { it.copy(addError = null) }
+
+    fun setAlias(url: String, alias: String?) = manager.setAlias(url, alias)
+
+    fun setGuideHidden(hidden: Boolean) = manager.setGuideHidden(hidden)
 
     fun refresh() {
         viewModelScope.launch { manager.refreshRepos() }
@@ -439,6 +470,9 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
     var menu by remember { mutableStateOf(false) }
     var showAddCard by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<RepoState?>(null) }
+    var renaming by remember { mutableStateOf<RepoState?>(null) }
+    var showSecurity by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.repos.size) { if (state.repos.isNotEmpty()) showAddCard = false }
     var askAge by remember { mutableStateOf(false) }
     var confirmInstallAll by remember { mutableStateOf(false) }
     var confirmUninstallAll by remember { mutableStateOf(false) }
@@ -490,29 +524,75 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
             if (state.safeMode) {
                 item(key = "safeMode") { SafeModeCard(onExit = viewModel::exitSafeMode) }
             }
-            if (state.repos.isNotEmpty()) {
-                item(key = "reposTitle") { SectionTitle("Repositorios") }
-                items(state.repos, key = { "r-" + it.url }) { repo ->
-                    RepoHeader(
-                        repo = repo,
-                        onFavorite = { repo.url?.let { viewModel.setFavorite(it, !repo.favorite) } },
-                        onRetry = { repo.url?.let(viewModel::refresh) },
-                        onRemove = { confirmRemove = repo },
+            if (!state.guideHidden || state.repos.isEmpty()) {
+                item(key = "guide") {
+                    FirstStepsCard(
+                        canHide = state.repos.isNotEmpty(),
+                        onHide = { viewModel.setGuideHidden(true) },
+                        onSecurity = { showSecurity = true },
                     )
                 }
+            }
+            item(key = "reposTitle") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle("Repositorios", Modifier.weight(1f))
+                    IconButton(onClick = { showSecurity = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Seguridad y compatibilidad")
+                    }
+                }
+            }
+            item(key = "reposAbout") {
+                Text(
+                    "Un repositorio es una lista de extensiones publicada por terceros. Shiori no trae ninguno ni " +
+                        "recomienda ninguno: añade solo los que conozcas y en los que confíes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.repos.isEmpty() && !showAddCard) {
+                item(key = "reposEmpty") {
+                    Text(
+                        "Aún no tienes ningún repositorio. Sin repositorio no hay extensiones ni fuentes de lectura.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("repos_empty"),
+                    )
+                }
+            }
+            items(state.repos, key = { "r-" + it.url }) { repo ->
+                RepoHeader(
+                    repo = repo,
+                    onFavorite = { repo.url?.let { viewModel.setFavorite(it, !repo.favorite) } },
+                    onRetry = { repo.url?.let(viewModel::refresh) },
+                    onRemove = { confirmRemove = repo },
+                    onRename = { renaming = repo },
+                )
             }
             if (state.repos.isEmpty() || showAddCard) {
                 item(key = "add") {
                     AddRepoCard(
                         loading = state.addingRepo,
                         first = state.repos.isEmpty(),
+                        error = state.addError,
                         onAdd = viewModel::addRepo,
+                        onEdit = viewModel::clearAddError,
                         onImport = backup?.importSources,
                     )
                 }
             } else {
                 item(key = "addMore") {
-                    TextButton(onClick = { showAddCard = true }) { Text("+ Añadir otro repositorio") }
+                    OutlinedButton(onClick = { showAddCard = true }, modifier = Modifier.fillMaxWidth().testTag("repo_add_button")) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("Añadir repositorio")
+                    }
+                }
+            }
+            if (backup != null && state.repos.isNotEmpty()) {
+                item(key = "reposIo") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = backup.exportSources) { Text("Exportar lista") }
+                        TextButton(onClick = backup.importSources) { Text("Importar lista") }
+                    }
                 }
             }
             if (state.repos.isNotEmpty()) {
@@ -773,13 +853,25 @@ fun ExtensionsScreen(viewModel: ExtensionsViewModel, onBack: () -> Unit, backupM
         )
     }
 
+    if (showSecurity) SecurityDialog(onDismiss = { showSecurity = false })
+    renaming?.let { repo ->
+        RenameRepoDialog(
+            repo = repo,
+            onSave = { name ->
+                repo.url?.let { viewModel.setAlias(it, name) }
+                renaming = null
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+
     confirmRemove?.let { repo ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             title = { Text("¿Quitar este repositorio?") },
             text = {
                 Text(
-                    "${repo.info?.name ?: repo.url}\n\nLas extensiones que ya instalaste de él siguen funcionando, " +
+                    "${repo.displayName}\n\nLas extensiones que ya instalaste de él siguen funcionando, " +
                         "pero no recibirán actualizaciones hasta que lo vuelvas a añadir.",
                 )
             },
@@ -805,10 +897,19 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AddRepoCard(loading: Boolean, first: Boolean, onAdd: (String) -> Unit, onImport: (() -> Unit)?) {
+private fun AddRepoCard(
+    loading: Boolean,
+    first: Boolean,
+    error: String?,
+    onAdd: (String, String?) -> Unit,
+    onEdit: () -> Unit,
+    onImport: (() -> Unit)?,
+) {
     var url by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    val submit = { onAdd(url, name.ifBlank { null }) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -817,32 +918,50 @@ private fun AddRepoCard(loading: Boolean, first: Boolean, onAdd: (String) -> Uni
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Shiori es compatible con las extensiones de Mihon, pero no trae ningún repositorio incluido. " +
-                    "Pega la dirección del repositorio que quieras usar (termina en index.min.json). " +
-                    "Solo se mostrarán las extensiones en español. Se guarda: solo tienes que hacerlo una vez.",
+                "Pega la dirección del repositorio (https://…, suele terminar en index.min.json). Antes de añadirlo " +
+                    "se comprueba la dirección y, al leerlo, cuántas extensiones en español ofrece y si firma sus " +
+                    "extensiones. Añadirlo no instala nada.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = url,
-                onValueChange = { url = it },
+                onValueChange = {
+                    url = it
+                    if (error != null) onEdit()
+                },
+                label = { Text("Dirección") },
                 placeholder = { Text("https://…/index.min.json") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onAdd(url) }),
+                isError = error != null,
+                supportingText = error?.let { e -> { Text(e, modifier = Modifier.testTag("repo_add_error")) } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 trailingIcon = {
                     IconButton(onClick = {
                         scope.launch {
                             val text = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
                                 ?.getItemAt(0)?.text?.toString()
-                            if (!text.isNullOrBlank()) url = text.trim()
+                            if (!text.isNullOrBlank()) {
+                                url = text.trim()
+                                onEdit()
+                            }
                         }
                     }) { Icon(Icons.Filled.ContentPaste, contentDescription = "Pegar") }
                 },
+                modifier = Modifier.fillMaxWidth().testTag("repo_add_url"),
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(com.mangamanhwa.app.data.extensions.MAX_REPO_ALIAS) },
+                label = { Text("Nombre (opcional)") },
+                placeholder = { Text("El que da el propio repositorio") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Button(onClick = { onAdd(url) }, enabled = !loading && url.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Añadir")
+            Button(onClick = submit, enabled = !loading && url.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Comprobar y añadir")
             }
             if (first && onImport != null) {
                 TextButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
@@ -854,11 +973,18 @@ private fun AddRepoCard(loading: Boolean, first: Boolean, onAdd: (String) -> Uni
 }
 
 @Composable
-private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit) {
+private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, onRename: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp)) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                Text(repo.info?.name ?: "Repositorio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(repo.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (repo.alias != null && repo.info?.name != null && repo.info.name != repo.alias) {
+                    Text(
+                        "Se llama «${repo.info.name}»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     repo.url.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
@@ -866,6 +992,7 @@ private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> U
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val compatibility = repo.compatibility
                 when {
                     repo.error != null -> Text(
                         repo.error,
@@ -873,10 +1000,11 @@ private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> U
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.clickable(onClick = onRetry),
                     )
-                    repo.available.isNotEmpty() -> Text(
-                        "${repo.available.size} extensiones en español",
+                    compatibility != null && (repo.available.isNotEmpty() || !compatibility.usable) -> Text(
+                        compatibility.note,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (compatibility.usable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("repo_compatibility"),
                     )
                 }
                 if (repo.loading) {
@@ -884,6 +1012,7 @@ private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> U
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
+            IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, contentDescription = "Cambiar el nombre") }
             IconButton(onClick = onFavorite) {
                 Icon(
                     if (repo.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -894,6 +1023,95 @@ private fun RepoHeader(repo: RepoState, onFavorite: () -> Unit, onRetry: () -> U
             IconButton(onClick = onRemove) { Icon(Icons.Filled.Delete, contentDescription = "Quitar repositorio") }
         }
     }
+}
+
+/** Guía de primeros pasos (cierre de M1.1 §10): qué hacer para empezar a leer, sin recomendar repositorios. */
+@Composable
+private fun FirstStepsCard(canHide: Boolean, onHide: () -> Unit, onSecurity: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.testTag("first_steps"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Primeros pasos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            listOf(
+                "Añade un repositorio de extensiones que conozcas (Shiori no trae ninguno).",
+                "Instala las extensiones en español que quieras usar: cada una se comprueba con la firma de su repositorio.",
+                "Busca obras en Explorar y añádelas a tu Biblioteca.",
+                "Elige su estado (Leyendo, Plan para leer…): el Calendario y los avisos siguen las que lees.",
+            ).forEachIndexed { i, step ->
+                Text("${i + 1}. $step", style = MaterialTheme.typography.bodyMedium)
+            }
+            Row {
+                TextButton(onClick = onSecurity) { Text("Seguridad y compatibilidad") }
+                if (canHide) TextButton(onClick = onHide) { Text("Ocultar") }
+            }
+        }
+    }
+}
+
+/** Qué comprueba Shiori y qué no (cierre de M1.1 §10). */
+@Composable
+private fun SecurityDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Seguridad y compatibilidad") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Las extensiones son programas de terceros que Shiori ejecuta para leer cada web. Shiori no trae, " +
+                        "no recomienda ni revisa ningún repositorio: que una dirección sea válida no quiere decir que sea " +
+                        "segura ni que esté autorizada.",
+                )
+                Text(
+                    "Lo que sí comprueba: solo direcciones https; solo se instala lo que tú eliges; cada extensión debe " +
+                        "estar firmada con la llave que publica su repositorio, y las actualizaciones con la misma llave. Si " +
+                        "un repositorio no publica su llave, no se puede instalar nada de él.",
+                )
+                Text(
+                    "Permisos: las extensiones no se instalan como aplicaciones en Android ni reciben permisos propios; " +
+                        "funcionan dentro de Shiori, que solo usa internet y avisos. Si una falla, se aísla sin cerrar la app " +
+                        "(modo seguro).",
+                )
+                Text(
+                    "Compatibilidad: extensiones de Mihon (formatos index.min.json e index.pb). Solo se muestran las " +
+                        "fuentes en español. Algunas webs no funcionan fuera de su app o cambian sin aviso.",
+                )
+                Text(
+                    "Tu lista de repositorios puede exportarse e importarse (Exportar lista / Importar lista): al importar " +
+                        "se vuelve a comprobar cada dirección y su llave de firma.",
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Entendido") } },
+    )
+}
+
+@Composable
+private fun RenameRepoDialog(repo: RepoState, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable(repo.url) { mutableStateOf(repo.alias.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nombre del repositorio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(com.mangamanhwa.app.data.extensions.MAX_REPO_ALIAS) },
+                    placeholder = { Text(repo.info?.name ?: "Nombre") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Vacío: se usa el nombre que da el propio repositorio.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name.ifBlank { null }) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable

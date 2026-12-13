@@ -26,6 +26,8 @@ object PublicationDiagnosis {
         val notificationsEnabled: Boolean,
         val notificationsPermitted: Boolean,
         val prefs: TrackingPrefs,
+        /** Lo guardado de los catálogos públicos (MangaUpdates...). */
+        val catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
         val now: Instant = Instant.now(),
         val zone: ZoneId = ZoneId.systemDefault(),
     )
@@ -53,6 +55,19 @@ object PublicationDiagnosis {
             appendLine()
             appendLine("— Estados")
             appendLine("Publicación original: ${w.pub.label} (${w.pubOrigin.label}${w.pubCheckedAt?.let { ", comprobado " + time(it, zone) } ?: ""})")
+            w.pubNote?.let { appendLine("Catálogos: $it") }
+            input.catalogs.forEach { c ->
+                val name = Origin.from(c.service).label
+                if (c.externalId == null) {
+                    appendLine("$name: sin datos (${c.error ?: c.matchNote ?: "—"}), consultado ${time(c.fetchedAt, zone)}")
+                } else {
+                    appendLine(
+                        "$name: ${PubStatus.from(c.status)?.label ?: "estado no indicado"} · «${c.statusText ?: "—"}» · identidad " +
+                            Confidence.from(c.identity).label.lowercase() + " (${c.matchNote ?: "—"})" +
+                            " · ficha editada ${time(c.dataUpdatedAt, zone)} · consultado ${time(c.fetchedAt, zone)}",
+                    )
+                }
+            }
             appendLine("Lectura personal: ${w.personal.label}")
             appendLine("Traducción: ${w.translation.label}" + (w.translationDetail?.let { " · $it" } ?: ""))
             appendLine()
@@ -64,9 +79,18 @@ object PublicationDiagnosis {
                     "${w.frequency.label} · " + w.days.sorted().joinToString(", ") { PublicationPattern.dayName(it).lowercase() }
                 else -> w.frequency.label
             }
-            appendLine("Ritmo: $schedule (${w.scheduleOrigin.label}, confianza ${w.confidence.label.lowercase()}" + (t?.samples?.takeIf { it > 0 && !w.manualSchedule }?.let { ", $it publicaciones" } ?: "") + ")")
+            appendLine("Ritmo: $schedule (${w.kind.label}; ${w.scheduleOrigin.label}, confianza ${w.confidence.label.lowercase()}" + (t?.samples?.takeIf { it > 0 && !w.manualSchedule }?.let { ", $it publicaciones" } ?: "") + ")")
             appendLine("Motivo: ${w.scheduleReason}")
-            appendLine("Próxima fecha prevista: " + (w.next?.let { dateOnly.format(it) + if (w.confirmed) " (confirmada)" else " (estimada)" } ?: "sin fecha"))
+            if (t?.prevFrequency != null) {
+                appendLine(
+                    "Día de la versión anterior: ${Frequency.from(t.prevFrequency).label} · " +
+                        DayBits.days(t.prevDays).joinToString(", ") { PublicationPattern.dayName(it) } +
+                        " (${t.prevSource ?: "—"}; última publicación conocida entonces ${time(t.prevAt, zone)})" +
+                        if (w.scheduleOrigin == Origin.PREVIOUS) " · en uso como provisional" else " · ya no se usa (hay datos nuevos)",
+                )
+            }
+            appendLine("Historial importado: " + (t?.historyImportedAt?.let { time(it, zone) + " · " + (t.historyNote ?: "") } ?: "aún no (pendiente de la revisión prioritaria)"))
+            appendLine("Próxima fecha prevista: " + (w.next?.let { dateOnly.format(it) + " (${w.kind.badge.lowercase()})" } ?: "sin fecha"))
             if (!input.prefs.showEstimated && !w.confirmed && w.next != null) appendLine("Las fechas estimadas están ocultas en Ajustes.")
             appendLine()
             appendLine("— Comprobaciones")
@@ -90,8 +114,10 @@ object PublicationDiagnosis {
             appendLine("Último detectado: ${num(w.entry.latestChapter)}")
             input.latestRelease?.let { r ->
                 appendLine(
-                    "Última publicación registrada: ${r.chapterKey} · fecha real ${time(r.publishedAt, zone)} · primera detección ${time(r.detectedAt, zone)}" +
-                        if (r.bulk) " (ya estaba o llegó tarde: no cuenta para el ritmo)" else "",
+                    "Última publicación registrada: ${r.chapterKey} · fecha ${time(r.publishedAt, zone)}" +
+                        (DateKind.from(r.dateKind)?.let { " (${it.label}" + (r.dateSource?.let { s -> ", $s" } ?: "") + ")" } ?: "") +
+                        " · primera detección de Shiori ${time(r.detectedAt, zone)}" +
+                        if (r.bulk && r.publishedAt == null) " (ya estaba o llegó tarde y sin fecha: no cuenta para el ritmo)" else "",
                 )
             }
             appendLine()

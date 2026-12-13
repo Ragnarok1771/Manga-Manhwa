@@ -69,10 +69,16 @@ import java.time.ZoneId
  * sola en capítulo disponible: [AVAILABLE] solo con un capítulo nuevo detectado de verdad.
  */
 enum class DayBadge(val label: String) {
-    /** Puesta a mano o con un ritmo comprobado de sobra. */
+    /** Fecha confirmada por una fuente oficial (hoy no hay ninguna integrada). */
     CONFIRMED("Confirmada"),
-    /** Calculada con pocas publicaciones o solo con las fechas de detección. */
+    /** Programación puesta a mano. */
+    MANUAL("Manual"),
+    /** Patrón histórico de alta confianza (muchas publicaciones en ese día). */
+    HABITUAL("Habitual"),
+    /** Calculada con confianza media. */
     ESTIMATED("Estimada"),
+    /** Estimación provisional: pocas publicaciones, solo detecciones o el día de la versión anterior. */
+    PROVISIONAL("Provisional"),
     /** Hoy ha salido un capítulo nuevo (en español). */
     AVAILABLE("Disponible"),
     /** Hoy es su día, pero aún no ha salido nada. */
@@ -93,7 +99,7 @@ data class CalendarState(val days: List<CalendarDay>, val others: List<CalendarG
 class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
     val state: StateFlow<CalendarState?> = combine(
         repository.observeLibrary(),
-        repository.tracking.observeAll(),
+        repository.tracking.observeChanges(),
         repository.trackingPrefsFlow,
         repository.autoDownloads?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList()),
         com.mangamanhwa.app.data.Today.day,
@@ -147,8 +153,13 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
         fun badge(work: TrackedWork, date: LocalDate, today: LocalDate, zone: ZoneId): DayBadge = when {
             date == today && NewLabel.count(work.entry, today, zone) > 0 -> DayBadge.AVAILABLE
             date == today -> DayBadge.PENDING
-            work.confirmed -> DayBadge.CONFIRMED
-            else -> DayBadge.ESTIMATED
+            else -> when (work.kind) {
+                com.mangamanhwa.app.data.calendar.ScheduleKind.OFFICIAL -> DayBadge.CONFIRMED
+                com.mangamanhwa.app.data.calendar.ScheduleKind.MANUAL -> DayBadge.MANUAL
+                com.mangamanhwa.app.data.calendar.ScheduleKind.PATTERN -> DayBadge.HABITUAL
+                com.mangamanhwa.app.data.calendar.ScheduleKind.ESTIMATED -> DayBadge.ESTIMATED
+                else -> DayBadge.PROVISIONAL
+            }
         }
 
         /** Motivo corto de exclusión (debajo de la portada; el largo está en el diagnóstico de la ficha). */
@@ -300,10 +311,11 @@ internal fun CalendarContent(
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        "Confirmada: puesta a mano o con un ritmo comprobado. Estimada: calculada con pocas " +
-                            "publicaciones. Disponible: hoy ha salido un capítulo. Pendiente: hoy es su día y aún no " +
-                            "ha salido. Una fecha prevista no avisa por sí sola. El motivo de cada obra está en su " +
-                            "ficha › Publicación.",
+                        "Manual: programada por ti. Habitual: muchas publicaciones ese día. Estimada: calculada " +
+                            "con menos datos. Provisional: pocas publicaciones o el día que calculaba la versión " +
+                            "anterior, hasta tener datos nuevos. Disponible: hoy ha salido un capítulo. Pendiente: hoy " +
+                            "es su día y aún no ha salido. Una fecha prevista no avisa por sí sola. De dónde sale cada " +
+                            "fecha está en la ficha › Publicación.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(top = 12.dp),
@@ -319,9 +331,10 @@ private fun BadgeLine(badge: DayBadge, work: TrackedWork) {
     val colors = MaterialTheme.colorScheme
     val (bg, fg) = when (badge) {
         DayBadge.AVAILABLE -> NewBadgeColor to com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)
-        DayBadge.CONFIRMED -> colors.primaryContainer to colors.onPrimaryContainer
+        DayBadge.CONFIRMED, DayBadge.MANUAL, DayBadge.HABITUAL -> colors.primaryContainer to colors.onPrimaryContainer
         DayBadge.PENDING -> colors.tertiaryContainer to colors.onTertiaryContainer
-        DayBadge.ESTIMATED -> colors.surfaceContainerHighest to colors.onSurfaceVariant
+        DayBadge.ESTIMATED -> colors.secondaryContainer to colors.onSecondaryContainer
+        DayBadge.PROVISIONAL -> colors.surfaceContainerHighest to colors.onSurfaceVariant
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
         Surface(color = bg, shape = RoundedCornerShape(6.dp)) {

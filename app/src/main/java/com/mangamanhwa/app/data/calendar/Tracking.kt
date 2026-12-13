@@ -31,6 +31,8 @@ enum class PubStatus(val label: String) {
     SEASON_BREAK("Entre temporadas"),
     CANCELLED("Cancelada"),
     UPCOMING("Pendiente de publicación"),
+    /** Los catálogos se contradicen (p. ej. uno la da por terminada y otro en publicación) y no se sabe cuál acierta. */
+    DISPUTED("Pendiente de confirmar"),
     UNKNOWN("Desconocido");
 
     /** Terminó de publicarse (ya no saldrá nada más salvo que se anuncie). */
@@ -60,6 +62,31 @@ enum class PubStatus(val label: String) {
             "cancelled" -> CANCELLED
             else -> null
         }
+
+        /**
+         * De MangaUpdates: el estado va entre paréntesis al final de la primera línea del texto
+         * («Prologue + 317 Chapters (Ongoing)», «179 Chapters (Complete)»...). Su campo «completed» dice
+         * si la traducción inglesa está completa, no la publicación: no se usa.
+         */
+        fun fromMangaUpdates(text: String?): PubStatus? {
+            val first = text?.lineSequence()?.firstOrNull { it.isNotBlank() } ?: return null
+            val tag = Regex("""\(([^()]*)\)\s*$""").find(first.trim())?.groupValues?.get(1)?.trim()?.lowercase() ?: return null
+            return when {
+                tag.startsWith("ongoing") -> ONGOING
+                tag.startsWith("complete") || tag == "finished" || tag == "end" || tag == "ended" -> FINISHED
+                tag.startsWith("hiatus") || tag == "on hiatus" -> HIATUS
+                tag.startsWith("cancel") || tag.startsWith("discontinued") || tag == "axed" || tag == "dropped" -> CANCELLED
+                tag.contains("season") -> SEASON_BREAK
+                else -> null
+            }
+        }
+
+        /** Capítulos de la obra original según MangaUpdates (solo si la da por terminada): «179 Chapters (Complete)». */
+        fun mangaUpdatesChapters(text: String?): Int? {
+            val first = text?.lineSequence()?.firstOrNull { it.isNotBlank() } ?: return null
+            if (fromMangaUpdates(first) != FINISHED) return null
+            return Regex("""(\d+)\s+Chapters?""", RegexOption.IGNORE_CASE).findAll(first).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull()
+        }
     }
 }
 
@@ -67,10 +94,18 @@ enum class PubStatus(val label: String) {
 enum class Origin(val label: String) {
     MANUAL("Corregido a mano"),
     MAL("MyAnimeList (identidad confirmada)"),
+    MANGAUPDATES("MangaUpdates"),
+    ANILIST("AniList"),
+    /** Los catálogos no coinciden: se dice cada uno y se espera a confirmar. */
+    CATALOGS("Catálogos en desacuerdo"),
     MANGADEX("MangaDex"),
     SOURCE("La fuente de lectura"),
     TRANSLATION_DATES("Fechas de los capítulos en español"),
+    /** Fechas de otra fuente vinculada y compatible, en español (la activa no las da). */
+    ALT_DATES("Fechas de otra fuente vinculada en español"),
     DETECTED("Fechas en que Shiori los detectó"),
+    /** El día que calculó la versión anterior de Shiori (provisional hasta tener datos nuevos). */
+    PREVIOUS("Calculado por la versión anterior de Shiori"),
     NONE("Sin datos");
 
     companion object {
@@ -165,6 +200,20 @@ data class WorkTrackingEntity(
     val altSource: String? = null,
     val altChapter: Double? = null,
     @ColumnInfo(defaultValue = "0") val altCheckedAt: Long = 0,
+    /**
+     * El día que tenía calculado la versión anterior (antes del historial de publicaciones): se usa como
+     * estimación provisional mientras no haya datos nuevos suficientes. [prevSource] dice de dónde se
+     * recuperó (la base de datos actual o la copia previa a la actualización) y [prevAt] cuándo salió el
+     * último capítulo que se conocía entonces.
+     */
+    val prevFrequency: String? = null,
+    @ColumnInfo(defaultValue = "0") val prevDays: Int = 0,
+    val prevAt: Long? = null,
+    val prevSource: String? = null,
+    /** Cuándo se importaron las fechas de los capítulos ya publicados (null = aún no: revisión prioritaria). */
+    val historyImportedAt: Long? = null,
+    /** Cómo se importó el historial (cuántas fechas y de dónde), para el diagnóstico. */
+    val historyNote: String? = null,
 )
 
 /**
@@ -184,7 +233,32 @@ data class ReleaseEntity(
     val publishedAt: Long?,
     val detectedAt: Long,
     val bulk: Boolean,
+    /** Qué fecha es [publishedAt] ([DateKind]); null en lo guardado antes de la v19 (fecha de la fuente). */
+    val dateKind: String? = null,
+    /** De qué fuente sale [publishedAt] si no es la activa (nombre legible). */
+    val dateSource: String? = null,
 )
+
+/**
+ * Qué significa cada fecha (no se mezclan). Para el ritmo solo cuentan las que dicen cuándo se pudo
+ * leer el capítulo en español; la detección de Shiori, solo para lo detectado al salir.
+ * Ni la fecha de creación de una entrada en un catálogo ni la de su última edición se usan nunca.
+ */
+enum class DateKind(val label: String) {
+    /** MangaDex: «readableAt» (cuándo se pudo leer en español). */
+    AVAILABLE_ES("Disponible en español (fecha de la fuente)"),
+    /** Extensión: fecha de subida del capítulo a esa web (en su idioma, español). */
+    UPLOADED_ES("Subido a la fuente en español"),
+    /** Fecha de otra fuente vinculada en español (la activa no la da). */
+    ALT_AVAILABLE_ES("Disponible en español en otra fuente vinculada"),
+    /** Primera detección de Shiori (no es la fecha de publicación). */
+    DETECTED("Primera detección de Shiori"),
+    ;
+
+    companion object {
+        fun from(name: String?): DateKind? = entries.firstOrNull { it.name == name }
+    }
+}
 
 @Dao
 interface TrackingDao {
@@ -221,7 +295,7 @@ interface TrackingDao {
 }
 
 /** Una publicación observada: cuándo y si la fecha es la de la fuente ([real]) o la de detección. */
-data class Observation(val at: Instant, val real: Boolean)
+data class Observation(val at: Instant, val real: Boolean, val alt: Boolean = false)
 
 data class PatternResult(
     val frequency: Frequency,
@@ -253,13 +327,36 @@ object PublicationPattern {
     private const val BULK_PER_DAY = 4
     private const val NEAR_MIDNIGHT_MIN = 120L
 
-    fun observations(history: List<ReleaseEntity>): List<Observation> = history.mapNotNull { r ->
-        when {
-            r.publishedAt != null -> Observation(Instant.ofEpochMilli(r.publishedAt), real = true)
-            !r.bulk -> Observation(Instant.ofEpochMilli(r.detectedAt), real = false)
-            else -> null
+    /**
+     * Las publicaciones que sirven para el ritmo. Se descartan las subidas a destiempo (un capítulo
+     * antiguo resubido o corregido después de otros posteriores: su fecha es más de un día posterior a
+     * la de un capítulo de número mayor) y lo detectado de golpe sin fecha propia.
+     */
+    fun observations(history: List<ReleaseEntity>): List<Observation> {
+        val retro = retroactive(history)
+        return history.mapNotNull { r ->
+            when {
+                r.id in retro -> null
+                r.publishedAt != null -> Observation(Instant.ofEpochMilli(r.publishedAt), real = true, alt = r.dateKind == DateKind.ALT_AVAILABLE_ES.name)
+                !r.bulk -> Observation(Instant.ofEpochMilli(r.detectedAt), real = false)
+                else -> null
+            }
         }
     }
+
+    /** Ids de los capítulos con fecha posterior (en más de un día) a la de alguno de número mayor. */
+    fun retroactive(history: List<ReleaseEntity>): Set<String> {
+        val dated = history.filter { it.publishedAt != null && it.chapterNumber != null }.sortedByDescending { it.chapterNumber }
+        val out = HashSet<String>()
+        var earliestHigher = Long.MAX_VALUE
+        for (r in dated) {
+            val at = r.publishedAt!!
+            if (earliestHigher != Long.MAX_VALUE && at > earliestHigher + RETRO_SLACK_MS) out += r.id else earliestHigher = minOf(earliestHigher, at)
+        }
+        return out
+    }
+
+    private const val RETRO_SLACK_MS = 24L * 3_600_000
 
     fun estimate(observations: List<Observation>, now: Instant, zone: ZoneId): PatternResult {
         val usable = observations.filter { !it.at.isAfter(now.plus(Duration.ofHours(1))) && Duration.between(it.at, now).toDays() <= WINDOW_DAYS }
@@ -270,7 +367,7 @@ object PublicationPattern {
         val byDate = usable.groupBy { it.at.atZone(zone).toLocalDate() }
         val bulkDays = byDate.filterValues { it.size >= BULK_PER_DAY }.keys
         val releases = byDate.filterKeys { it !in bulkDays }
-            .map { (date, list) -> Release(date, list.minBy { it.at }.at, list.all { it.real }) }
+            .map { (date, list) -> Release(date, list.minBy { it.at }.at, list.all { it.real }, list.all { it.alt }) }
             .sortedByDescending { it.date }
             .take(MAX_DAYS)
         val last = usable.maxOf { it.at }
@@ -278,7 +375,12 @@ object PublicationPattern {
             return PatternResult(Frequency.UNKNOWN, emptySet(), Confidence.NONE, Origin.NONE, 0, "Los capítulos llegaron de golpe (importación): no indican un ritmo.", last)
         }
         val realShare = releases.count { it.real }.toDouble() / releases.size
-        val origin = if (realShare >= 0.5) Origin.TRANSLATION_DATES else Origin.DETECTED
+        val altShare = releases.count { it.alt }.toDouble() / releases.size
+        val origin = when {
+            realShare >= 0.5 && altShare >= 0.5 -> Origin.ALT_DATES
+            realShare >= 0.5 -> Origin.TRANSLATION_DATES
+            else -> Origin.DETECTED
+        }
         val n = releases.size
         if (n == 1) {
             return PatternResult(Frequency.UNKNOWN, emptySet(), Confidence.NONE, origin, 1, "Solo hay 1 publicación: no basta para fijar un día.", last)
@@ -311,8 +413,11 @@ object PublicationPattern {
         return when {
             median in 5L..9L && n >= 4 && topShare >= 0.6 ->
                 PatternResult(Frequency.WEEKLY, setOf(topDay), confidence(topShare, 4), origin, n, "$n publicaciones, la mayoría en ${dayName(topDay)}.", last, median)
+            // Tres publicaciones coherentes (cada semana, el mismo día): estimación provisional, no confirmada.
+            median in 5L..9L && n == 3 && gaps.all { it in 5L..9L } && topShare >= 0.99 ->
+                PatternResult(Frequency.WEEKLY, setOf(topDay), Confidence.LOW, origin, n, "Estimación provisional: solo 3 publicaciones, las tres en ${dayName(topDay)}.", last, median)
             median in 5L..9L && n < 4 ->
-                PatternResult(Frequency.IRREGULAR, emptySet(), Confidence.NONE, origin, n, "Solo $n publicaciones: hacen falta 4 para un ritmo semanal.", last, median)
+                PatternResult(Frequency.IRREGULAR, emptySet(), Confidence.NONE, origin, n, "Solo $n publicaciones: hacen falta más para un ritmo semanal.", last, median)
             median in 12L..17L && n >= 3 && topShare >= 0.6 ->
                 PatternResult(Frequency.BIWEEKLY, setOf(topDay), confidence(topShare, 3), origin, n, "$n publicaciones, cada dos semanas.", last, median)
             median in 25L..35L && n >= 3 ->
@@ -331,7 +436,7 @@ object PublicationPattern {
         }
     }
 
-    private data class Release(val date: LocalDate, val at: Instant, val real: Boolean)
+    private data class Release(val date: LocalDate, val at: Instant, val real: Boolean, val alt: Boolean = false)
 
     /** Cuántas publicaciones hay de cada día (las de cerca de medianoche cuentan también para el de al lado). */
     private fun weekdayScores(releases: List<Release>, zone: ZoneId): Map<DayOfWeek, Double> {
@@ -393,6 +498,8 @@ data class TrackingPrefs(
     val showEstimated: Boolean = true,
     /** Cada cuántas horas se mira el día previsto (1, 3 o 6). */
     val expectedDayHours: Int = 3,
+    /** Consultar catálogos públicos (MangaUpdates) para el estado de publicación. */
+    val catalogs: Boolean = true,
 ) {
     companion object {
         val EXPECTED_DAY_OPTIONS = listOf(1, 3, 6)
@@ -483,13 +590,94 @@ object TrackingPolicy {
     }
 }
 
-/** Estado de publicación que manda y de dónde sale (Anexo II §13). */
+/**
+ * Lo que dice un catálogo (MyAnimeList, MangaUpdates...) del estado de una obra: con qué seguridad es
+ * la misma obra ([identity]) y cuándo se editó por última vez su ficha allí ([dataUpdatedAt], si se sabe).
+ */
+data class StatusClaim(
+    val origin: Origin,
+    val status: PubStatus,
+    val identity: Confidence,
+    val dataUpdatedAt: Long? = null,
+    /** Cuándo lo consultó Shiori. */
+    val checkedAt: Long? = null,
+)
+
+/**
+ * Qué clase de programación tiene una obra (cierre de M1.1 §4): de dónde sale y cuánto se puede
+ * fiar. Hoy Shiori no tiene ninguna fuente oficial de fechas integrada ([OFFICIAL] queda previsto).
+ */
+enum class ScheduleKind(val label: String, val badge: String) {
+    OFFICIAL("Fecha confirmada por una fuente oficial", "Oficial"),
+    MANUAL("Programación puesta a mano", "Manual"),
+    PATTERN("Patrón histórico de alta confianza", "Habitual"),
+    ESTIMATED("Estimación (confianza media)", "Estimada"),
+    PROVISIONAL("Estimación provisional", "Provisional"),
+    IRREGULAR("Publicación irregular", "Irregular"),
+    UNKNOWN("Fecha desconocida", "Sin fecha"),
+}
+
+/** El estado que manda, de dónde sale y, si hubo desacuerdo, qué dijo cada catálogo. */
+data class PubResolution(val status: PubStatus, val origin: Origin, val note: String? = null)
+
+/**
+ * Estado de publicación que manda (Anexo II §13 y cierre de M1.1 §6), sin votación simple:
+ * 1. la corrección manual;
+ * 2. los catálogos con la identidad confirmada (alta o media). Si coinciden, ese. Si difieren poco
+ *    (en publicación frente a hiatus o entre temporadas), el que tenga la ficha editada hace menos de
+ *    [RECENT_DAYS] días y más reciente que los demás; si no se sabe, MyAnimeList (fuente preferente);
+ * 3. si uno da la obra por terminada o cancelada y otro no, y no hay forma fiable de decidir (una ficha
+ *    editada hace poco, frente a otra con al menos [STALE_GAP_DAYS] días menos), queda «Pendiente de
+ *    confirmar» y se explica;
+ * 4. sin catálogos, lo que diga la fuente de lectura; si no, desconocido.
+ */
 object PubStatusResolver {
-    fun resolve(manual: String?, mal: String?, source: String?, sourceOrigin: Origin): Pair<PubStatus, Origin> {
-        PubStatus.from(manual)?.let { return it to Origin.MANUAL }
-        PubStatus.fromMal(mal)?.let { return it to Origin.MAL }
-        PubStatus.fromSource(source)?.let { return it to sourceOrigin }
-        return PubStatus.UNKNOWN to Origin.NONE
+    const val RECENT_DAYS = 120L
+    const val STALE_GAP_DAYS = 180L
+    private const val DAY_MS = 86_400_000L
+
+    fun resolve(manual: String?, mal: String?, source: String?, sourceOrigin: Origin): Pair<PubStatus, Origin> =
+        resolveAll(manual, listOfNotNull(PubStatus.fromMal(mal)?.let { StatusClaim(Origin.MAL, it, Confidence.HIGH) }), source, sourceOrigin)
+            .let { it.status to it.origin }
+
+    private enum class Group { ENDED, ACTIVE, PAUSED }
+
+    private fun group(s: PubStatus): Group? = when (s) {
+        PubStatus.FINISHED, PubStatus.CANCELLED -> Group.ENDED
+        PubStatus.ONGOING, PubStatus.UPCOMING -> Group.ACTIVE
+        PubStatus.HIATUS, PubStatus.SEASON_BREAK -> Group.PAUSED
+        else -> null
+    }
+
+    fun resolveAll(manual: String?, claims: List<StatusClaim>, source: String?, sourceOrigin: Origin, now: Long = System.currentTimeMillis()): PubResolution {
+        PubStatus.from(manual)?.let { return PubResolution(it, Origin.MANUAL) }
+        val usable = claims.filter { (it.identity == Confidence.HIGH || it.identity == Confidence.MEDIUM) && group(it.status) != null }
+            // MyAnimeList primero (fuente preferente con la identidad confirmada), luego la identidad más segura.
+            .sortedWith(compareBy<StatusClaim>({ if (it.origin == Origin.MAL) 0 else 1 }, { it.identity.ordinal }))
+        if (usable.isEmpty()) {
+            PubStatus.fromSource(source)?.let { return PubResolution(it, sourceOrigin) }
+            return PubResolution(PubStatus.UNKNOWN, Origin.NONE)
+        }
+        val summary = usable.joinToString("; ") { "${it.origin.label}: ${it.status.label}" }
+        if (usable.all { it.status == usable.first().status }) {
+            val note = if (usable.size > 1) "Coinciden: $summary." else null
+            return PubResolution(usable.first().status, usable.first().origin, note)
+        }
+        val fresh = usable.filter { it.dataUpdatedAt != null && now - it.dataUpdatedAt <= RECENT_DAYS * DAY_MS }
+            .maxByOrNull { it.dataUpdatedAt!! }
+        val groups = usable.mapNotNull { group(it.status) }.toSet()
+        if (Group.ENDED !in groups || groups.size == 1) {
+            // Diferencia menor (en publicación o parada; o terminada frente a cancelada).
+            val pick = fresh ?: usable.first()
+            return PubResolution(pick.status, pick.origin, "No coinciden del todo ($summary); se usa ${pick.origin.label}.")
+        }
+        // Terminada frente a en publicación (o parada): solo decide una ficha reciente frente a otras muy viejas.
+        if (fresh != null && fresh.identity == Confidence.HIGH) {
+            val others = usable.filter { it !== fresh }
+            val clearlyNewer = others.all { it.dataUpdatedAt != null && fresh.dataUpdatedAt!! - it.dataUpdatedAt >= STALE_GAP_DAYS * DAY_MS }
+            if (clearlyNewer) return PubResolution(fresh.status, fresh.origin, "No coinciden ($summary); ${fresh.origin.label} está más actualizado.")
+        }
+        return PubResolution(PubStatus.DISPUTED, Origin.CATALOGS, "Se contradicen: $summary. Se puede corregir a mano.")
     }
 }
 

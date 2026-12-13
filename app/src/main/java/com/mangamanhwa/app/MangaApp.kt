@@ -41,7 +41,7 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 18
+private const val DB_VERSION = 19
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -96,6 +96,8 @@ class AppContainer(context: Context) {
         // Calendario y avisos (M1.1): qué obras se siguen y cada cuánto se comprueban.
         repository.trackingPrefs = { settings.current().tracking }
         repository.trackingPrefsFlow = settings.settings.map { it.tracking }.distinctUntilChanged()
+        // Catálogo público de MangaUpdates (sin cuenta; peticiones espaciadas y en caché).
+        repository.mangaUpdates = com.mangamanhwa.app.data.meta.MangaUpdatesApi(httpClient, json)
     }
     val updateChecker = UpdateChecker(httpClient, json)
     val backupManager = BackupManager(context, database, settings, extensionManager).also { backups ->
@@ -196,6 +198,13 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
             runCatching { container.repository.tracking.prune() }
             // Viaje con cambio de zona horaria: los días previstos se rehacen con el historial guardado.
             runCatching { container.repository.tracking.recomputeIfZoneChanged() }
+            // Tras actualizar Shiori (cierre de M1.1 §2): el día de antes se conserva como provisional y las
+            // obras sin historial importado se revisan ya (con su progreso a la vista en el Calendario).
+            runCatching { container.repository.recoverPreviousSchedules(PreMigrationCopy.list(this@MangaApp)) }
+            kotlinx.coroutines.delay(3_000)
+            if (com.mangamanhwa.app.data.Network.isOnline(this@MangaApp)) {
+                runCatching { container.repository.priorityCheck() }
+            }
         }
     }
 

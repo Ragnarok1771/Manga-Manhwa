@@ -294,6 +294,7 @@ fun DetailScreen(
                             onSetStatus = viewModel::setPublicationStatus,
                             onSetSchedule = viewModel::setPublicationSchedule,
                             onDiagnose = { viewModel.diagnosePublication(com.mangamanhwa.app.data.update.PublicationNotifier.permitted(context)) },
+                            catalogs = state.catalogs,
                         )
                     }
                 }

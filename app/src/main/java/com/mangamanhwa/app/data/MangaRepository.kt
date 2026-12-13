@@ -44,6 +44,9 @@ private const val HOME_CACHE_MS = 10 * 60 * 1000L
 internal const val ALT_SPACING_MS = 6 * 60 * 60 * 1000L
 internal const val MAX_ALT_SOURCES = 3
 internal const val ALT_TIMEOUT_MS = 20_000L
+
+/** Fechas reales que bastan para un ritmo semanal al importar el historial (cierre de M1.1 §3). */
+internal const val HISTORY_ENOUGH = 4
 /** Cuántas obras se comprueban (y cuántas se muestran) en cada fila de descubrimiento. */
 private const val DISCOVER_CHECK = 30
 private const val DISCOVER_SIZE = 20
@@ -157,6 +160,20 @@ class MangaRepository(
 
     /** Seguimiento de las publicaciones (M1.1): historial, ritmo, estado de publicación y traducción. */
     val tracking by lazy { com.mangamanhwa.app.data.calendar.PublicationTracker(db) { trackingPrefs() } }
+
+    /**
+     * Catálogo público de MangaUpdates (cierre de M1.1 §5); null = no se consulta (pruebas sin él). La app
+     * lo da con su cliente de red. AniList no se consulta (sus condiciones exigen autorización: ver
+     * data/meta/Catalogs.kt).
+     */
+    @Volatile var mangaUpdates: com.mangamanhwa.app.data.meta.MangaUpdatesApi? = null
+
+    /** Revisiones lanzadas al pasar una obra a seguirse (las pruebas las esperan). */
+    internal val statusChecks = java.util.concurrent.CopyOnWriteArrayList<kotlinx.coroutines.Job>()
+
+    /** Qué fecha da una fuente de lectura: MangaDex, cuándo se pudo leer en español; una extensión, la subida. */
+    private fun dateKindOf(ref: String) =
+        if (ExtIds.isExt(ref)) com.mangamanhwa.app.data.calendar.DateKind.UPLOADED_ES else com.mangamanhwa.app.data.calendar.DateKind.AVAILABLE_ES
 
     /** Lo que dice cada fuente de sí misma (título, etiquetas, formato propio, lo que dijo el usuario). */
     val refMeta = com.mangamanhwa.app.data.works.RefMetaStore(db)
@@ -792,6 +809,7 @@ class MangaRepository(
         if (notify) onLibraryChanged?.invoke(listOf(workId))
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
         if (existing == null) runCatching { checkUpdates(listOf(workId), via = null) }
+        else if (existing.status != status.name) runCatching { afterStatusChange(listOf(existing)) }
         return workId
     }
 
@@ -807,8 +825,10 @@ class MangaRepository(
     suspend fun setStatus(ids: Collection<String>, status: ReadingStatus) {
         val now = System.currentTimeMillis()
         val workIds = ids.mapNotNull { works.workIdOf(it) }
+        val before = db.libraryDao().getAll().filter { it.mangaId in workIds && it.status != status.name }
         workIds.chunked(500).forEach { db.libraryDao().setStatus(it, status.name, now) }
         onLibraryChanged?.invoke(workIds)
+        if (before.isNotEmpty()) runCatching { afterStatusChange(before) }
     }
 
     /** Guarda los géneros de una obra de la biblioteca (al abrir su ficha). */
@@ -1016,8 +1036,8 @@ class MangaRepository(
             runCatching {
                 publications.record(workId, entry.title, chapters, previous, com.mangamanhwa.app.data.update.PublicationLog.VIA_DETAIL)
                 val now = java.time.Instant.now()
-                tracking.recordReleases(workId, chapters, baseline = false, previousLatest = previous, now = now.toEpochMilli())
-                tracking.refresh(workId, chapters, tracking.malMeta(workId)?.numChapters, tracking.pubStatus(workId), now)
+                tracking.recordReleases(workId, chapters, baseline = false, previousLatest = previous, now = now.toEpochMilli(), kind = dateKindOf(entry.sourceId ?: id))
+                tracking.refresh(workId, chapters, tracking.originalChapters(workId), tracking.pubStatus(workId), now)
             }
         }
         if (runCatching { publications.markSeen(workId) }.getOrDefault(false)) onSeen?.invoke(workId)
@@ -1167,8 +1187,10 @@ class MangaRepository(
         // Historial de publicaciones, ritmo, estado y traducción (M1.1). El ritmo antiguo de la biblioteca
         // sale del mismo cálculo para que el Calendario, Inicio y la ficha digan lo mismo.
         val pattern = runCatching { trackAfterCheck(entry.mangaId, source, chapters, previousLatest, now, zone) }.getOrNull()
-        val (legacyDay, legacyPattern) = pattern?.let { tracking.legacy(it, now) }
-            ?: UpdateSchedule.estimate(chapters, now, zone).let { it.day?.value to it.pattern.name }
+        // Sin datos suficientes para un ritmo nuevo, el día de antes se conserva (no se borra por no saber).
+        val (legacyDay, legacyPattern) = pattern?.takeIf { it.frequency != com.mangamanhwa.app.data.calendar.Frequency.UNKNOWN }?.let { tracking.legacy(it, now) }
+            ?: if (pattern != null) current.updateDay to (current.updatePattern ?: UpdatePattern.IRREGULAR.name)
+            else UpdateSchedule.estimate(chapters, now, zone).let { it.day?.value to it.pattern.name }
         // "NUEVO" hasta medianoche: solo con capítulos que no estaban en la revisión anterior.
         val (markAt, markCount) = NewLabel.afterCheck(current, chapters, previousLatest, now, zone)
         db.libraryDao().upsert(
@@ -1209,11 +1231,58 @@ class MangaRepository(
         now: java.time.Instant,
         zone: java.time.ZoneId,
     ): com.mangamanhwa.app.data.calendar.PatternResult {
-        // Lo que ya había en la primera revisión (o tras restaurar) no dice cuándo sale cada capítulo.
-        tracking.recordReleases(workId, chapters, baseline = previousLatest == null, previousLatest = previousLatest, now = now.toEpochMilli())
+        // Lo que ya había en la primera revisión (o tras restaurar) no dice cuándo sale cada capítulo por su
+        // detección; si la fuente da su fecha, esa sí sirve (es la fecha real en que se pudo leer).
+        tracking.recordReleases(workId, chapters, baseline = previousLatest == null, previousLatest = previousLatest, now = now.toEpochMilli(), kind = dateKindOf(source))
         mangaCache[source]?.status?.let { tracking.recordSourceStatus(workId, source, it, now.toEpochMilli()) }
+        // Primera revisión con el seguimiento nuevo: se importan las fechas de lo ya publicado (§3).
+        if (tracking.get(workId)?.historyImportedAt == null) runCatching { importHistory(workId, source, now) }
         val pub = tracking.pubStatus(workId)
-        return tracking.refresh(workId, chapters, tracking.malMeta(workId)?.numChapters, pub, now, zone)
+        return tracking.refresh(workId, chapters, tracking.originalChapters(workId), pub, now, zone)
+    }
+
+    /**
+     * Importación del historial (cierre de M1.1 §3), una vez por obra: las fechas de los capítulos ya
+     * publicados de la fuente activa ya quedaron apuntadas con [trackAfterCheck]. Si no bastan para un
+     * ritmo (la fuente no da fechas), se miran las de hasta [MAX_ALT_SOURCES] fuentes vinculadas,
+     * confirmadas, compatibles y en español (solo su lista de capítulos: ninguna imagen). Nunca se usa la
+     * fecha de la revisión como fecha de publicación, ni se avisa ni se descarga nada por esto.
+     */
+    private suspend fun importHistory(workId: String, active: String, now: java.time.Instant) {
+        val activeName = sourceLabel(active) ?: "la fuente activa"
+        val fromActive = tracking.datedReleases(workId, now.toEpochMilli())
+        val notes = mutableListOf("$fromActive fechas de $activeName")
+        var dated = fromActive
+        if (dated < HISTORY_ENOUGH && trackingPrefs().altSources) {
+            val judged = runCatching { judgeLinked(workId) }.getOrDefault(emptyMap())
+            val refs = works.refs(workId).filter {
+                it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.confirmed && it.ref != active && hasReadingSource(it.ref) &&
+                    judged[it.ref]?.level != com.mangamanhwa.app.data.works.MatchLevel.INCOMPATIBLE
+            }.sortedByDescending { it.priority }.take(MAX_ALT_SOURCES)
+            for (r in refs) {
+                if (dated >= HISTORY_ENOUGH) break
+                val name = sourceLabel(r.ref) ?: continue
+                val list = try {
+                    kotlinx.coroutines.withTimeoutOrNull(ALT_TIMEOUT_MS) {
+                        if (ExtIds.isExt(r.ref)) extensions.chapters(r.ref) else api.getLatestChapters(r.ref)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val filled = tracking.fillDates(workId, list, name)
+                if (filled > 0) {
+                    notes += "$filled de $name"
+                    dated = tracking.datedReleases(workId, now.toEpochMilli())
+                }
+            }
+        }
+        val note = when {
+            dated == 0 -> "Ninguna fuente vinculada da fechas de sus capítulos: se aprenderá de las publicaciones nuevas."
+            else -> notes.joinToString(", ") + " (últimos 180 días)."
+        }
+        tracking.markHistoryImported(workId, note, now.toEpochMilli())
     }
 
     /**
@@ -1297,6 +1366,7 @@ class MangaRepository(
             notificationsEnabled = notificationsEnabled,
             notificationsPermitted = notificationsPermitted,
             prefs = prefs,
+            catalogs = runCatching { db.externalMetaDao().of(workId) }.getOrDefault(emptyList()),
         )
         return com.mangamanhwa.app.data.calendar.PublicationDiagnosis.text(input)
     }
@@ -1318,6 +1388,171 @@ class MangaRepository(
         val due = tracking.duePeriodic(library)
         if (due.isEmpty()) return UpdateResult()
         return runUpdate(due.map { it.mangaId }, publish = false, via = via)
+    }
+
+    /**
+     * Revisión prioritaria (cierre de M1.1 §2): tras actualizar Shiori, las obras que se comprueban y aún
+     * no tienen su historial importado se revisan ya (no a las 6 horas de su última revisión), por fuente,
+     * de una en una y con pausas (como la actualización de la biblioteca), con el progreso a la vista.
+     * Mientras, el Calendario sigue mostrando lo que ya sabía (y el día anterior como provisional).
+     */
+    suspend fun priorityCheck(): UpdateResult {
+        synchronized(this) { fullUpdate?.takeIf { it.isActive } }?.await()
+        val ids = tracking.needsPriority(db.libraryDao().getAll()).map { it.mangaId }
+        if (ids.isEmpty()) return UpdateResult()
+        val job = synchronized(this) {
+            fullUpdate?.takeIf { it.isActive }
+                ?: updateScope.async {
+                    runUpdate(ids, publish = true, via = com.mangamanhwa.app.data.update.PublicationLog.VIA_PERIODIC)
+                }.also { fullUpdate = it }
+        }
+        val result = job.await()
+        refreshCatalogs(ids)
+        return result
+    }
+
+    /**
+     * Recupera el día de publicación que calculaba la versión anterior (cierre de M1.1 §2), de la
+     * biblioteca (obras aún no recalculadas) y de la copia de la base de datos previa a la actualización
+     * ([copies]: las de db-copias). Solo se hace mientras queden obras sin historial importado. Devuelve
+     * cuántas obras lo recuperaron.
+     */
+    suspend fun recoverPreviousSchedules(copies: List<java.io.File>): Int {
+        // Una vez por arranque: la copia no cambia y lo recuperado ya queda guardado.
+        if (previousRecovered) return 0
+        val library = db.libraryDao().getAll()
+        if (!tracking.needsRecovery(library)) return 0.also { previousRecovered = true }
+        val notRecomputed = library.filter { tracking.notRecomputed(it.mangaId) }.mapTo(HashSet()) { it.mangaId }
+        val fromLibrary = com.mangamanhwa.app.data.calendar.PreviousSchedule.fromLibrary(library) { it in notRecomputed }
+        val fromCopy = com.mangamanhwa.app.data.calendar.PreviousSchedule.latestCopy(copies)
+            ?.let { (file, version) -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.mangamanhwa.app.data.calendar.PreviousSchedule.fromCopy(file, version) } }
+            .orEmpty()
+        val ids = library.mapTo(HashSet()) { it.mangaId }
+        return tracking.recordPrevious((fromLibrary + fromCopy).filter { it.workId in ids }).also { previousRecovered = true }
+    }
+
+    @Volatile private var previousRecovered = false
+
+    /**
+     * Al cambiar el estado personal (cierre de M1.1 §9): si la obra pasa a seguirse y le faltan datos (o
+     * hace mucho que no se revisa), se revisa ya, sin avisar de lo publicado mientras no se seguía
+     * (via = null: solo fija el punto de partida). Nunca se borra nada al dejar de seguirla.
+     */
+    private suspend fun afterStatusChange(before: List<LibraryEntity>) {
+        val today = java.time.LocalDate.now()
+        val was = tracking.tracked(before, today).associate { it.workId to it.inclusion.included }
+        val after = db.libraryDao().getAll().filter { it.mangaId in was.keys && it.sourceId != null }
+        val now = System.currentTimeMillis()
+        val due = tracking.tracked(after, today).filter { w ->
+            w.inclusion.included && was[w.workId] == false &&
+                (!w.checked || tracking.get(w.workId)?.historyImportedAt == null ||
+                    now - w.entry.lastCheckedAt > com.mangamanhwa.app.data.calendar.TrackingPolicy.NORMAL_HOURS * 3_600_000L)
+        }.map { it.workId }
+        if (due.isEmpty()) return
+        statusChecks += updateScope.launch {
+            runCatching { runUpdate(due, publish = false, via = null) }
+            refreshCatalogs(due)
+        }
+    }
+
+    // ---- Catálogos públicos (cierre de M1.1 §5-§6) ----
+
+    /** Cómo se busca la obra en un catálogo: sus títulos, formato y autores conocidos. */
+    private suspend fun catalogQuery(workId: String): com.mangamanhwa.app.data.meta.CatalogQuery? {
+        val entry = db.libraryDao().get(workId) ?: return null
+        val mal = tracking.malMeta(workId)
+        val titles = buildList {
+            mal?.title?.let(::add)
+            add(entry.title)
+            addAll(runCatching { db.workTitleDao().of(workId) }.getOrDefault(emptyList()).map { it.title })
+            mal?.altTitleList?.let(::addAll)
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val format = WorkFormat.fromMalType(mal?.mediaType)
+            ?: formats.resolve(workId, WorkFormat.ofOrigin(entry.originalLanguage)).takeIf { it.known }
+        val authors = (mal?.authorList.orEmpty() + entry.sourceId?.let { mangaCache[it]?.authors }.orEmpty()).distinct()
+        return com.mangamanhwa.app.data.meta.CatalogQuery(titles, format, authors)
+    }
+
+    /**
+     * Actualiza lo guardado de MangaUpdates de una obra si está caducado (o [force]). Una obra cada vez, con
+     * las peticiones espaciadas; si el servicio no responde, se conserva lo que hubiera y Shiori sigue igual.
+     */
+    suspend fun refreshCatalog(id: String, force: Boolean = false): com.mangamanhwa.app.data.meta.ExternalMetaEntity? {
+        val api = mangaUpdates ?: return null
+        if (!trackingPrefs().catalogs || !isOnline()) return null
+        val workId = works.workIdOf(id) ?: return null
+        val dao = db.externalMetaDao()
+        val service = com.mangamanhwa.app.data.calendar.Origin.MANGAUPDATES.name
+        val row = dao.get(workId, service)
+        if (!force && com.mangamanhwa.app.data.meta.CatalogPolicy.fresh(row)) return row
+        val query = catalogQuery(workId) ?: return row
+        val now = System.currentTimeMillis()
+        fun miss(note: String) = com.mangamanhwa.app.data.meta.ExternalMetaEntity(
+            workId, service, null, null, null, null, null, null, null, null, "", "", com.mangamanhwa.app.data.calendar.Confidence.NONE.name, note, null, now, note,
+        )
+        val fresh = try {
+            var pick: com.mangamanhwa.app.data.meta.CatalogMatcher.Pick? = null
+            for (title in query.titles.take(3)) {
+                pick = com.mangamanhwa.app.data.meta.CatalogMatcher.pick(query, api.search(title))
+                if (pick.hit != null) break
+            }
+            val hit = pick?.hit
+            if (hit == null) {
+                miss(pick?.note ?: "Sin títulos para buscar.")
+            } else {
+                val series = api.series(hit.id)
+                if (series == null) {
+                    miss("La ficha de MangaUpdates no se encontró.")
+                } else {
+                    val verdict = com.mangamanhwa.app.data.meta.CatalogMatcher.verify(query, series)
+                    val status = com.mangamanhwa.app.data.calendar.PubStatus.fromMangaUpdates(series.statusText)
+                    com.mangamanhwa.app.data.meta.ExternalMetaEntity(
+                        workId = workId,
+                        service = service,
+                        externalId = series.id.toString(),
+                        url = series.url,
+                        title = series.title,
+                        type = series.type,
+                        year = series.year,
+                        status = status?.name,
+                        statusText = series.statusText?.lineSequence()?.firstOrNull()?.take(160),
+                        totalChapters = com.mangamanhwa.app.data.calendar.PubStatus.mangaUpdatesChapters(series.statusText),
+                        authors = series.authors.joinToString("|"),
+                        altTitles = series.associated.take(20).joinToString("|"),
+                        identity = verdict.identity.name,
+                        matchNote = verdict.note,
+                        dataUpdatedAt = series.lastUpdated,
+                        fetchedAt = now,
+                        error = null,
+                    )
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Sin servicio: lo que hubiera se conserva (se vuelve a intentar más tarde).
+            val note = "${com.mangamanhwa.app.data.meta.CatalogPolicy.ERROR_PREFIX}: ${e.message ?: "sin respuesta"}"
+            if (row?.externalId != null) row.copy(fetchedAt = now - (com.mangamanhwa.app.data.meta.CatalogPolicy.TTL_DAYS * 86_400_000L) + 6 * 3_600_000L) else miss(note)
+        }
+        dao.upsert(fresh)
+        return fresh
+    }
+
+    /** Las obras que sigue el Calendario (para refrescar sus catálogos). */
+    suspend fun followedIds(): List<String> =
+        tracking.tracked(db.libraryDao().getAll(), java.time.LocalDate.now()).filter { it.inclusion.included }.map { it.workId }
+
+    /** Catálogos de varias obras, de una en una (para la revisión prioritaria y la periódica). */
+    suspend fun refreshCatalogs(ids: Collection<String>, max: Int = Int.MAX_VALUE) {
+        if (mangaUpdates == null || !trackingPrefs().catalogs) return
+        var asked = 0
+        for (id in ids) {
+            if (asked >= max) break
+            val workId = works.workIdOf(id) ?: continue
+            if (com.mangamanhwa.app.data.meta.CatalogPolicy.fresh(db.externalMetaDao().get(workId, com.mangamanhwa.app.data.calendar.Origin.MANGAUPDATES.name))) continue
+            runCatching { refreshCatalog(workId) }
+            asked++
+        }
     }
 
     /** Apunta si la última revisión de capítulos de la fuente activa falló. */

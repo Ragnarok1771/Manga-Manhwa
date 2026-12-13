@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
@@ -96,6 +97,54 @@ enum class ExtensionKind(val label: String) {
 }
 
 data class RepoIndex(val info: RepoInfo, val extensions: List<AvailableExtension>)
+
+/**
+ * Comprobación de la dirección de un repositorio antes de pedirla (cierre de M1.1 §10). Shiori no trae
+ * ni recomienda repositorios: el usuario pone el suyo, y aquí solo se mira que la dirección tenga sentido
+ * y sea segura. Que la dirección sea válida no dice nada de si el repositorio es de fiar.
+ */
+object RepoAddress {
+    /** null si la dirección se puede pedir; si no, qué le pasa (en palabras para el usuario). */
+    fun problem(input: String): String? {
+        val text = input.trim()
+        if (text.isEmpty()) return "Escribe la dirección del repositorio."
+        if (text.any { it.isWhitespace() }) return "La dirección no puede tener espacios."
+        val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(text)?.groupValues?.get(1)?.lowercase()
+        if (scheme == "http") return "La dirección no es segura (empieza por http://). Shiori solo añade repositorios con https://."
+        if (scheme != null && scheme != "https" && text.substring(scheme.length + 1).firstOrNull()?.isDigit() != true) {
+            return "Solo se admiten direcciones web (https://)."
+        }
+        val base = ExtensionRepoClient.baseUrl(text)
+        val url = base.toHttpUrlOrNull() ?: return "No es una dirección web válida."
+        if (!url.host.contains('.') || url.host.startsWith('.') || url.host.endsWith('.')) return "Falta el dominio (p. ej. ejemplo.com)."
+        if (text.substringBefore('?').lowercase().endsWith(".apk")) {
+            return "Eso es el archivo de una extensión (.apk), no un repositorio: pega la dirección de su índice (index.min.json)."
+        }
+        return null
+    }
+}
+
+/**
+ * Lo que se sabe de un repositorio tras leer su índice (cierre de M1.1 §10): cuántas extensiones tienen
+ * fuentes en español, cuántas son solo para adultos y si dice con qué llave firma (sin llave no se puede
+ * instalar nada: no habría cómo comprobar las extensiones).
+ */
+data class RepoCompatibility(val spanish: Int, val adult: Int, val signed: Boolean) {
+    val usable: Boolean get() = signed && spanish > 0
+
+    val note: String
+        get() = when {
+            !signed -> "No dice con qué llave firma sus extensiones: no se puede instalar nada de él."
+            spanish == 0 -> "Se puede leer, pero no tiene extensiones con fuentes en español."
+            adult > 0 -> "$spanish extensiones con fuentes en español ($adult solo para adultos)."
+            else -> "$spanish extensiones con fuentes en español."
+        }
+
+    companion object {
+        fun of(info: RepoInfo, extensions: List<AvailableExtension>) =
+            RepoCompatibility(extensions.size, extensions.count { it.adult }, info.signingKey.isNotBlank())
+    }
+}
 
 /**
  * Lee el índice de un repositorio de extensiones compatible con Mihon.

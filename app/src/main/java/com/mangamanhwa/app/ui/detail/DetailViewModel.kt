@@ -107,12 +107,15 @@ data class DetailState(
     val trackingPrefs: com.mangamanhwa.app.data.calendar.TrackingPrefs = com.mangamanhwa.app.data.calendar.TrackingPrefs(),
     /** Diagnóstico de publicaciones (para copiar). */
     val pubDiagnosis: String? = null,
+    /** Lo guardado de los catálogos públicos (MangaUpdates), con su atribución. */
+    val catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
 ) {
     /** Cómo ve el Calendario esta obra (solo si está en la biblioteca). */
     val publication: com.mangamanhwa.app.data.calendar.TrackedWork? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         library?.let { entry ->
             com.mangamanhwa.app.data.calendar.TrackedWork.build(
                 entry, trackingRow, identity?.malMeta?.status, identity?.malMeta?.fetchedAt, autoDownload, trackingPrefs, java.time.LocalDate.now(),
+                catalogs.mapNotNull { it.claim() },
             )
         }
     }
@@ -327,6 +330,12 @@ class DetailViewModel(
                 .collect { row -> remote.update { it.copy(trackingRow = row) } }
         }
         viewModelScope.launch {
+            repository.works.observeWorkId(mangaId)
+                .flatMapLatest { workId -> workId?.let { repository.tracking.observeCatalogs(it) } ?: flowOf(emptyList()) }
+                .distinctUntilChanged()
+                .collect { rows -> remote.update { it.copy(catalogs = rows) } }
+        }
+        viewModelScope.launch {
             repository.trackingPrefsFlow.collect { p -> remote.update { it.copy(trackingPrefs = p) } }
         }
         settings?.let { prefs ->
@@ -385,6 +394,12 @@ class DetailViewModel(
                     runCatching {
                         val entry = repository.observeLibraryEntry(mangaId).first()
                         if (entry != null && entry.sourceId == manga.id) repository.tracking.recordSourceStatus(entry.mangaId, manga.id, manga.status)
+                    }
+                    // Catálogos públicos de las obras de la biblioteca: solo si lo guardado caducó (caché).
+                    viewModelScope.launch {
+                        runCatching {
+                            if (repository.observeLibraryEntry(mangaId).first() != null) repository.refreshCatalog(mangaId)
+                        }
                     }
                     // Obra de extensión sin país conocido: se averigua (para la etiqueta Manga/Manhwa/Manhua).
                     if (manga.originalLanguage == null && ExtIds.isExt(manga.id)) {

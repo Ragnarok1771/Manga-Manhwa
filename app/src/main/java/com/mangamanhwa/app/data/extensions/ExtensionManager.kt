@@ -55,7 +55,20 @@ data class RepoState(
     val loading: Boolean = false,
     val error: String? = null,
     val favorite: Boolean = false,
-)
+    /** Nombre que le puso el usuario (null = el que da el propio repositorio). */
+    val alias: String? = null,
+) {
+    /** Cómo se muestra: el nombre del usuario, el del repositorio o su dominio. */
+    val displayName: String
+        get() = alias?.takeIf { it.isNotBlank() } ?: info?.name ?: url?.substringAfter("://")?.substringBefore('/') ?: "Repositorio"
+
+    /** Qué ofrece y si se puede instalar desde él (ver [RepoCompatibility]); null si aún no se ha leído. */
+    val compatibility: RepoCompatibility?
+        get() = info?.let { RepoCompatibility.of(it, available) }
+}
+
+/** Largo máximo del nombre que el usuario le pone a un repositorio. */
+const val MAX_REPO_ALIAS = 40
 
 /** Un repositorio que añadió el usuario (se guarda y entra en las copias de seguridad). */
 @Serializable
@@ -65,6 +78,8 @@ data class SavedRepo(
     /** Llave de firma que tenía el repositorio al añadirlo (para comprobarla al restaurar). */
     val signingKey: String? = null,
     val favorite: Boolean = false,
+    /** Nombre que le puso el usuario (añadido sin cambiar el formato: las versiones anteriores lo ignoran). */
+    val alias: String? = null,
 )
 
 /** Una extensión instalada, tal y como se guarda en las copias de seguridad (sin el archivo). */
@@ -96,6 +111,8 @@ data class RestoreReport(
     /** Repositorios que no se añadieron porque su llave de firma cambió desde la copia. */
     val untrustedRepos: List<String> = emptyList(),
     val unreachableRepos: List<String> = emptyList(),
+    /** Repositorios que no se añadieron porque su dirección no es segura (no es https). */
+    val insecureRepos: List<String> = emptyList(),
 ) {
     val summary: String
         get() = buildList {
@@ -105,6 +122,7 @@ data class RestoreReport(
             if (notFound.isNotEmpty()) add("No están en tus repositorios: ${notFound.joinToString()}")
             if (failed.isNotEmpty()) add("No se pudieron instalar: ${failed.joinToString()}")
             if (unreachableRepos.isNotEmpty()) add("Sin conexión con: ${unreachableRepos.joinToString()}")
+            if (insecureRepos.isNotEmpty()) add("No se añadieron porque su dirección no es segura (https): ${insecureRepos.joinToString()}")
             if (untrustedRepos.isNotEmpty()) {
                 add(
                     "No se añadieron por seguridad (su llave de firma cambió desde la copia): " +
@@ -143,7 +161,7 @@ class ExtensionManager(
     private val json = Json { ignoreUnknownKeys = true }
 
     private val _repos = MutableStateFlow(
-        loadSavedRepos().map { RepoState(url = it.url, info = it.toInfo(), favorite = it.favorite) },
+        loadSavedRepos().map { RepoState(url = it.url, info = it.toInfo(), favorite = it.favorite, alias = it.alias) },
     )
     /** Repositorios añadidos por el usuario (los favoritos primero). */
     val repos: StateFlow<List<RepoState>> = _repos.asStateFlow()
@@ -292,10 +310,11 @@ class ExtensionManager(
     // ---- Repositorios ----
 
     /** Añade un repositorio (o lo vuelve a leer si ya estaba). */
-    suspend fun addRepo(url: String, favorite: Boolean = false): RepoState {
+    suspend fun addRepo(url: String, favorite: Boolean = false, alias: String? = null): RepoState {
         val base = ExtensionRepoClient.baseUrl(url)
         val existing = _repos.value.firstOrNull { it.url == base }
-        upsertRepoState(base) { (it ?: RepoState(url = base, favorite = favorite)).copy(loading = true, error = null) }
+        val name = alias?.trim()?.take(MAX_REPO_ALIAS)?.takeIf { it.isNotEmpty() }
+        upsertRepoState(base) { (it ?: RepoState(url = base, favorite = favorite, alias = name)).copy(loading = true, error = null) }
         val index = try {
             repoClient.fetch(base)
         } catch (e: Exception) {
@@ -314,6 +333,7 @@ class ExtensionManager(
             info = index.info,
             available = index.extensions.map { it.copy(repoUrl = base) },
             favorite = existing?.favorite ?: favorite,
+            alias = name ?: existing?.alias,
         )
         upsertRepoState(base) { state }
         saveRepos()
@@ -348,6 +368,22 @@ class ExtensionManager(
         saveRepos()
     }
 
+    /** Si el usuario cerró la guía de primeros pasos de la pantalla de extensiones. */
+    private val _guideHidden = MutableStateFlow(prefs.getBoolean(KEY_GUIDE_HIDDEN, false))
+    val guideHidden: StateFlow<Boolean> = _guideHidden.asStateFlow()
+
+    fun setGuideHidden(hidden: Boolean) {
+        _guideHidden.value = hidden
+        prefs.edit { putBoolean(KEY_GUIDE_HIDDEN, hidden) }
+    }
+
+    /** Cambia el nombre que el usuario le puso a un repositorio (vacío = el del propio repositorio). */
+    fun setAlias(url: String, alias: String?) {
+        val name = alias?.trim()?.take(MAX_REPO_ALIAS)?.takeIf { it.isNotEmpty() }
+        _repos.update { list -> list.map { if (it.url == url) it.copy(alias = name) else it } }
+        saveRepos()
+    }
+
     fun setFavorite(url: String, favorite: Boolean) {
         _repos.update { list -> list.map { if (it.url == url) it.copy(favorite = favorite) else it } }
         saveRepos()
@@ -377,7 +413,7 @@ class ExtensionManager(
     private fun saveRepos() {
         val saved = _repos.value.mapNotNull { r ->
             val url = r.url ?: return@mapNotNull null
-            SavedRepo(url, r.info?.name, r.info?.signingKey?.takeIf { it.isNotBlank() }, r.favorite)
+            SavedRepo(url, r.info?.name, r.info?.signingKey?.takeIf { it.isNotBlank() }, r.favorite, r.alias)
         }
         prefs.edit {
             putString(KEY_REPOS, json.encodeToString(saved))
@@ -413,7 +449,7 @@ class ExtensionManager(
         val records = loadRecords()
         return SourcesConfig(
             repos = _repos.value.mapNotNull { r ->
-                r.url?.let { SavedRepo(it, r.info?.name, r.info?.signingKey?.takeIf { k -> k.isNotBlank() }, r.favorite) }
+                r.url?.let { SavedRepo(it, r.info?.name, r.info?.signingKey?.takeIf { k -> k.isNotBlank() }, r.favorite, r.alias) }
             },
             extensions = _installed.value.map { ext ->
                 ExtensionRecord(ext.pkg, ext.name, records[ext.pkg]?.repoUrl, ext.enabled, isAdult(ext.pkg))
@@ -435,12 +471,19 @@ class ExtensionManager(
         var added = 0
         val untrusted = mutableListOf<String>()
         val unreachable = mutableListOf<String>()
+        val insecure = mutableListOf<String>()
         for (saved in config.repos) {
             val base = ExtensionRepoClient.baseUrl(saved.url)
             val label = saved.name ?: base
             val known = _repos.value.firstOrNull { it.url == base }
             if (known != null) {
                 if (saved.favorite && !known.favorite) setFavorite(base, true)
+                if (known.alias == null && !saved.alias.isNullOrBlank()) setAlias(base, saved.alias)
+                continue
+            }
+            // Solo direcciones seguras, como al añadirlos a mano.
+            if (RepoAddress.problem(base) != null) {
+                insecure += label
                 continue
             }
             val index = runCatching { repoClient.fetch(base) }.getOrNull()
@@ -454,7 +497,7 @@ class ExtensionManager(
                 untrusted += label
                 continue
             }
-            runCatching { addRepo(base, favorite = saved.favorite) }
+            runCatching { addRepo(base, favorite = saved.favorite, alias = saved.alias) }
                 .onSuccess { added++ }
                 .onFailure { unreachable += label }
         }
@@ -471,10 +514,10 @@ class ExtensionManager(
         config.extensions.forEach { rec -> records.putIfAbsent(rec.pkg, rec) }
         saveRecords(records)
 
-        val report = RestoreReport(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable)
+        val report = RestoreReport(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable, insecureRepos = insecure)
         if (!installExtensions) return report
         val result = installMissing(config.extensions)
-        return result.copy(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable)
+        return result.copy(reposAdded = added, untrustedRepos = untrusted, unreachableRepos = unreachable, insecureRepos = insecure)
     }
 
     /** Vuelve a instalar las extensiones que estaban instaladas pero cuyo archivo ya no existe. */
@@ -918,6 +961,7 @@ class ExtensionManager(
 
         const val KEY_REPO_URL = "repo_url"
         const val KEY_REPOS = "repos"
+        const val KEY_GUIDE_HIDDEN = "guide_hidden"
         const val KEY_RECORDS = "installed_records"
         const val KEY_VARIANTS = "variants"
         const val KEY_TRUSTED = "trusted_keys"

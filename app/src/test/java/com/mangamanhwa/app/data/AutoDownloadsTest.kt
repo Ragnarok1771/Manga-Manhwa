@@ -474,4 +474,90 @@ class AutoDownloadsTest {
         assertEquals(listOf("1"), all.filter { it.sourceId == "md-a" }.map { it.chapterNumber })
         assertEquals(listOf("2", "3", "4"), all.filter { it.sourceId == "md-z" }.map { it.chapterNumber })
     }
+
+    // ---- Cierre correctivo de M1.1 (pruebas de regresión 13, 20 y 23, y la 5 de los avisos) ----
+
+    private suspend fun chapterOf(workId: String, number: String) =
+        repository.chapters(db.libraryDao().get(workId)!!.sourceId!!).single { it.number == number }
+
+    private suspend fun deliver(): Int {
+        org.robolectric.Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        return com.mangamanhwa.app.data.update.PublicationNotifier.deliverPending(context, repository.publications, true) {
+            repository.notFollowedReason(it)
+        }
+    }
+
+    // 13
+    @Test fun cierre13_historicalImportQueuesNoDownloads() = runBlocking {
+        val a = work("md-a", "A", "1", "2", "3")
+        auto.enable(a, null)
+        runQueue()
+        // Tras actualizar Shiori: sin historial importado y con otra fuente vinculada con los mismos capítulos.
+        repository.works.attach(a, "md-b")
+        feeds["md-b"] = feed("1", "2", "3", group = "otro")
+        db.trackingDao().upsert(listOf(db.trackingDao().get(a)!!.copy(historyImportedAt = null)))
+        repository.priorityCheck()
+        assertTrue(db.trackingDao().get(a)!!.historyImportedAt != null)
+        // Ni descargas nuevas ni de la otra fuente, ni avisos.
+        assertEquals(listOf("1", "2", "3"), numbers(a))
+        assertTrue(rows(a).all { it.sourceId == "md-a" })
+        assertTrue(repository.publications.all().none { it.workId == a })
+    }
+
+    // 20
+    @Test fun cierre20_completedWorkWithAutoDownload() = runBlocking {
+        val a = work("md-a", "A", "1", "2")
+        db.libraryDao().upsert(db.libraryDao().get(a)!!.copy(status = ReadingStatus.COMPLETED.name))
+        repository.tracking.autoDownloadWorks = { setOf(a) }
+        auto.enable(a, null)
+        runQueue()
+        feeds["md-a"] = feed("1", "2", "3")
+        repository.checkUpdates(listOf(a), via = PublicationLog.VIA_PERIODIC)
+        // Se descarga (comportamiento aprobado) pero no se avisa: no la sigue el Calendario.
+        assertEquals(listOf("3"), numbers(a, DownloadState.QUEUED))
+        assertEquals(0, deliver())
+        val e = repository.publications.all().single { it.workId == a }
+        assertEquals(PublicationLog.SKIPPED, e.state)
+        assertTrue(e.note!!.startsWith("Obra no seguida"))
+        runQueue()
+        assertEquals(listOf("1", "2", "3"), numbers(a, DownloadState.DONE))
+    }
+
+    // 23
+    @Test fun cierre23_readerAndAutoDownloadsTogether() = runBlocking {
+        val a = work("md-a", "A", "1", "2")
+        auto.enable(a, null)
+        runQueue()
+        val reading = chapterOf(a, "2")
+        repository.saveProgress(reading, 1, 3)
+        feeds["md-a"] = feed("1", "2", "3")
+        repository.checkUpdates(via = PublicationLog.VIA_PERIODIC)
+        assertEquals(listOf("3"), numbers(a, DownloadState.QUEUED))
+        assertEquals(PublicationLog.PENDING, repository.publications.all().single { it.workId == a }.state)
+        // Se abre el 3 mientras se baja: su aviso sobra, la descarga sigue y el progreso del 2 no cambia.
+        repository.saveProgress(chapterOf(a, "3"), 0, 3)
+        assertEquals(PublicationLog.SEEN, repository.publications.all().single { it.workId == a }.state)
+        runQueue()
+        assertEquals(listOf("1", "2", "3"), numbers(a, DownloadState.DONE))
+        assertEquals(1, db.progressDao().get(reading.id)!!.lastPage)
+        assertFalse(db.progressDao().get(reading.id)!!.completed)
+    }
+
+    // Aviso 5
+    @Test fun cierreN5_suppressedNoticeStillDownloads() = runBlocking {
+        val a = work("md-a", "A", "1", "2")
+        auto.enable(a, null)
+        runQueue()
+        feeds["md-a"] = feed("1", "2", "3")
+        repository.checkUpdates(via = PublicationLog.VIA_PERIODIC)
+        repository.saveProgress(chapterOf(a, "3"), 0, 3)
+        val e = repository.publications.all().single { it.workId == a }
+        assertEquals(PublicationLog.SEEN, e.state)
+        assertEquals(PublicationLog.NOTE_READING, e.note)
+        assertEquals(0, deliver())
+        // El aviso suprimido no quita la descarga: se completa igual.
+        assertEquals(listOf("3"), numbers(a, DownloadState.QUEUED))
+        runQueue()
+        assertEquals(listOf("1", "2", "3"), numbers(a, DownloadState.DONE))
+    }
 }

@@ -49,11 +49,17 @@ fun publicationSummary(work: TrackedWork): String = when {
     !work.inclusion.included -> "No se sigue"
     work.pub.paused -> work.pub.label
     work.next != null && work.frequency.hasDays && work.days.isNotEmpty() ->
-        work.frequency.label + " · " + work.days.sorted().joinToString(", ") { PublicationPattern.dayName(it) } +
-            if (work.confirmed) "" else " (estimada)"
-    work.next != null -> "${work.frequency.label} · ${PublicationDiagnosis.date(work.next)}" + if (work.confirmed) "" else " (estimada)"
+        work.frequency.label + " · " + work.days.sorted().joinToString(", ") { PublicationPattern.dayName(it) } + kindSuffix(work)
+    work.next != null -> "${work.frequency.label} · ${PublicationDiagnosis.date(work.next)}" + kindSuffix(work)
     work.frequency == Frequency.IRREGULAR -> "Sin día fijo"
     else -> "Sin fecha prevista"
+}
+
+/** «(provisional)», «(estimada)»... según de dónde sale la fecha; nada si es habitual, manual u oficial. */
+private fun kindSuffix(work: TrackedWork): String = when (work.kind) {
+    com.mangamanhwa.app.data.calendar.ScheduleKind.ESTIMATED -> " (estimada)"
+    com.mangamanhwa.app.data.calendar.ScheduleKind.PROVISIONAL -> " (provisional)"
+    else -> ""
 }
 
 /**
@@ -66,6 +72,7 @@ internal fun PublicationSection(
     onSetStatus: (PubStatus?) -> Unit,
     onSetSchedule: (Frequency?, Set<DayOfWeek>, LocalDate?) -> Unit,
     onDiagnose: () -> Unit,
+    catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     var statusDialog by remember { mutableStateOf(false) }
@@ -92,6 +99,17 @@ internal fun PublicationSection(
             AnimatedVisibility(open) {
                 Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Line("Estado original", "${work.pub.label} · ${work.pubOrigin.label}")
+                    work.pubNote?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    catalogs.forEach { c ->
+                        Text(
+                            catalogLine(c),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("publication_catalog"),
+                        )
+                    }
                     Line("Lectura", work.personal.label)
                     Line("Traducción", work.translation.label + (work.translationDetail?.let { " · $it" } ?: ""))
                     Line(if (work.inclusion.included) "En el Calendario" else "Fuera del Calendario", work.inclusion.reason)
@@ -100,7 +118,7 @@ internal fun PublicationSection(
                         publicationSummary(work).takeIf { work.inclusion.included } ?: work.frequency.label,
                     )
                     Text(
-                        "${work.scheduleOrigin.label} · confianza ${work.confidence.label.lowercase()}. ${work.scheduleReason}",
+                        "${work.kind.label} · ${work.scheduleOrigin.label} · confianza ${work.confidence.label.lowercase()}. ${work.scheduleReason}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -253,4 +271,18 @@ internal fun ScheduleDialog(work: TrackedWork, onDismiss: () -> Unit, onSave: (F
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+}
+
+/** Una línea por catálogo consultado, con su atribución (MangaUpdates exige citarlo). */
+internal fun catalogLine(c: com.mangamanhwa.app.data.meta.ExternalMetaEntity): String {
+    val name = com.mangamanhwa.app.data.calendar.Origin.from(c.service).label
+    if (c.externalId == null) return "$name: sin datos (${c.error ?: c.matchNote ?: "no consultado"})."
+    val identity = when (com.mangamanhwa.app.data.calendar.Confidence.from(c.identity)) {
+        com.mangamanhwa.app.data.calendar.Confidence.HIGH -> "identidad confirmada"
+        com.mangamanhwa.app.data.calendar.Confidence.MEDIUM -> "identidad probable"
+        else -> "identidad dudosa: no se usa"
+    }
+    val status = com.mangamanhwa.app.data.calendar.PubStatus.from(c.status)?.label ?: "estado no indicado"
+    return "$name: $status ($identity" + (c.totalChapters?.let { ", $it capítulos" } ?: "") + "). " +
+        if (c.service == com.mangamanhwa.app.data.calendar.Origin.MANGAUPDATES.name) com.mangamanhwa.app.data.meta.MangaUpdatesApi.ATTRIBUTION + "." else ""
 }

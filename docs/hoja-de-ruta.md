@@ -47,6 +47,13 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
      Pendiente de comprobar en el móvil.
    - M1.1: implementado, con las 30 pruebas de aceptación automáticas (`docs/m1-1-calendario.md`).
      Pendiente de comprobar en el móvil. Trabajo detenido aquí: M2 no empieza sin aprobación.
+   - **Cierre correctivo de M1.1** (revisión de la v1.0.87): Calendario vacío tras actualizar
+     corregido (día anterior como provisional, revisión prioritaria), importación de fechas históricas,
+     niveles de confianza, estado de MangaUpdates (AniList no: requiere autorización), revisión al pasar a
+     Leyendo, gestor de repositorios y README/guías de usuario. Base de datos v19. 25 pruebas de regresión
+     y 5 de avisos, simuladas. Detalle y comprobaciones pendientes en el móvil: `docs/m1-1-calendario.md`
+     §16. Implementado y probado automáticamente; **pendiente de verificar en el dispositivo**, igual que
+     lo pendiente de la fase previa y de M1. M2 no empieza sin aprobación.
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
