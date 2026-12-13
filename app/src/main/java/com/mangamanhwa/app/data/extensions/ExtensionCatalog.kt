@@ -20,7 +20,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.time.Instant
 import com.mangamanhwa.app.data.boundedCache
 import com.mangamanhwa.app.data.SourceSummary
 import kotlinx.coroutines.flow.StateFlow
@@ -626,7 +625,14 @@ internal fun chapterNumberOf(name: String, mangaTitle: String? = null): Double? 
     return found?.replace(',', '.')?.toDoubleOrNull()
 }
 
-internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: String, mangaTitle: String? = null): Chapter {
+internal fun SChapter.toChapter(
+    sourceId: Long,
+    mangaId: String,
+    language: String,
+    mangaTitle: String? = null,
+    // La precisión de la fecha se deduce de toda la lista (revisión v1.0.89 §3): ver [com.mangamanhwa.app.data.PubDates.fromExtension].
+    dateText: (Long) -> String? = com.mangamanhwa.app.data.PubDates.fromExtension(listOf(date_upload)),
+): Chapter {
     val rawName = attempt { name }.orEmpty().trim()
     // Float → Double sin arrastrar el error de redondeo (12.1f sería 12.100000381469727).
     val number = chapter_number.takeIf { it >= 0f }?.toString()?.toDoubleOrNull()
@@ -647,7 +653,7 @@ internal fun SChapter.toChapter(sourceId: Long, mangaId: String, language: Strin
         language = language,
         groups = scanlator?.split(",", "&")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
         pages = 0,
-        publishedAt = date_upload.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).toString() },
+        publishedAt = dateText(date_upload),
     )
 }
 
@@ -670,7 +676,8 @@ data class ChapterReport(
 
     companion object {
         fun of(list: List<SChapter>, sourceId: Long, mangaId: String, language: String, mangaTitle: String?): ChapterReport {
-            val mapped = list.map { c -> attempt { c.toChapter(sourceId, mangaId, language, mangaTitle) } }
+            val dates = com.mangamanhwa.app.data.PubDates.fromExtension(list.mapNotNull { c -> attempt { c.date_upload } })
+            val mapped = list.map { c -> attempt { c.toChapter(sourceId, mangaId, language, mangaTitle, dates) } }
             val ok = mapped.filterNotNull()
             val unique = ok.distinctBy { it.id }
             val names = list.mapNotNull { attempt { it.name } }

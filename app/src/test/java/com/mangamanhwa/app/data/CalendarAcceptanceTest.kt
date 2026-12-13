@@ -166,7 +166,9 @@ class CalendarAcceptanceTest {
         // Sin comprobaciones periódicas: aunque haga mucho que no se revisa, no le toca.
         db.libraryDao().upsert(db.libraryDao().get(a)!!.copy(lastCheckedAt = 1))
         assertTrue(repository.tracking.duePeriodic(db.libraryDao().getAll()).isEmpty())
-        assertTrue(calendar().others.single { it.title == "No se siguen" }.items.any { it.first.workId == a })
+        // No sale en ninguna parte del Calendario (revisión de la v1.0.89 §9): su motivo está en la ficha.
+        assertTrue(calendar().others.none { g -> g.items.any { it.first.workId == a } })
+        assertTrue(calendar().weeks.values.flatten().none { d -> d.items.any { it.work.workId == a } })
     }
 
     @Test fun t02_finishedWithPendingTranslationIsFollowed() = runBlocking {

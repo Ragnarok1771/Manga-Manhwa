@@ -884,8 +884,20 @@ private fun HomeLayoutDialog(
 
 private fun updateCaption(update: RecentUpdate): String {
     val chapter = update.chapterNumber?.let { "Cap. $it" } ?: "Cap. único"
-    val ago = UpdateSchedule.parseInstant(update.publishedAt)?.let(::timeAgo)
+    val date = com.mangamanhwa.app.data.PubDates.parse(update.publishedAt)
+    // Una fecha sin hora no dice «hace 3 h»: solo el día (hoy, ayer o hace N días).
+    val ago = date?.let { d -> d.exactInstant(java.time.ZoneId.systemDefault())?.let(::timeAgo) ?: daysAgo(d.localDate(java.time.ZoneId.systemDefault())) }
     return if (ago != null) "$chapter · $ago" else chapter
+}
+
+/** "hoy", "ayer", "3 d" para una fecha sin hora. */
+private fun daysAgo(date: java.time.LocalDate): String {
+    val days = java.time.temporal.ChronoUnit.DAYS.between(date, java.time.LocalDate.now()).coerceAtLeast(0)
+    return when (days) {
+        0L -> "hoy"
+        1L -> "ayer"
+        else -> "$days d"
+    }
 }
 
 /** "5 min", "3 h", "2 d" desde que salió (corto para que quepa bajo la portada). */

@@ -45,10 +45,10 @@ class MigrationV18Test {
             close()
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20)
             .build()
         try {
-            assertEquals(19, db.openHelper.readableDatabase.version)
+            assertEquals(20, db.openHelper.readableDatabase.version)
             val event = db.publicationEventDao().all().single()
             assertEquals("PENDING", event.state)
             assertNull(event.note)

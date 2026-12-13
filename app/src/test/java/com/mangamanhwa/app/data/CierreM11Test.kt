@@ -349,7 +349,7 @@ class CierreM11Test {
         assertEquals(Frequency.UNKNOWN, w.frequency)
         assertNull(w.next)
         assertEquals(ScheduleKind.UNKNOWN, w.kind)
-        assertTrue(db.trackingDao().get(a)!!.historyNote!!.startsWith("Ninguna fuente vinculada da fechas"))
+        assertTrue(db.trackingDao().get(a)!!.historyNote!!.startsWith("Ninguna fuente consultada da fechas"))
         assertTrue(db.trackingDao().releases(a).all { it.publishedAt == null && it.dateKind == null })
         assertTrue(calendar().others.single { it.title == "Sin día fijo" }.items.any { it.first.workId == a })
     }

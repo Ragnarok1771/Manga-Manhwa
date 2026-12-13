@@ -89,7 +89,8 @@ object NewLabel {
     ): Pair<Long?, Int> {
         val added = added(chapters, previousLatest)
         if (added.isEmpty()) return current.newMarkAt to current.newMarkCount
-        val published = added.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt) }.maxOrNull()
+        // Solo fechas con hora: una fecha sin hora no dice cuándo salió ese día (se usa la detección).
+        val published = added.mapNotNull { PubDates.exactInstant(it.publishedAt, zone) }.maxOrNull()
         val at = reliablePublication(published, now, current.lastCheckedAt, zone) ?: now
         return merge(current.newMarkAt, current.newMarkCount, added.size, at, zone)
     }

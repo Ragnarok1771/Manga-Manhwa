@@ -28,6 +28,11 @@ object PublicationDiagnosis {
         val prefs: TrackingPrefs,
         /** Lo guardado de los catálogos públicos (MangaUpdates...). */
         val catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
+        /** El historial de publicaciones guardado (para resumir la precisión de sus fechas). */
+        val releases: List<ReleaseEntity> = emptyList(),
+        /** Lo consultado en cada fuente al buscar fechas, y las vinculadas que faltan por consultar. */
+        val dateSources: List<DateSourceEntity> = emptyList(),
+        val pendingDateSources: List<String> = emptyList(),
         val now: Instant = Instant.now(),
         val zone: ZoneId = ZoneId.systemDefault(),
     )
@@ -89,7 +94,32 @@ object PublicationDiagnosis {
                         if (w.scheduleOrigin == Origin.PREVIOUS) " · en uso como provisional" else " · ya no se usa (hay datos nuevos)",
                 )
             }
-            appendLine("Historial importado: " + (t?.historyImportedAt?.let { time(it, zone) + " · " + (t.historyNote ?: "") } ?: "aún no (pendiente de la revisión prioritaria)"))
+            appendLine(
+                "Historial importado: " + when {
+                    t?.historyImportedAt != null -> time(t.historyImportedAt, zone) + " · " + (HistoryStatus.from(t.historyStatus)?.label?.let { "$it · " } ?: "") + (t.historyNote ?: "")
+                    t?.historyRetryAt != null -> "incompleto (${t.historyNote ?: "—"}); reintento ${time(t.historyRetryAt, zone)}, intento ${t.historyAttempts}"
+                    else -> "aún no (pendiente de la revisión prioritaria)"
+                },
+            )
+            appendLine("Fechas revisadas con el modelo nuevo: " + (t?.datesReviewedAt?.let { time(it, zone) } ?: "aún no (pendiente de la revisión prioritaria)"))
+            if (input.releases.isNotEmpty()) {
+                val dated = input.releases.filter { it.publishedAt != null }
+                val byPrecision = dated.groupingBy { com.mangamanhwa.app.data.DatePrecision.from(it.datePrecision)?.label ?: "antigua sin verificar" }.eachCount()
+                appendLine(
+                    "Fechas guardadas: ${dated.size} de ${input.releases.size} capítulos" +
+                        if (byPrecision.isEmpty()) "" else " (" + byPrecision.entries.joinToString(", ") { "${it.value} ${it.key}" } + ")",
+                )
+            }
+            if (input.dateSources.isNotEmpty() || input.pendingDateSources.isNotEmpty()) {
+                appendLine("Fuentes consultadas para las fechas:")
+                input.dateSources.forEach { d ->
+                    appendLine(
+                        "  · ${d.name}: ${DateSourceResult.from(d.result)?.label ?: d.result}" +
+                            (if (d.dates > 0) ", ${d.dates} con fecha" else "") + (d.note?.let { " · $it" } ?: "") + " · ${time(d.checkedAt, zone)}",
+                    )
+                }
+                if (input.pendingDateSources.isNotEmpty()) appendLine("Pendientes de consultar: ${input.pendingDateSources.joinToString(", ")}")
+            }
             appendLine("Próxima fecha prevista: " + (w.next?.let { dateOnly.format(it) + " (${w.kind.badge.lowercase()})" } ?: "sin fecha"))
             if (!input.prefs.showEstimated && !w.confirmed && w.next != null) appendLine("Las fechas estimadas están ocultas en Ajustes.")
             appendLine()
@@ -114,7 +144,7 @@ object PublicationDiagnosis {
             appendLine("Último detectado: ${num(w.entry.latestChapter)}")
             input.latestRelease?.let { r ->
                 appendLine(
-                    "Última publicación registrada: ${r.chapterKey} · fecha ${time(r.publishedAt, zone)}" +
+                    "Última publicación registrada: ${r.chapterKey} · fecha ${releaseDate(r, zone)}" +
                         (DateKind.from(r.dateKind)?.let { " (${it.label}" + (r.dateSource?.let { s -> ", $s" } ?: "") + ")" } ?: "") +
                         " · primera detección de Shiori ${time(r.detectedAt, zone)}" +
                         if (r.bulk && r.publishedAt == null) " (ya estaba o llegó tarde y sin fecha: no cuenta para el ritmo)" else "",
@@ -157,6 +187,18 @@ object PublicationDiagnosis {
         PublicationLog.VIA_MANUAL -> "actualización manual"
         PublicationLog.VIA_DETAIL -> "al abrir la ficha"
         else -> via
+    }
+
+    /** La fecha de una publicación con su precisión: sin hora si la fuente solo da el día. */
+    fun releaseDate(r: ReleaseEntity, zone: ZoneId): String {
+        r.publishedAt ?: return "—"
+        val precision = com.mangamanhwa.app.data.DatePrecision.from(r.datePrecision)
+        return when (precision) {
+            com.mangamanhwa.app.data.DatePrecision.DATE -> dateOnly.format(r.civilDate()) + " (solo el día)"
+            com.mangamanhwa.app.data.DatePrecision.UNZONED -> time(r.publishedAt, zone) + " (sin zona confirmada)"
+            com.mangamanhwa.app.data.DatePrecision.INSTANT -> time(r.publishedAt, zone)
+            null -> time(r.publishedAt, zone) + " (antigua, sin verificar)"
+        }
     }
 
     /** Para mostrar una fecha sin hora (p. ej. la de referencia). */

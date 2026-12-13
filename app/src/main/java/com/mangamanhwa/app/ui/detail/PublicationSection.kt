@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +74,12 @@ internal fun PublicationSection(
     onSetSchedule: (Frequency?, Set<DayOfWeek>, LocalDate?) -> Unit,
     onDiagnose: () -> Unit,
     catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
+    dateSources: List<com.mangamanhwa.app.data.calendar.DateSourceEntity> = emptyList(),
+    pendingDateSources: List<String> = emptyList(),
+    dateSearch: com.mangamanhwa.app.data.MangaRepository.DateSearchProgress? = null,
+    scheduleReview: String? = null,
+    onReviewSchedule: () -> Unit = {},
+    onSearchOther: () -> Unit = {},
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     var statusDialog by remember { mutableStateOf(false) }
@@ -138,6 +145,7 @@ internal fun PublicationSection(
                             TextButton(onClick = { onSetSchedule(null, emptySet(), null) }) { Text("Volver a automático") }
                         }
                     }
+                    DateSearchBlock(work, dateSources, pendingDateSources, dateSearch, scheduleReview, onReviewSchedule, onSearchOther)
                     OutlinedButton(onClick = onDiagnose, modifier = Modifier.testTag("publication_diagnose")) {
                         Text("Diagnóstico de publicaciones")
                     }
@@ -164,6 +172,58 @@ internal fun PublicationSection(
                 onSetSchedule(f, d, r)
             },
         )
+    }
+}
+
+/**
+ * Búsqueda de fechas (revisión de la v1.0.89 §6): qué fuentes se consultaron y qué dieron, cuáles faltan,
+ * «Revisar programación» con su progreso y, si ninguna fuente vinculada basta, buscar otras (sin vincularlas).
+ */
+@Composable
+private fun DateSearchBlock(
+    work: TrackedWork,
+    sources: List<com.mangamanhwa.app.data.calendar.DateSourceEntity>,
+    pending: List<String>,
+    progress: com.mangamanhwa.app.data.MangaRepository.DateSearchProgress?,
+    review: String?,
+    onReview: () -> Unit,
+    onSearchOther: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    if (sources.isNotEmpty()) {
+        Text("Fechas por fuente", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+        sources.forEach { d ->
+            val result = com.mangamanhwa.app.data.calendar.DateSourceResult.from(d.result)
+            Text(
+                "${d.name}: ${result?.label ?: d.result}" + (if (d.dates > 0) " · ${d.dates} con fecha" else "") + (d.note?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (result?.failed == true) MaterialTheme.colorScheme.error else muted,
+                modifier = Modifier.testTag("date_source"),
+            )
+        }
+    }
+    if (pending.isNotEmpty()) {
+        Text("Sin consultar todavía: ${pending.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = muted)
+    }
+    review?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("schedule_review")) }
+    if (progress != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(
+                "Revisando ${progress.current ?: "fuentes"}…" + if (progress.total > 1) " (${progress.done + 1} de ${progress.total})" else "",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+    val noSchedule = !work.manualSchedule && work.next == null
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onReview, enabled = progress == null, modifier = Modifier.testTag("publication_review")) {
+            Text(if (noSchedule) "Ampliar búsqueda de fechas" else "Revisar programación")
+        }
+        // Ninguna fuente vinculada da lo necesario: buscar otras (se elige qué hacer; nada se vincula solo).
+        if (noSchedule && pending.isEmpty() && sources.none { it.result == com.mangamanhwa.app.data.calendar.DateSourceResult.DATES.name && it.dates >= 4 }) {
+            TextButton(onClick = onSearchOther, modifier = Modifier.testTag("publication_search_other")) { Text("Buscar en otras fuentes") }
+        }
     }
 }
 

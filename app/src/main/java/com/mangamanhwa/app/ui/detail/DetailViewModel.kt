@@ -109,6 +109,11 @@ data class DetailState(
     val pubDiagnosis: String? = null,
     /** Lo guardado de los catálogos públicos (MangaUpdates), con su atribución. */
     val catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity> = emptyList(),
+    /** Búsqueda de fechas (revisión de la v1.0.89 §6): fuentes consultadas, pendientes, progreso y resultado. */
+    val dateSources: List<com.mangamanhwa.app.data.calendar.DateSourceEntity> = emptyList(),
+    val pendingDateSources: List<String> = emptyList(),
+    val dateSearch: com.mangamanhwa.app.data.MangaRepository.DateSearchProgress? = null,
+    val scheduleReview: String? = null,
 ) {
     /** Cómo ve el Calendario esta obra (solo si está en la biblioteca). */
     val publication: com.mangamanhwa.app.data.calendar.TrackedWork? by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -337,6 +342,18 @@ class DetailViewModel(
         }
         viewModelScope.launch {
             repository.trackingPrefsFlow.collect { p -> remote.update { it.copy(trackingPrefs = p) } }
+        }
+        viewModelScope.launch {
+            repository.works.observeWorkId(mangaId)
+                .flatMapLatest { workId -> workId?.let { id -> repository.observeDateSources(id).map { id to it } } ?: flowOf(null) }
+                .collect { pair ->
+                    val (workId, rows) = pair ?: (null to emptyList())
+                    val pending = workId?.let { runCatching { repository.pendingDateSources(it) }.getOrDefault(emptyList()) }.orEmpty()
+                    remote.update { it.copy(dateSources = rows, pendingDateSources = pending) }
+                }
+        }
+        viewModelScope.launch {
+            repository.dateSearch.collect { p -> remote.update { it.copy(dateSearch = p) } }
         }
         settings?.let { prefs ->
             viewModelScope.launch {
@@ -623,6 +640,21 @@ class DetailViewModel(
     }
 
     fun closePubDiagnosis() = remote.update { it.copy(pubDiagnosis = null) }
+
+    /**
+     * «Revisar programación» (revisión de la v1.0.89 §6): vuelve a leer la fuente activa y consulta las demás
+     * fuentes vinculadas compatibles para buscar fechas. Ni avisa ni descarga; no cambia de fuente.
+     */
+    fun reviewSchedule() {
+        if (state.value.dateSearch != null) return
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId) ?: return@launch
+            val text = runCatching { repository.reviewSchedule(workId) }
+                .getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e else "No se pudo revisar: ${e.message}" }
+            val pending = runCatching { repository.pendingDateSources(workId) }.getOrDefault(emptyList())
+            remote.update { it.copy(scheduleReview = text, pendingDateSources = pending) }
+        }
+    }
 
     private fun activeSourceName(s: DetailState): String? {
         val ref = s.activeRef ?: return null

@@ -214,7 +214,87 @@ data class WorkTrackingEntity(
     val historyImportedAt: Long? = null,
     /** Cómo se importó el historial (cuántas fechas y de dónde), para el diagnóstico. */
     val historyNote: String? = null,
+    /**
+     * Revisión de la v1.0.89 (§3-§7): cuándo se volvieron a leer las fechas del historial con el modelo
+     * nuevo (null = pendiente: revisión prioritaria); estado de la importación ([HistoryStatus]); intentos
+     * fallidos y cuándo reintentar (una importación que falló no se da por hecha); última tanda de la
+     * búsqueda ampliada de fechas.
+     */
+    val datesReviewedAt: Long? = null,
+    val historyStatus: String? = null,
+    @ColumnInfo(defaultValue = "0") val historyAttempts: Int = 0,
+    val historyRetryAt: Long? = null,
+    val extendedAt: Long? = null,
 )
+
+/** El día civil de la fecha si no tiene hora (o no tiene zona confirmada): no se convierte de zona. */
+fun ReleaseEntity.civilDate(): LocalDate? =
+    publishedDate?.takeIf { datePrecision == com.mangamanhwa.app.data.DatePrecision.DATE.name || datePrecision == com.mangamanhwa.app.data.DatePrecision.UNZONED.name }
+        ?.let(LocalDate::ofEpochDay)
+
+/** El día de la publicación en el calendario del teléfono (el mismo que la lista de capítulos). */
+fun ReleaseEntity.localDate(zone: ZoneId): LocalDate? =
+    civilDate() ?: publishedAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+
+/** Cómo terminó la importación del historial de fechas de una obra. */
+enum class HistoryStatus(val label: String) {
+    /** Hay un ritmo fiable con las fechas encontradas. */
+    PATTERN("Ritmo encontrado"),
+    /** Se consultó todo lo previsto: hay fechas, pero no forman un ritmo fiable. */
+    NO_PATTERN("Fechas sin ritmo fiable"),
+    /** Se consultó todo lo previsto y ninguna fuente da fechas. */
+    NO_DATES("Ninguna fuente da fechas"),
+    /** Alguna consulta falló (sin conexión, error o tiempo agotado): se reintentará. */
+    INCOMPLETE("Consulta incompleta: se reintentará"),
+    ;
+
+    companion object {
+        fun from(name: String?): HistoryStatus? = entries.firstOrNull { it.name == name }
+    }
+}
+
+/**
+ * Lo consultado en cada fuente vinculada para buscar fechas (revisión de la v1.0.89 §6): cuándo, qué
+ * salió ([DateSourceResult]) y cuántas fechas válidas dio. Sirve para decir qué fuentes se consultaron,
+ * cuáles faltan y por qué no hay programación; no va en las copias (se puede volver a consultar).
+ */
+@Entity(tableName = "date_sources", primaryKeys = ["workId", "ref"])
+data class DateSourceEntity(
+    val workId: String,
+    val ref: String,
+    val name: String,
+    val checkedAt: Long,
+    val result: String,
+    @ColumnInfo(defaultValue = "0") val dates: Int = 0,
+    val note: String? = null,
+)
+
+enum class DateSourceResult(val label: String) {
+    DATES("Con fechas"),
+    NO_DATES("Sin fechas"),
+    NOT_SPANISH("Sin capítulos en español"),
+    ERROR("Error de consulta"),
+    TIMEOUT("No respondió a tiempo"),
+    ;
+
+    val failed: Boolean get() = this == ERROR || this == TIMEOUT
+
+    companion object {
+        fun from(name: String?): DateSourceResult? = entries.firstOrNull { it.name == name }
+    }
+}
+
+@Dao
+interface DateSourceDao {
+    @Query("SELECT * FROM date_sources WHERE workId = :workId ORDER BY checkedAt DESC")
+    suspend fun of(workId: String): List<DateSourceEntity>
+
+    @Query("SELECT * FROM date_sources WHERE workId = :workId ORDER BY checkedAt DESC")
+    fun observe(workId: String): Flow<List<DateSourceEntity>>
+
+    @Upsert
+    suspend fun upsert(items: List<DateSourceEntity>)
+}
 
 /**
  * Cuándo salió cada capítulo de la historia de una obra (uno por capítulo: las partes, traducciones y
@@ -237,6 +317,13 @@ data class ReleaseEntity(
     val dateKind: String? = null,
     /** De qué fuente sale [publishedAt] si no es la activa (nombre legible). */
     val dateSource: String? = null,
+    /**
+     * Revisión de la v1.0.89 §3: la precisión de la fecha ([com.mangamanhwa.app.data.DatePrecision]; null =
+     * guardada antes de la v20, sin saber si tenía hora) y, si es una fecha sin hora o sin zona, su día
+     * civil (día de época), que se conserva en cualquier zona horaria.
+     */
+    val datePrecision: String? = null,
+    val publishedDate: Long? = null,
 )
 
 /**
@@ -286,6 +373,13 @@ interface TrackingDao {
     @Query("SELECT id FROM release_history WHERE id IN (:ids)")
     suspend fun knownReleases(ids: List<String>): List<String>
 
+    @Query("SELECT * FROM release_history WHERE id IN (:ids)")
+    suspend fun releasesByIds(ids: List<String>): List<ReleaseEntity>
+
+    /** Publicaciones con fecha o detectadas desde [since] (para los días pasados y de hoy del Calendario). */
+    @Query("SELECT * FROM release_history WHERE COALESCE(publishedAt, detectedAt) >= :since")
+    suspend fun releasesSince(since: Long): List<ReleaseEntity>
+
     @Upsert
     suspend fun upsertReleases(items: List<ReleaseEntity>)
 
@@ -294,8 +388,12 @@ interface TrackingDao {
     suspend fun pruneReleases(before: Long): Int
 }
 
-/** Una publicación observada: cuándo y si la fecha es la de la fuente ([real]) o la de detección. */
-data class Observation(val at: Instant, val real: Boolean, val alt: Boolean = false)
+/**
+ * Una publicación observada: cuándo y si la fecha es la de la fuente ([real]) o la de detección. [date]:
+ * el día civil cuando la fecha no tiene hora (se usa tal cual, sin convertir de zona); [legacy]: fecha
+ * guardada antes de la v20 que no se ha podido volver a leer (pesa menos y cede ante fechas verificadas).
+ */
+data class Observation(val at: Instant, val real: Boolean, val alt: Boolean = false, val date: LocalDate? = null, val legacy: Boolean = false)
 
 data class PatternResult(
     val frequency: Frequency,
@@ -337,7 +435,13 @@ object PublicationPattern {
         return history.mapNotNull { r ->
             when {
                 r.id in retro -> null
-                r.publishedAt != null -> Observation(Instant.ofEpochMilli(r.publishedAt), real = true, alt = r.dateKind == DateKind.ALT_AVAILABLE_ES.name)
+                r.publishedAt != null -> Observation(
+                    Instant.ofEpochMilli(r.publishedAt),
+                    real = true,
+                    alt = r.dateKind == DateKind.ALT_AVAILABLE_ES.name,
+                    date = r.civilDate(),
+                    legacy = r.datePrecision == null,
+                )
                 !r.bulk -> Observation(Instant.ofEpochMilli(r.detectedAt), real = false)
                 else -> null
             }
@@ -363,13 +467,20 @@ object PublicationPattern {
         if (usable.isEmpty()) {
             return PatternResult(Frequency.UNKNOWN, emptySet(), Confidence.NONE, Origin.NONE, 0, "No hay fechas de publicación recientes.", observations.maxOfOrNull { it.at })
         }
-        // Por día: las importaciones de golpe (muchos capítulos el mismo día) no cuentan.
-        val byDate = usable.groupBy { it.at.atZone(zone).toLocalDate() }
+        // Por día: las importaciones de golpe (muchos capítulos el mismo día) no cuentan. Una fecha sin
+        // hora es su día civil (sin convertir de zona).
+        val byDate = usable.groupBy { it.date ?: it.at.atZone(zone).toLocalDate() }
         val bulkDays = byDate.filterValues { it.size >= BULK_PER_DAY }.keys
-        val releases = byDate.filterKeys { it !in bulkDays }
-            .map { (date, list) -> Release(date, list.minBy { it.at }.at, list.all { it.real }, list.all { it.alt }) }
+        val all = byDate.filterKeys { it !in bulkDays }
+            .map { (date, list) ->
+                Release(date, list.minBy { it.at }.at, list.all { it.real }, list.all { it.alt }, list.all { it.legacy }, list.all { it.date != null })
+            }
             .sortedByDescending { it.date }
-            .take(MAX_DAYS)
+        // Fechas antiguas sin verificar (guardadas antes de la v20 y que la fuente ya no da): ceden ante tres
+        // o más fechas verificadas, para que un patrón aprendido con fechas desplazadas se corrija solo.
+        val verified = all.filter { !it.legacy }
+        val releases = (if (verified.size >= 3) verified else all).take(MAX_DAYS)
+        val legacyShare = releases.count { it.legacy }.toDouble() / releases.size.coerceAtLeast(1)
         val last = usable.maxOf { it.at }
         if (releases.isEmpty()) {
             return PatternResult(Frequency.UNKNOWN, emptySet(), Confidence.NONE, Origin.NONE, 0, "Los capítulos llegaron de golpe (importación): no indican un ritmo.", last)
@@ -390,6 +501,8 @@ object PublicationPattern {
 
         fun confidence(share: Double, min: Int): Confidence = when {
             origin == Origin.DETECTED -> Confidence.LOW
+            // La mayoría son fechas antiguas sin verificar: provisional hasta tener fechas verificadas.
+            legacyShare >= 0.5 -> Confidence.LOW
             n >= min + 2 && share >= 0.75 -> Confidence.HIGH
             else -> Confidence.MEDIUM
         }
@@ -403,7 +516,7 @@ object PublicationPattern {
                 val whole = topDay(releases, zone)
                 if (whole.first != day) {
                     return PatternResult(
-                        Frequency.WEEKLY, setOf(day), if (origin == Origin.DETECTED) Confidence.LOW else Confidence.MEDIUM, origin, n,
+                        Frequency.WEEKLY, setOf(day), if (origin == Origin.DETECTED || legacyShare >= 0.5) Confidence.LOW else Confidence.MEDIUM, origin, n,
                         "Cambió de día: las 4 últimas salieron en ${dayName(day)}.", last, 7,
                     )
                 }
@@ -436,15 +549,27 @@ object PublicationPattern {
         }
     }
 
-    private data class Release(val date: LocalDate, val at: Instant, val real: Boolean, val alt: Boolean = false)
+    private data class Release(
+        val date: LocalDate,
+        val at: Instant,
+        val real: Boolean,
+        val alt: Boolean = false,
+        val legacy: Boolean = false,
+        /** Fecha sin hora: su día es exacto y no hay «cerca de medianoche». */
+        val dateOnly: Boolean = false,
+    )
 
-    /** Cuántas publicaciones hay de cada día (las de cerca de medianoche cuentan también para el de al lado). */
+    /**
+     * Cuántas publicaciones hay de cada día (las de cerca de medianoche cuentan también para el de al lado,
+     * salvo las fechas sin hora, que no tienen hora que pueda caer cerca de medianoche).
+     */
     private fun weekdayScores(releases: List<Release>, zone: ZoneId): Map<DayOfWeek, Double> {
         val scores = HashMap<DayOfWeek, Double>()
         releases.forEach { r ->
-            val local = r.at.atZone(zone)
-            val day = local.dayOfWeek
+            val day = r.date.dayOfWeek
             scores[day] = (scores[day] ?: 0.0) + 1.0
+            if (r.dateOnly) return@forEach
+            val local = r.at.atZone(zone)
             val minutes = local.hour * 60L + local.minute
             if (minutes < NEAR_MIDNIGHT_MIN) scores[day.minus(1)] = (scores[day.minus(1)] ?: 0.0) + 0.5
             if (24 * 60 - minutes <= NEAR_MIDNIGHT_MIN) scores[day.plus(1)] = (scores[day.plus(1)] ?: 0.0) + 0.5
@@ -455,7 +580,7 @@ object PublicationPattern {
     private fun topDay(releases: List<Release>, zone: ZoneId): Pair<DayOfWeek, Double> {
         val scores = weekdayScores(releases, zone)
         // A igualdad, el día en que de verdad salieron más (sin contar la tolerancia).
-        val exact = releases.groupingBy { it.at.atZone(zone).dayOfWeek }.eachCount()
+        val exact = releases.groupingBy { it.date.dayOfWeek }.eachCount()
         val best = scores.entries.maxWith(compareBy<Map.Entry<DayOfWeek, Double>> { it.value }.thenBy { exact[it.key] ?: 0 })
         return best.key to (best.value / releases.size).coerceAtMost(1.0)
     }

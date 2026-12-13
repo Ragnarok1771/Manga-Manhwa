@@ -295,6 +295,12 @@ fun DetailScreen(
                             onSetSchedule = viewModel::setPublicationSchedule,
                             onDiagnose = { viewModel.diagnosePublication(com.mangamanhwa.app.data.update.PublicationNotifier.permitted(context)) },
                             catalogs = state.catalogs,
+                            dateSources = state.dateSources,
+                            pendingDateSources = state.pendingDateSources,
+                            dateSearch = state.dateSearch?.takeIf { it.workId == work.workId },
+                            scheduleReview = state.scheduleReview,
+                            onReviewSchedule = viewModel::reviewSchedule,
+                            onSearchOther = { otherDialog = true; viewModel.searchOtherSources() },
                         )
                     }
                 }
@@ -1018,12 +1024,11 @@ private fun statusLabel(status: String?): String? = when (status) {
     else -> null
 }
 
-/** "2026-12-07T05:09:35+00:00" -> "07/12/2026" */
-private fun formatDate(iso: String?): String? {
-    if (iso == null || iso.length < 10) return null
-    val (y, m, d) = iso.substring(0, 10).split("-").takeIf { it.size == 3 } ?: return null
-    return "$d/$m/$y"
-}
+/**
+ * "2026-12-07T05:09:35+00:00" -> "07/12/2026" en la zona del teléfono; "2026-12-07" (solo el día) -> ese
+ * día. El mismo día que usa el Calendario (revisión v1.0.89 §3).
+ */
+private fun formatDate(iso: String?): String? = com.mangamanhwa.app.data.PubDates.display(iso)
 
 /** Géneros visibles antes de pulsar "+N más". */
 private const val GENRES_COLLAPSED = 6

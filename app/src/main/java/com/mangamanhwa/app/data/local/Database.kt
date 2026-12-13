@@ -311,8 +311,9 @@ interface ProgressDao {
         com.mangamanhwa.app.data.calendar.WorkTrackingEntity::class,
         com.mangamanhwa.app.data.calendar.ReleaseEntity::class,
         com.mangamanhwa.app.data.meta.ExternalMetaEntity::class,
+        com.mangamanhwa.app.data.calendar.DateSourceEntity::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -335,6 +336,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun autoDownloadDao(): com.mangamanhwa.app.data.download.AutoDownloadDao
     abstract fun trackingDao(): com.mangamanhwa.app.data.calendar.TrackingDao
     abstract fun externalMetaDao(): com.mangamanhwa.app.data.meta.ExternalMetaDao
+    abstract fun dateSourceDao(): com.mangamanhwa.app.data.calendar.DateSourceDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -343,8 +345,32 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
                 MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
-                MIGRATION_18_19,
+                MIGRATION_18_19, MIGRATION_19_20,
             )
+        }
+
+        /**
+         * v20 (solo añade; revisión de la v1.0.89): la precisión de cada fecha del historial de publicaciones
+         * y su día civil (las fechas sin hora conservan su día en cualquier zona); en el seguimiento, cuándo
+         * se revisaron las fechas con el modelo nuevo, el estado y los reintentos de la importación del
+         * historial y la última búsqueda ampliada; y lo consultado en cada fuente para buscar fechas. Las
+         * fechas guardadas no se cambian aquí: se vuelven a leer de la fuente en la revisión prioritaria.
+         */
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE release_history ADD COLUMN `datePrecision` TEXT")
+                db.execSQL("ALTER TABLE release_history ADD COLUMN `publishedDate` INTEGER")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `datesReviewedAt` INTEGER")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `historyStatus` TEXT")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `historyAttempts` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `historyRetryAt` INTEGER")
+                db.execSQL("ALTER TABLE work_tracking ADD COLUMN `extendedAt` INTEGER")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `date_sources` (`workId` TEXT NOT NULL, `ref` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`checkedAt` INTEGER NOT NULL, `result` TEXT NOT NULL, `dates` INTEGER NOT NULL DEFAULT 0, `note` TEXT, " +
+                        "PRIMARY KEY(`workId`, `ref`))",
+                )
+            }
         }
 
         /**

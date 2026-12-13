@@ -47,6 +47,14 @@ internal const val ALT_TIMEOUT_MS = 20_000L
 
 /** Fechas reales que bastan para un ritmo semanal al importar el historial (cierre de M1.1 §3). */
 internal const val HISTORY_ENOUGH = 4
+/**
+ * Búsqueda ampliada de fechas (revisión de la v1.0.89 §6): cuántas fuentes vinculadas más se consultan en
+ * cada tanda automática, cada cuánto como mucho por obra, y cuántas como mucho al pedirlo el usuario.
+ */
+internal const val EXTENDED_BATCH = 3
+internal const val EXTENDED_MANUAL_MAX = 12
+/** Una fuente ya consultada con éxito no se repite en la búsqueda automática hasta pasado este tiempo. */
+internal const val DATE_SOURCE_FRESH_MS = 30L * 24 * 60 * 60 * 1000L
 /** Cuántas obras se comprueban (y cuántas se muestran) en cada fila de descubrimiento. */
 private const val DISCOVER_CHECK = 30
 private const val DISCOVER_SIZE = 20
@@ -1232,57 +1240,228 @@ class MangaRepository(
         zone: java.time.ZoneId,
     ): com.mangamanhwa.app.data.calendar.PatternResult {
         // Lo que ya había en la primera revisión (o tras restaurar) no dice cuándo sale cada capítulo por su
-        // detección; si la fuente da su fecha, esa sí sirve (es la fecha real en que se pudo leer).
-        tracking.recordReleases(workId, chapters, baseline = previousLatest == null, previousLatest = previousLatest, now = now.toEpochMilli(), kind = dateKindOf(source))
+        // detección; si la fuente da su fecha, esa sí sirve (es la fecha real en que se pudo leer). Las fechas
+        // ya guardadas se corrigen con lo que da ahora la fuente (revisión de la v1.0.89 §4).
+        val corrected = tracking.recordReleases(
+            workId, chapters, baseline = previousLatest == null, previousLatest = previousLatest,
+            now = now.toEpochMilli(), kind = dateKindOf(source), zone = zone,
+        )
+        tracking.markDatesReviewed(workId, corrected, now.toEpochMilli())
         mangaCache[source]?.status?.let { tracking.recordSourceStatus(workId, source, it, now.toEpochMilli()) }
-        // Primera revisión con el seguimiento nuevo: se importan las fechas de lo ya publicado (§3).
-        if (tracking.get(workId)?.historyImportedAt == null) runCatching { importHistory(workId, source, now) }
+        recordDateSource(workId, source, sourceLabel(source) ?: "Fuente activa", chapters, now.toEpochMilli(), active = true)
+        // Primera revisión con el seguimiento nuevo (o reintento de una que no se completó): se importan
+        // las fechas de lo ya publicado (§3). Después, si no hay ritmo fiable, la búsqueda ampliada por tandas.
+        val row = tracking.get(workId)
+        if (tracking.historyDue(row, now.toEpochMilli())) {
+            runCatching { importHistory(workId, source, now, zone) }
+        } else if (tracking.extendedDue(row, now.toEpochMilli()) && trackingPrefs().altSources) {
+            runCatching { extendedDateSearch(workId, source, now, zone, max = EXTENDED_BATCH, manual = false) }
+        }
         val pub = tracking.pubStatus(workId)
         return tracking.refresh(workId, chapters, tracking.originalChapters(workId), pub, now, zone)
     }
 
+    /** Fuentes vinculadas que pueden dar fechas de la obra: confirmadas, de lectura, compatibles, por prioridad. */
+    private suspend fun dateRefs(workId: String, active: String): List<com.mangamanhwa.app.data.works.WorkRefEntity> {
+        val judged = runCatching { judgeLinked(workId) }.getOrDefault(emptyMap())
+        return works.refs(workId).filter {
+            it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.confirmed && it.ref != active && hasReadingSource(it.ref) &&
+                judged[it.ref]?.level != com.mangamanhwa.app.data.works.MatchLevel.INCOMPATIBLE
+        }.sortedByDescending { it.priority }
+    }
+
+    /** Apunta lo que dio una fuente al buscar fechas (para decir qué se consultó y qué falta). */
+    private suspend fun recordDateSource(
+        workId: String,
+        ref: String,
+        name: String,
+        chapters: List<Chapter>?,
+        now: Long,
+        active: Boolean = false,
+        result: com.mangamanhwa.app.data.calendar.DateSourceResult? = null,
+        dates: Int? = null,
+        note: String? = null,
+    ) {
+        val spanish = chapters?.filter { it.language.lowercase().startsWith("es") }
+        val withDates = dates ?: spanish?.count { com.mangamanhwa.app.data.PubDates.parse(it.publishedAt) != null } ?: 0
+        val outcome = result ?: when {
+            chapters == null -> com.mangamanhwa.app.data.calendar.DateSourceResult.ERROR
+            spanish.isNullOrEmpty() -> com.mangamanhwa.app.data.calendar.DateSourceResult.NOT_SPANISH
+            withDates == 0 -> com.mangamanhwa.app.data.calendar.DateSourceResult.NO_DATES
+            else -> com.mangamanhwa.app.data.calendar.DateSourceResult.DATES
+        }
+        val precision = spanish?.mapNotNull { com.mangamanhwa.app.data.PubDates.parse(it.publishedAt)?.precision }
+            ?.groupingBy { it }?.eachCount()?.maxByOrNull { it.value }?.key
+        val text = listOfNotNull(
+            if (active) "fuente activa" else null,
+            precision?.let { "fechas: ${it.label}" },
+            note,
+        ).joinToString(" · ").ifBlank { null }
+        runCatching {
+            db.dateSourceDao().upsert(listOf(com.mangamanhwa.app.data.calendar.DateSourceEntity(workId, ref, name, now, outcome.name, withDates, text)))
+        }
+    }
+
+    /** Lista de capítulos de otra fuente para buscar fechas (solo la lista: ninguna imagen). */
+    private suspend fun dateList(ref: String): Pair<List<Chapter>?, com.mangamanhwa.app.data.calendar.DateSourceResult?> = try {
+        val list = kotlinx.coroutines.withTimeoutOrNull(ALT_TIMEOUT_MS) {
+            if (ExtIds.isExt(ref)) extensions.chapters(ref) else api.getLatestChapters(ref)
+        }
+        if (list == null) null to com.mangamanhwa.app.data.calendar.DateSourceResult.TIMEOUT else list to null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null to com.mangamanhwa.app.data.calendar.DateSourceResult.ERROR
+    }
+
+    /** Consulta una fuente vinculada, completa las fechas que faltan y apunta el resultado. */
+    private suspend fun consultDateSource(workId: String, ref: String, name: String, now: Long): com.mangamanhwa.app.data.calendar.DateSourceResult {
+        val (list, failure) = dateList(ref)
+        if (list == null) {
+            recordDateSource(workId, ref, name, null, now, result = failure ?: com.mangamanhwa.app.data.calendar.DateSourceResult.ERROR)
+            return failure ?: com.mangamanhwa.app.data.calendar.DateSourceResult.ERROR
+        }
+        val fill = tracking.fillDates(workId, list, name)
+        val note = buildList {
+            if (fill.filled > 0) add("${fill.filled} fechas añadidas")
+            if (fill.contradicting > 0) add("${fill.contradicting} fechas distintas a las ya guardadas")
+        }.joinToString(", ").ifBlank { null }
+        recordDateSource(workId, ref, name, list, now, dates = fill.offered, note = note)
+        return when {
+            list.none { it.language.lowercase().startsWith("es") } -> com.mangamanhwa.app.data.calendar.DateSourceResult.NOT_SPANISH
+            fill.offered == 0 -> com.mangamanhwa.app.data.calendar.DateSourceResult.NO_DATES
+            else -> com.mangamanhwa.app.data.calendar.DateSourceResult.DATES
+        }
+    }
+
     /**
-     * Importación del historial (cierre de M1.1 §3), una vez por obra: las fechas de los capítulos ya
-     * publicados de la fuente activa ya quedaron apuntadas con [trackAfterCheck]. Si no bastan para un
-     * ritmo (la fuente no da fechas), se miran las de hasta [MAX_ALT_SOURCES] fuentes vinculadas,
-     * confirmadas, compatibles y en español (solo su lista de capítulos: ninguna imagen). Nunca se usa la
-     * fecha de la revisión como fecha de publicación, ni se avisa ni se descarga nada por esto.
+     * Importación del historial (cierre de M1.1 §3; revisión de la v1.0.89 §6-§7): las fechas de los
+     * capítulos ya publicados de la fuente activa ya quedaron apuntadas con [trackAfterCheck]. Si no dan un
+     * ritmo fiable (no basta con tener cuatro fechas), se miran hasta [MAX_ALT_SOURCES] fuentes vinculadas,
+     * confirmadas, compatibles y en español (solo su lista de capítulos: ninguna imagen). Si alguna consulta
+     * falla (sin conexión, error, tiempo agotado), la importación no se da por hecha: se reintenta más tarde
+     * ([com.mangamanhwa.app.data.calendar.PublicationTracker.markHistory]). Nunca se usa la fecha de la
+     * revisión como fecha de publicación, ni se avisa ni se descarga nada por esto.
      */
-    private suspend fun importHistory(workId: String, active: String, now: java.time.Instant) {
+    private suspend fun importHistory(workId: String, active: String, now: java.time.Instant, zone: java.time.ZoneId) {
         val activeName = sourceLabel(active) ?: "la fuente activa"
         val fromActive = tracking.datedReleases(workId, now.toEpochMilli())
         val notes = mutableListOf("$fromActive fechas de $activeName")
-        var dated = fromActive
-        if (dated < HISTORY_ENOUGH && trackingPrefs().altSources) {
-            val judged = runCatching { judgeLinked(workId) }.getOrDefault(emptyMap())
-            val refs = works.refs(workId).filter {
-                it.kind == com.mangamanhwa.app.data.works.RefKind.READ && it.confirmed && it.ref != active && hasReadingSource(it.ref) &&
-                    judged[it.ref]?.level != com.mangamanhwa.app.data.works.MatchLevel.INCOMPATIBLE
-            }.sortedByDescending { it.priority }.take(MAX_ALT_SOURCES)
-            for (r in refs) {
-                if (dated >= HISTORY_ENOUGH) break
+        var failed = 0
+        if (!tracking.reliablePattern(workId, now, zone) && trackingPrefs().altSources) {
+            for (r in dateRefs(workId, active).take(MAX_ALT_SOURCES)) {
+                if (tracking.reliablePattern(workId, now, zone)) break
                 val name = sourceLabel(r.ref) ?: continue
-                val list = try {
-                    kotlinx.coroutines.withTimeoutOrNull(ALT_TIMEOUT_MS) {
-                        if (ExtIds.isExt(r.ref)) extensions.chapters(r.ref) else api.getLatestChapters(r.ref)
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                val filled = tracking.fillDates(workId, list, name)
-                if (filled > 0) {
-                    notes += "$filled de $name"
-                    dated = tracking.datedReleases(workId, now.toEpochMilli())
-                }
+                val before = tracking.datedReleases(workId, now.toEpochMilli())
+                val result = consultDateSource(workId, r.ref, name, now.toEpochMilli())
+                if (result.failed) failed++
+                val added = tracking.datedReleases(workId, now.toEpochMilli()) - before
+                if (added > 0) notes += "$added de $name"
             }
         }
-        val note = when {
-            dated == 0 -> "Ninguna fuente vinculada da fechas de sus capítulos: se aprenderá de las publicaciones nuevas."
-            else -> notes.joinToString(", ") + " (últimos 180 días)."
+        val dated = tracking.datedReleases(workId, now.toEpochMilli())
+        val status = when {
+            failed > 0 -> com.mangamanhwa.app.data.calendar.HistoryStatus.INCOMPLETE
+            tracking.reliablePattern(workId, now, zone) -> com.mangamanhwa.app.data.calendar.HistoryStatus.PATTERN
+            dated == 0 -> com.mangamanhwa.app.data.calendar.HistoryStatus.NO_DATES
+            else -> com.mangamanhwa.app.data.calendar.HistoryStatus.NO_PATTERN
         }
-        tracking.markHistoryImported(workId, note, now.toEpochMilli())
+        val note = when {
+            dated == 0 && failed == 0 -> "Ninguna fuente consultada da fechas de sus capítulos: se aprenderá de las publicaciones nuevas."
+            else -> notes.joinToString(", ") + " (últimos 180 días)." + if (failed > 0) " $failed consultas fallaron: se reintentará." else ""
+        }
+        tracking.markHistory(workId, status, note, now.toEpochMilli())
+    }
+
+    /** Progreso de «Revisar programación» (una obra a la vez). */
+    data class DateSearchProgress(val workId: String, val done: Int, val total: Int, val current: String?)
+
+    private val _dateSearch = kotlinx.coroutines.flow.MutableStateFlow<DateSearchProgress?>(null)
+    val dateSearch: kotlinx.coroutines.flow.StateFlow<DateSearchProgress?> = _dateSearch
+
+    /** Lo consultado en cada fuente para buscar fechas de una obra. */
+    fun observeDateSources(workId: String) = db.dateSourceDao().observe(workId)
+
+    /** Fuentes vinculadas que podrían dar fechas y aún no se han consultado (para la ficha). */
+    suspend fun pendingDateSources(workId: String): List<String> {
+        val entry = db.libraryDao().get(workId) ?: return emptyList()
+        val active = entry.sourceId ?: return emptyList()
+        val consulted = db.dateSourceDao().of(workId).filter { !(com.mangamanhwa.app.data.calendar.DateSourceResult.from(it.result)?.failed ?: true) }
+            .mapTo(HashSet()) { it.ref }
+        return dateRefs(workId, active).filter { it.ref !in consulted }.mapNotNull { sourceLabel(it.ref) }
+    }
+
+    /**
+     * Búsqueda ampliada de fechas (revisión de la v1.0.89 §6): consulta más fuentes vinculadas, de una en una.
+     * Automática ([manual] = false): una tanda de [max] fuentes, empezando por las nunca consultadas (una
+     * fuente recién vinculada) y las que fallaron; las consultadas con éxito hace menos de
+     * [DATE_SOURCE_FRESH_MS] no se repiten. A petición del usuario: vuelve a leer la fuente activa y consulta
+     * hasta [EXTENDED_MANUAL_MAX]. Para en cuanto hay un ritmo fiable. Devuelve cuántas fuentes consultó.
+     */
+    private suspend fun extendedDateSearch(
+        workId: String,
+        active: String,
+        now: java.time.Instant,
+        zone: java.time.ZoneId,
+        max: Int,
+        manual: Boolean,
+    ): Int {
+        val previous = db.dateSourceDao().of(workId).associateBy { it.ref }
+        val candidates = dateRefs(workId, active).filter { r ->
+            val seen = previous[r.ref] ?: return@filter true
+            val failed = com.mangamanhwa.app.data.calendar.DateSourceResult.from(seen.result)?.failed ?: true
+            manual || failed || now.toEpochMilli() - seen.checkedAt > DATE_SOURCE_FRESH_MS
+        }.sortedBy { r -> previous[r.ref]?.checkedAt ?: 0L }.take(max)
+        var consulted = 0
+        for (r in candidates) {
+            if (tracking.reliablePattern(workId, now, zone)) break
+            val name = sourceLabel(r.ref) ?: continue
+            if (manual) _dateSearch.value = DateSearchProgress(workId, consulted, candidates.size, name)
+            consultDateSource(workId, r.ref, name, now.toEpochMilli())
+            consulted++
+        }
+        tracking.markExtended(workId, now.toEpochMilli())
+        return consulted
+    }
+
+    /**
+     * «Revisar programación» de la ficha (revisión de la v1.0.89 §6): vuelve a leer la fuente activa (corrige
+     * fechas guardadas), consulta las demás fuentes vinculadas compatibles y recalcula el ritmo. Ni avisa de
+     * capítulos antiguos ni descarga nada; no vincula fuentes ni cambia de proveedor. Devuelve un resumen.
+     */
+    suspend fun reviewSchedule(workId: String): String {
+        val entry = db.libraryDao().get(workId) ?: return "La obra no está en la biblioteca."
+        val active = entry.sourceId ?: return "La obra no tiene fuente de lectura."
+        val now = java.time.Instant.now()
+        val zone = java.time.ZoneId.systemDefault()
+        _dateSearch.value = DateSearchProgress(workId, 0, 1, sourceLabel(active))
+        try {
+            val (list, failure) = dateList(active)
+            if (list != null) {
+                val corrected = tracking.recordReleases(workId, list, baseline = false, previousLatest = entry.latestChapter, now = now.toEpochMilli(), kind = dateKindOf(active), zone = zone)
+                tracking.markDatesReviewed(workId, corrected, now.toEpochMilli())
+                recordDateSource(workId, active, sourceLabel(active) ?: "Fuente activa", list, now.toEpochMilli(), active = true)
+            } else {
+                recordDateSource(workId, active, sourceLabel(active) ?: "Fuente activa", null, now.toEpochMilli(), active = true, result = failure)
+            }
+            val consulted = extendedDateSearch(workId, active, now, zone, EXTENDED_MANUAL_MAX, manual = true)
+            val pattern = tracking.refresh(workId, list, tracking.originalChapters(workId), tracking.pubStatus(workId), now, zone)
+            val dated = tracking.datedReleases(workId, now.toEpochMilli())
+            val sources = db.dateSourceDao().of(workId)
+            val failed = sources.count { it.checkedAt >= now.toEpochMilli() && (com.mangamanhwa.app.data.calendar.DateSourceResult.from(it.result)?.failed ?: false) }
+            val status = when {
+                failed > 0 && !tracking.reliablePattern(workId, now, zone) -> com.mangamanhwa.app.data.calendar.HistoryStatus.INCOMPLETE
+                tracking.reliablePattern(workId, now, zone) -> com.mangamanhwa.app.data.calendar.HistoryStatus.PATTERN
+                dated == 0 -> com.mangamanhwa.app.data.calendar.HistoryStatus.NO_DATES
+                else -> com.mangamanhwa.app.data.calendar.HistoryStatus.NO_PATTERN
+            }
+            val summary = "Revisadas ${consulted + 1} fuentes; $dated fechas válidas en 180 días. " + pattern.reason +
+                if (failed > 0) " $failed consultas fallaron." else ""
+            tracking.markHistory(workId, status, summary, now.toEpochMilli(), manual = true)
+            return summary
+        } finally {
+            _dateSearch.value = null
+        }
     }
 
     /**
@@ -1367,6 +1546,9 @@ class MangaRepository(
             notificationsPermitted = notificationsPermitted,
             prefs = prefs,
             catalogs = runCatching { db.externalMetaDao().of(workId) }.getOrDefault(emptyList()),
+            releases = runCatching { db.trackingDao().releases(workId) }.getOrDefault(emptyList()),
+            dateSources = runCatching { db.dateSourceDao().of(workId) }.getOrDefault(emptyList()),
+            pendingDateSources = runCatching { pendingDateSources(workId) }.getOrDefault(emptyList()),
         )
         return com.mangamanhwa.app.data.calendar.PublicationDiagnosis.text(input)
     }

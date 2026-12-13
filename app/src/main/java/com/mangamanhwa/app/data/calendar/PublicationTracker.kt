@@ -201,6 +201,11 @@ class PublicationTracker(
     /**
      * Apunta las publicaciones de [chapters] (lista de la fuente activa) que aún no estaban. [baseline]:
      * primera revisión de la obra (lo que ya había no dice nada del ritmo si no tiene fecha).
+     *
+     * Las que ya estaban se corrigen con la fecha que da ahora la fuente activa si cambia su valor o su
+     * precisión (revisión de la v1.0.89 §4: fechas guardadas desplazadas antes del modelo nuevo). Corregir
+     * una fecha no avisa ni descarga nada. Las fechas tomadas de otra fuente vinculada no se tocan.
+     * Devuelve cuántas fechas se corrigieron.
      */
     suspend fun recordReleases(
         workId: String,
@@ -209,49 +214,71 @@ class PublicationTracker(
         previousLatest: Double?,
         now: Long = System.currentTimeMillis(),
         kind: DateKind = DateKind.AVAILABLE_ES,
-    ) {
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Int {
         val keys = NarrativeKey.keys(chapters)
-        if (keys.isEmpty()) return
+        if (keys.isEmpty()) return 0
         val byKey = chapters.filter { it.id in keys }.groupBy { keys.getValue(it.id) }
         val ids = byKey.keys.map { "$workId|$it" }
-        val known = ids.chunked(500).flatMap { dao.knownReleases(it) }.toHashSet()
-        val fresh = byKey.mapNotNull { (key, list) ->
+        val existing = ids.chunked(500).flatMap { dao.releasesByIds(it) }.associateBy { it.id }
+        val fresh = ArrayList<ReleaseEntity>()
+        val corrected = ArrayList<ReleaseEntity>()
+        byKey.forEach { (key, list) ->
             val id = "$workId|$key"
-            if (id in known) return@mapNotNull null
+            val date = earliest(list, zone)
+            val known = existing[id]
+            if (known != null) {
+                if (known.dateSource != null || date == null) return@forEach
+                val fixed = known.withDate(date, zone).copy(dateKind = known.dateKind ?: kind.name)
+                if (fixed.publishedAt != known.publishedAt || fixed.datePrecision != known.datePrecision || fixed.publishedDate != known.publishedDate) {
+                    corrected += fixed
+                }
+                return@forEach
+            }
             val number = NarrativeKey.number(key) ?: list.first().numberValue
-            ReleaseEntity(
+            fresh += ReleaseEntity(
                 id = id,
                 workId = workId,
                 chapterKey = key,
                 chapterNumber = number,
-                publishedAt = list.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt)?.toEpochMilli() }.minOrNull(),
+                publishedAt = null,
                 detectedAt = now,
                 // Ya estaban al empezar, o es un capítulo antiguo que llegó tarde: su detección no marca el ritmo.
                 bulk = baseline || (number != null && previousLatest != null && number <= previousLatest),
-                dateKind = kind.name,
-            )
-        }.map { r -> if (r.publishedAt == null) r.copy(dateKind = null) else r }
-        if (fresh.isNotEmpty()) dao.upsertReleases(fresh)
+                dateKind = date?.let { kind.name },
+            ).withDate(date, zone)
+        }
+        if (fresh.isNotEmpty() || corrected.isNotEmpty()) dao.upsertReleases(fresh + corrected)
+        return corrected.size
     }
 
     /**
      * Importación del historial (cierre de M1.1 §3): pone la fecha de otra fuente vinculada en español a
      * los capítulos ya apuntados que no la tienen (la fuente activa no la da). Solo capítulos de la
-     * historia, en español; no crea capítulos nuevos, ni avisos, ni descargas. Devuelve cuántas fechas puso.
+     * historia, en español; no crea capítulos nuevos, ni avisos, ni descargas. Devuelve cuántas fechas puso
+     * y cuántas de las que ya había contradice (más de un día de diferencia).
      */
-    suspend fun fillDates(workId: String, chapters: List<Chapter>, source: String): Int {
+    suspend fun fillDates(workId: String, chapters: List<Chapter>, source: String, zone: ZoneId = ZoneId.systemDefault()): FillResult {
         val spanish = chapters.filter { it.language.lowercase().startsWith("es") }
         val keys = NarrativeKey.keys(spanish)
-        if (keys.isEmpty()) return 0
+        if (keys.isEmpty()) return FillResult(0, 0, 0)
         val dates = spanish.filter { it.id in keys }.groupBy { keys.getValue(it.id) }
-            .mapValues { (_, list) -> list.mapNotNull { UpdateSchedule.parseInstant(it.publishedAt)?.toEpochMilli() }.minOrNull() }
-        val missing = dao.releases(workId).filter { it.publishedAt == null }
-        val filled = missing.mapNotNull { r ->
-            dates[r.chapterKey]?.let { at -> r.copy(publishedAt = at, dateKind = DateKind.ALT_AVAILABLE_ES.name, dateSource = source) }
+            .mapNotNull { (key, list) -> earliest(list, zone)?.let { key to it } }.toMap()
+        val history = dao.releases(workId)
+        val filled = history.filter { it.publishedAt == null }.mapNotNull { r ->
+            dates[r.chapterKey]?.let { d -> r.withDate(d, zone).copy(dateKind = DateKind.ALT_AVAILABLE_ES.name, dateSource = source) }
+        }
+        val contradicting = history.count { r ->
+            val mine = r.localDate(zone) ?: return@count false
+            val theirs = dates[r.chapterKey]?.localDate(zone) ?: return@count false
+            kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(mine, theirs)) > 1
         }
         if (filled.isNotEmpty()) dao.upsertReleases(filled)
-        return filled.size
+        return FillResult(filled.size, dates.size, contradicting)
     }
+
+    /** [filled]: fechas puestas; [offered]: capítulos con fecha en esa fuente; [contradicting]: fechas que no coinciden. */
+    data class FillResult(val filled: Int, val offered: Int, val contradicting: Int)
 
     /** Fechas reales (de la fuente o de otra en español) de los últimos [days] días que sirven para el ritmo. */
     suspend fun datedReleases(workId: String, now: Long = System.currentTimeMillis(), days: Long = 180): Int {
@@ -260,9 +287,80 @@ class PublicationTracker(
         return history.count { it.publishedAt != null && it.id !in retro && now - it.publishedAt <= days * 86_400_000L }
     }
 
-    suspend fun markHistoryImported(workId: String, note: String, now: Long = System.currentTimeMillis()) {
+    suspend fun markHistoryImported(workId: String, note: String, now: Long = System.currentTimeMillis()) =
+        markHistory(workId, HistoryStatus.NO_PATTERN, note, now)
+
+    /**
+     * Cómo terminó la importación del historial (revisión de la v1.0.89 §7). Una importación incompleta
+     * (alguna consulta falló) no se da por hecha: se reintenta al cabo de 1 h, 6 h y 24 h; tras
+     * [HISTORY_MAX_ATTEMPTS] intentos se deja de reintentar sola (la búsqueda ampliada diaria y «Revisar
+     * programación» siguen pudiendo completarla).
+     */
+    suspend fun markHistory(workId: String, status: HistoryStatus, note: String, now: Long = System.currentTimeMillis(), manual: Boolean = false) {
         val current = dao.get(workId) ?: WorkTrackingEntity(workId)
-        dao.upsert(listOf(current.copy(historyImportedAt = now, historyNote = note)))
+        val updated = if (status == HistoryStatus.INCOMPLETE) {
+            val attempts = current.historyAttempts + 1
+            if (attempts >= HISTORY_MAX_ATTEMPTS || (manual && current.historyImportedAt != null)) {
+                current.copy(
+                    historyImportedAt = current.historyImportedAt ?: now, historyStatus = status.name, historyAttempts = attempts,
+                    historyRetryAt = null,
+                    historyNote = note + if (attempts >= HISTORY_MAX_ATTEMPTS) " No se completó tras $attempts intentos." else "",
+                )
+            } else {
+                current.copy(
+                    historyStatus = status.name, historyAttempts = attempts, historyNote = note,
+                    historyRetryAt = now + RETRY_HOURS[(attempts - 1).coerceIn(0, RETRY_HOURS.lastIndex)] * 3_600_000L,
+                )
+            }
+        } else {
+            current.copy(historyImportedAt = now, historyStatus = status.name, historyAttempts = 0, historyRetryAt = null, historyNote = note)
+        }
+        dao.upsert(listOf(updated))
+    }
+
+    /** Toca importar el historial: nunca se importó (o falló) y no hay que esperar a un reintento. */
+    fun historyDue(row: WorkTrackingEntity?, now: Long = System.currentTimeMillis()): Boolean =
+        row == null || (row.historyImportedAt == null && (row.historyRetryAt ?: 0L) <= now)
+
+    /**
+     * Toca una tanda de la búsqueda ampliada (revisión de la v1.0.89 §6): el historial ya se importó, no hay
+     * programación manual ni un ritmo fiable, y la última tanda fue hace más de un día.
+     */
+    fun extendedDue(row: WorkTrackingEntity?, now: Long = System.currentTimeMillis()): Boolean {
+        row ?: return false
+        if (row.historyImportedAt == null || row.scheduleManual) return false
+        if ((row.extendedAt ?: 0L) + EXTENDED_SPACING_MS > now) return false
+        return !confident(Frequency.from(row.frequency), Confidence.from(row.confidence))
+    }
+
+    suspend fun markExtended(workId: String, now: Long = System.currentTimeMillis()) {
+        val current = dao.get(workId) ?: WorkTrackingEntity(workId)
+        dao.upsert(listOf(current.copy(extendedAt = now)))
+    }
+
+    /** Si las fechas guardadas ya dan un ritmo fiable (confianza media o alta; cuatro fechas no bastan solas). */
+    suspend fun reliablePattern(workId: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        val p = PublicationPattern.estimate(PublicationPattern.observations(dao.releases(workId)), now, zone)
+        return confident(p.frequency, p.confidence)
+    }
+
+    /**
+     * Las fechas de la obra se volvieron a leer con el modelo nuevo (revisión de la v1.0.89 §4). Las
+     * antiguas que la fuente ya no da se revisan con lo que se sabe de ellas: si todas las de una misma
+     * fuente están a medianoche exacta en UTC (al milisegundo), eran fechas sin hora y se conserva su día;
+     * si no, quedan como fechas antiguas sin verificar (pesan menos en el ritmo).
+     */
+    suspend fun markDatesReviewed(workId: String, corrected: Int, now: Long = System.currentTimeMillis()) {
+        val legacy = dao.releases(workId).filter { it.datePrecision == null && it.publishedAt != null }
+        val recovered = legacy.groupBy { it.dateSource }.values
+            .filter { group -> group.size >= 2 && group.all { it.publishedAt!! % 86_400_000L == 0L } }
+            .flatten()
+            .map { it.copy(datePrecision = com.mangamanhwa.app.data.DatePrecision.DATE.name, publishedDate = it.publishedAt!! / 86_400_000L) }
+        if (recovered.isNotEmpty()) dao.upsertReleases(recovered)
+        val current = dao.get(workId) ?: WorkTrackingEntity(workId)
+        if (current.datesReviewedAt == null || corrected > 0 || recovered.isNotEmpty()) {
+            dao.upsert(listOf(current.copy(datesReviewedAt = now)))
+        }
     }
 
     /**
@@ -294,10 +392,10 @@ class PublicationTracker(
      * Obras que necesitan una revisión prioritaria (tras actualizar Shiori, o al pasar a seguirse): las que
      * se comprueban (seguidas o con descarga automática) y aún no tienen su historial importado.
      */
-    suspend fun needsPriority(library: List<LibraryEntity>, today: LocalDate = LocalDate.now()): List<LibraryEntity> =
+    suspend fun needsPriority(library: List<LibraryEntity>, today: LocalDate = LocalDate.now(), now: Long = System.currentTimeMillis()): List<LibraryEntity> =
         tracked(library.filter { it.sourceId != null }, today)
             .filter { it.inclusion.level != CheckLevel.NONE }
-            .filter { dao.get(it.workId)?.historyImportedAt == null }
+            .filter { w -> dao.get(w.workId).let { historyDue(it, now) || it?.datesReviewedAt == null } }
             .map { it.entry }
 
     /**
@@ -421,7 +519,7 @@ class PublicationTracker(
             val hours = TrackingPolicy.intervalHours(w.inclusion.level, expectedToday, prefs)
             // Sin historial importado (recién actualizado Shiori): toca ya, aunque se revisara antes de actualizar.
             // (Como mucho una vez por hora: si su fuente falla, no se insiste más.)
-            (hours != null && rows[w.workId]?.historyImportedAt == null && TrackingPolicy.due(w.entry.lastCheckedAt, 1, now)) ||
+            (hours != null && rows[w.workId].let { historyDue(it, now) || it?.datesReviewedAt == null } && TrackingPolicy.due(w.entry.lastCheckedAt, 1, now)) ||
                 TrackingPolicy.due(w.entry.lastCheckedAt, hours, now)
         }.map { it.entry }
     }
@@ -451,6 +549,19 @@ class PublicationTracker(
         }
         val day = pattern.days.singleOrNull()?.value?.takeIf { legacyPattern == UpdatePattern.WEEKLY || legacyPattern == UpdatePattern.BIWEEKLY }
         return day to legacyPattern.name
+    }
+
+    /**
+     * Días (desde [from]) en que salió de verdad un capítulo de cada obra (revisión de la v1.0.89 §5): la
+     * fecha de la fuente con su precisión o, si no la da, la detección de un capítulo nuevo. Una fecha
+     * prevista nunca cuenta como publicación.
+     */
+    suspend fun releasedDays(from: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Map<String, Set<LocalDate>> {
+        val since = from.atStartOfDay(zone).toInstant().toEpochMilli() - 2 * 86_400_000L
+        return dao.releasesSince(since).mapNotNull { r ->
+            val day = r.localDate(zone) ?: if (!r.bulk) Instant.ofEpochMilli(r.detectedAt).atZone(zone).toLocalDate() else null
+            day?.takeIf { !it.isBefore(from) }?.let { r.workId to it }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
     }
 
     /** La publicación más reciente registrada de la obra (la de capítulo más alto). */
@@ -496,6 +607,31 @@ class PublicationTracker(
     }
 
     companion object {
+        /** Intentos automáticos de una importación del historial que falló, y las esperas entre ellos. */
+        const val HISTORY_MAX_ATTEMPTS = 4
+        private val RETRY_HOURS = longArrayOf(1, 6, 24)
+        const val EXTENDED_SPACING_MS = 24 * 60 * 60 * 1000L
+
+        /** Un ritmo con día (o mensual) y confianza media o alta. */
+        fun confident(frequency: Frequency, confidence: Confidence): Boolean =
+            (frequency.hasDays || frequency == Frequency.MONTHLY) && (confidence == Confidence.HIGH || confidence == Confidence.MEDIUM)
+
+        /** La fecha más temprana de las versiones de un capítulo (la primera traducción que salió). */
+        fun earliest(list: List<Chapter>, zone: ZoneId): com.mangamanhwa.app.data.PubDate? =
+            list.mapNotNull { com.mangamanhwa.app.data.PubDates.parse(it.publishedAt) }.minByOrNull { it.toInstant(zone) }
+
+        /** La fila con la fecha [date] (instante para ordenar, precisión y día civil si no tiene hora). */
+        fun ReleaseEntity.withDate(date: com.mangamanhwa.app.data.PubDate?, zone: ZoneId): ReleaseEntity =
+            if (date == null) {
+                copy(publishedAt = null, datePrecision = null, publishedDate = null)
+            } else {
+                copy(
+                    publishedAt = date.toInstant(zone).toEpochMilli(),
+                    datePrecision = date.precision.name,
+                    publishedDate = if (date.precision == com.mangamanhwa.app.data.DatePrecision.INSTANT) null else date.localDate(zone).toEpochDay(),
+                )
+            }
+
         /** Capítulos de la historia más altos de una lista (para comparar fuentes). */
         fun latestNarrative(chapters: List<Chapter>): Double? = ChapterClassifier.narrativeNumbers(chapters).maxOrNull()
     }

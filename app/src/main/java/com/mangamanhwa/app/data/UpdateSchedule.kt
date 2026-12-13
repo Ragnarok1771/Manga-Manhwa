@@ -3,7 +3,6 @@ package com.mangamanhwa.app.data
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
-import java.time.OffsetDateTime
 import java.time.ZoneId
 
 /** Ritmo de publicación estimado de una obra (en español). */
@@ -33,18 +32,18 @@ object UpdateSchedule {
         // Una fecha por número de capítulo (la primera traducción que salió).
         val releases = chapters
             .groupBy { it.number ?: it.id }
-            .mapNotNull { (_, versions) -> versions.mapNotNull { parseInstant(it.publishedAt) }.minOrNull() }
-            .filter { !it.isAfter(now) }
-            .sortedDescending()
+            .mapNotNull { (_, versions) -> versions.mapNotNull { PubDates.parse(it.publishedAt) }.minByOrNull { it.toInstant(zone) } }
+            .filter { !it.toInstant(zone).isAfter(now) }
+            .sortedByDescending { it.toInstant(zone) }
 
         val latest = releases.firstOrNull() ?: return Schedule(UpdatePattern.INACTIVE, null)
-        if (Duration.between(latest, now) > INACTIVE_AFTER) return Schedule(UpdatePattern.INACTIVE, null)
+        if (Duration.between(latest.toInstant(zone), now) > INACTIVE_AFTER) return Schedule(UpdatePattern.INACTIVE, null)
 
-        val recent = releases.filter { Duration.between(it, now) <= RECENT_WINDOW }
+        val recent = releases.filter { Duration.between(it.toInstant(zone), now) <= RECENT_WINDOW }
         if (recent.size < 3) return Schedule(UpdatePattern.IRREGULAR, null)
 
         // Varios capítulos el mismo día cuentan como una sola publicación.
-        val releaseDays = recent.map { it.atZone(zone).toLocalDate() }.distinct().sortedDescending()
+        val releaseDays = recent.map { it.localDate(zone) }.distinct().sortedDescending()
         if (releaseDays.size < 3) return Schedule(UpdatePattern.IRREGULAR, null)
 
         val gaps = releaseDays.zipWithNext { a, b -> Duration.between(b.atStartOfDay(), a.atStartOfDay()).toDays() }
@@ -66,8 +65,11 @@ object UpdateSchedule {
         }
     }
 
-    fun parseInstant(iso: String?): Instant? =
-        iso?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+    /**
+     * Un instante para ordenar y comparar. Una fecha sin hora («2026-12-13») cuenta desde el comienzo de
+     * ese día en la zona del teléfono (no se convierte desde UTC). Ver [PubDates].
+     */
+    fun parseInstant(iso: String?): Instant? = PubDates.instant(iso)
 
     fun dayName(day: DayOfWeek): String = when (day) {
         DayOfWeek.MONDAY -> "Lunes"
