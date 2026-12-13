@@ -185,6 +185,17 @@ class ReaderViewModel(
     /** El capítulo abierto ya estaba leído (relectura): no hace falta ofrecer marcarlo. */
     private var alreadyRead = false
 
+    /**
+     * En esta apertura se ha llegado al final de un capítulo que ya consta como leído (o se acaba de
+     * marcar): lo que se mueva después (volver un poco atrás para ver la última viñeta, el rebote del
+     * final) ya no se guarda como posición. Antes se guardaba y el capítulo quedaba «a medias de una
+     * relectura»: «Continuar» lo volvía a abrir en vez de pasar al siguiente (revisión v1.0.89 §11).
+     */
+    private var finishedHere = false
+
+    /** Capítulo de la fuente activa que se estaba leyendo al abrir cada alternativa (por su id). */
+    private val alternativeOf = HashMap<String, Chapter>()
+
     /** Cómo se llega al final del capítulo abierto (leyendo o de un salto). Nuevo con cada capítulo. */
     private var tracker: ChapterReadTracker? = null
 
@@ -295,6 +306,7 @@ class ReaderViewModel(
                 val start = resumeAt.page.coerceIn(0, pages.lastIndex)
                 val offset = if (start == resumeAt.page) resumeAt.offset.coerceIn(0, 999) else 0
                 alreadyRead = progress?.completed == true
+                finishedHere = false
                 tracker = ChapterReadTracker(pages.size)
                 offsetNow = offset
                 remember(chapter.id, start, offset)
@@ -303,8 +315,9 @@ class ReaderViewModel(
                 // pendiente del capítulo anterior (p. ej. darlo por leído con «Siguiente») ya está escrito.
                 val openChapter = chapter
                 val openManga = manga
+                val openWork = workOf(chapter)
                 writer.submit("abrir ${ReadLog.short(chapter.id)}") {
-                    repository.saveProgress(openChapter, start, pages.size, openManga, offset, canComplete = false)
+                    repository.saveProgress(openChapter, start, pages.size, openManga, offset, canComplete = false, workId = openWork?.invoke())
                 }
                 writer.awaitIdle()
                 _state.update {
@@ -495,6 +508,7 @@ class ReaderViewModel(
     /** Lee el capítulo en la fuente alternativa elegida (entero, con su origen a la vista). */
     fun openAlternative(alternative: com.mangamanhwa.app.data.works.AlternativeChapter) {
         alternativeChapters[alternative.chapter.id] = alternative
+        _state.value.chapter?.takeIf { it.id !in alternativeChapters }?.let { alternativeOf[alternative.chapter.id] = it }
         openChapter(alternative.chapter.id)
     }
 
@@ -597,7 +611,7 @@ class ReaderViewModel(
         val clamped = page.coerceIn(0, s.pages.lastIndex)
         val inPage = offset.coerceIn(0, 999)
         val end = endVisible ?: (clamped >= s.pages.lastIndex)
-        val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null)
+        val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null, firstVisible = clamped)
         if (clamped == s.currentPage && inPage == offsetNow && arrival == null) return
         val pageChanged = clamped != s.currentPage
         // La posición dentro de la página cambia casi en cada fotograma al desplazar una tira larga: no va
@@ -614,10 +628,16 @@ class ReaderViewModel(
             return
         }
         if (pageChanged && !end && s.endOffer != null) _state.update { it.copy(endOffer = null) }
+        if (finishedHere) {
+            // Ya terminado en esta apertura: se queda guardado en su final (ver [finishedHere]).
+            pendingSave = null
+            return
+        }
         // Al pasar páginas seguidas se guarda solo la última (antes se escribía en la base de datos
         // con cada página, lo que gastaba batería y almacenamiento sin necesidad).
         val m = manga
-        pendingSave = { repository.saveProgress(chapter, clamped, total, m, inPage, canComplete = false) }
+        val work = workOf(chapter)
+        pendingSave = { repository.saveProgress(chapter, clamped, total, m, inPage, canComplete = false, workId = work?.invoke()) }
         saveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(SAVE_DELAY_MS)
             flushProgress()
@@ -625,9 +645,15 @@ class ReaderViewModel(
     }
 
     /** Lo que se ve ahora, para saber cómo se llega al final. [continuous]: lectura vertical. */
-    private fun onView(lastVisible: Int, endVisible: Boolean, userDriven: Boolean, continuous: Boolean = false): ChapterReadTracker.Arrival? {
+    private fun onView(
+        lastVisible: Int,
+        endVisible: Boolean,
+        userDriven: Boolean,
+        continuous: Boolean = false,
+        firstVisible: Int = lastVisible,
+    ): ChapterReadTracker.Arrival? {
         val t = tracker ?: return null
-        return t.onView(lastVisible, endVisible, userDriven, continuous)
+        return t.onView(lastVisible, endVisible, userDriven, continuous, firstVisible)
     }
 
     /** Lectura por páginas: el gesto de pasar más allá de la última página (ya se ha terminado). */
@@ -654,13 +680,21 @@ class ReaderViewModel(
         if (decision == EndOfChapter.Decision.COMPLETE && failed > 0) decision = EndOfChapter.Decision.OFFER
         val m = manga
         readLog.add("Final de ${ReadLog.short(chapter.id)} ${if (natural) "leyendo" else "de un salto"}: ${decision.name.lowercase()}${if (failed > 0) " ($failed sin cargar)" else ""}")
+        val work = workOf(chapter)
+        if (alreadyRead) finishedHere = true
         when (decision) {
             EndOfChapter.Decision.COMPLETE -> {
                 alreadyRead = true
-                writer.submit("leído ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, page, total, m, offset) }
+                finishedHere = true
+                writer.submit("leído ${ReadLog.short(chapter.id)}") {
+                    repository.saveProgress(chapter, page, total, m, offset, workId = work?.invoke())
+                }
+                completeOriginal(chapter)
             }
             else -> {
-                writer.submit("final ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, page, total, m, offset, canComplete = false) }
+                writer.submit("final ${ReadLog.short(chapter.id)}") {
+                    repository.saveProgress(chapter, page, total, m, offset, canComplete = false, workId = work?.invoke())
+                }
                 if (decision != EndOfChapter.Decision.NOTHING) {
                     _state.update {
                         it.copy(
@@ -690,13 +724,50 @@ class ReaderViewModel(
         val chapter = s.chapter ?: return
         val t = tracker ?: return
         if (alreadyRead || s.pages.isEmpty()) return
-        if (completionMode == com.mangamanhwa.app.data.CompletionMode.MANUAL) return
-        if (!(t.reachedNaturally || t.sawLastPage) || failedPages() > 0) return
+        // Por qué no se marca, para el diagnóstico (antes no quedaba rastro de estos casos).
+        val reason = when {
+            completionMode == com.mangamanhwa.app.data.CompletionMode.MANUAL -> "modo manual"
+            !(t.reachedNaturally || t.sawLastPage) -> "no se llegó leyendo a la última página"
+            failedPages() > 0 -> "${failedPages()} páginas sin cargar"
+            else -> null
+        }
+        if (reason != null) {
+            readLog.add("Siguiente desde ${ReadLog.short(chapter.id)}: sin marcar ($reason)")
+            return
+        }
         alreadyRead = true
+        finishedHere = true
         val total = s.pages.size
         val m = manga
+        val work = workOf(chapter)
         readLog.add("Siguiente desde el final de ${ReadLog.short(chapter.id)}: leído")
-        writer.submit("leído al pasar ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, total - 1, total, m, 0) }
+        writer.submit("leído al pasar ${ReadLog.short(chapter.id)}") {
+            repository.saveProgress(chapter, total - 1, total, m, 0, workId = work?.invoke())
+        }
+        completeOriginal(chapter)
+    }
+
+    /**
+     * La obra a la que cuenta el progreso de [chapter] si no es la de su propia fuente: un capítulo
+     * abierto como alternativa (otra fuente) cuenta para la obra que se estaba leyendo. null: la suya.
+     */
+    private fun workOf(chapter: Chapter): (suspend () -> String?)? {
+        if (chapter.id !in alternativeChapters) return null
+        val ref = manga?.id ?: mangaId
+        return { repository.works.workIdOf(ref) }
+    }
+
+    /**
+     * Terminar la alternativa de un capítulo (otra fuente) deja leído también el capítulo de la fuente
+     * activa que se estaba leyendo (mismo número): así consta en la lista de la ficha.
+     */
+    private fun completeOriginal(chapter: Chapter) {
+        val original = alternativeOf[chapter.id] ?: return
+        if (original.numberValue == null || original.numberValue != chapter.numberValue) return
+        readLog.add("También leído ${ReadLog.short(original.id)} (fuente activa)")
+        writer.submit("leído ${ReadLog.short(original.id)} por su alternativa") {
+            if (repository.progress(original.id)?.completed != true) repository.setChaptersRead(listOf(original), true)
+        }
     }
 
     /** Se pidió ir a la página [page] con la barra de páginas. */
@@ -711,9 +782,14 @@ class ReaderViewModel(
         val chapter = s.chapter?.takeIf { it.id == offer.chapterId } ?: return
         _state.update { it.copy(endOffer = null) }
         alreadyRead = true
+        finishedHere = true
         val m = manga
+        val work = workOf(chapter)
         readLog.add("Marcado a mano ${ReadLog.short(chapter.id)}")
-        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") { repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, offsetNow) }
+        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") {
+            repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, offsetNow, workId = work?.invoke())
+        }
+        completeOriginal(chapter)
     }
 
     fun dismissOffer() = _state.update { it.copy(endOffer = null) }
@@ -763,6 +839,8 @@ class ReaderViewModel(
         val t = tracker
         appendLine("· Final leído sin saltos: ${if (t?.reachedNaturally == true) "sí" else "no"}; última página vista: ${if (t?.sawLastPage == true) "sí" else "no"}")
         appendLine("· Ya consta como leído: ${if (alreadyRead) "sí" else "no"}")
+        appendLine("· Terminado en esta apertura (ya no se guarda la posición): ${if (finishedHere) "sí" else "no"}")
+        s.chapter?.takeIf { it.id in alternativeChapters }?.let { appendLine("· Capítulo de otra fuente: cuenta para esta obra") }
         appendLine("· Guardados pendientes: ${writer.pending}")
         writer.lastWrite?.let { appendLine("· Último guardado: $it") }
         writer.lastError?.let { appendLine("· Último error al guardar: $it") }

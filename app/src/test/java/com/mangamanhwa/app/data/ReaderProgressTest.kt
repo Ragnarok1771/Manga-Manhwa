@@ -385,4 +385,108 @@ class ReaderProgressTest {
         assertTrue(text, text.contains("Páginas que no cargaron: 0"))
         assertTrue(text, text.contains("Precarga:"))
     }
+
+    // ---- Revisión de v1.0.89 §11: capítulos que no constaban como leídos ----
+
+    /** Escrituras lentas y cambios de capítulo seguidos (sin esperar a que se guarde nada): todos leídos. */
+    @Test fun v1089_slowWritesAndConsecutiveChapterChanges() {
+        ProgressWriter.testDelayMs = 300
+        val r = reader("c1")
+        for (n in 1..4) {
+            r.awaitChapter("c$n")
+            r.scrollVerticallyToBottom()
+            r.openNext()
+        }
+        r.awaitChapter("c5")
+        waitFor("c1-c4 leídos con escrituras lentas") { (1..4).all { completed("c$it") } }
+        // Cada uno guardado en su final (no «a medias de una relectura»).
+        (1..4).forEach { assertEquals("c$it", 3, runBlocking { repository.progress("c$it") }!!.lastPage) }
+        assertFalse(completed("c5"))
+    }
+
+    /**
+     * Terminar, volver un poco atrás (para ver la última viñeta o por el rebote del final) y salir: antes
+     * se guardaba esa posición y el capítulo quedaba «a medias de una relectura»: «Continuar» lo volvía a
+     * abrir en vez del siguiente. Ahora sigue leído y en su final; «Continuar» abre el siguiente.
+     */
+    @Test fun v1089_scrollingBackAfterFinishingKeepsTheChapterFinished() {
+        val r = reader("c1")
+        r.awaitChapter("c1")
+        r.scrollVerticallyToBottom()
+        r.onPageChanged(2, 600, lastVisible = 3, endVisible = false, userDriven = true)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3))
+        opened.remove(r)
+        r.viewModelStore()
+        waitFor("c1 leído") { completed("c1") }
+        idle(500)
+        assertEquals(3, runBlocking { repository.progress("c1") }!!.lastPage)
+        val continued = ReaderViewModel("md1", "c1", repository, settings, advanceIfRead = true, saved = SavedStateHandle()).also { opened += it }
+        continued.awaitChapter("c2")
+    }
+
+    /** Releer de verdad (reabrirlo y dejarlo a medias) sigue guardando por dónde se iba. */
+    @Test fun v1089_realRereadStillSavesItsPosition() {
+        val r = reader("c1")
+        r.awaitChapter("c1")
+        r.scrollVerticallyToBottom()
+        waitFor("leído") { completed("c1") }
+        r.openChapter("c2")
+        r.awaitChapter("c2")
+        r.openChapter("c1")
+        r.awaitChapter("c1")
+        r.onPageChanged(0, 0, lastVisible = 0, endVisible = false, userDriven = false)
+        r.onPageChanged(1, 500, lastVisible = 2, endVisible = false, userDriven = true)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3))
+        waitFor("posición de la relectura") { runBlocking { repository.progress("c1") }?.lastPage == 1 }
+        assertTrue(completed("c1"))
+    }
+
+    /**
+     * Un salto con la barra que deja la página pedida arriba y otras debajo ya no queda pendiente: antes,
+     * al volver atrás y leer de nuevo hasta el final, pasar por esa página contaba como «aterrizar» del
+     * salto y el final ya no era «leyendo».
+     */
+    @Test fun v1089_aSeekThatLandedIsNotPendingForever() {
+        val t = ChapterReadTracker(40)
+        t.onView(0, endVisible = false, userDriven = false, continuous = true)
+        t.onSeek(37)
+        // Aterriza con la 37 arriba y la 38 visible debajo (sin ver el final).
+        assertEquals(null, t.onView(38, endVisible = false, userDriven = false, continuous = true, firstVisible = 37))
+        // Vuelve atrás y lee de nuevo hasta el final.
+        assertEquals(null, t.onView(20, endVisible = false, userDriven = true, continuous = true, firstVisible = 19))
+        (21..38).forEach { assertEquals(null, t.onView(it, endVisible = false, userDriven = true, continuous = true, firstVisible = it - 1)) }
+        assertEquals(ChapterReadTracker.Arrival.NATURAL, t.onView(39, endVisible = true, userDriven = true, continuous = true, firstVisible = 38))
+    }
+
+    /**
+     * Un capítulo leído en otra fuente (alternativa abierta desde una página que no cargaba) cuenta para
+     * la obra que se leía: deja leído también el capítulo de la fuente activa y no crea otra obra en la
+     * biblioteca.
+     */
+    @Test fun v1089_alternativeChapterCountsForTheWorkBeingRead() {
+        val r = reader("c3")
+        r.awaitChapter("c3")
+        val workId = runBlocking { repository.works.workIdOf("md1") }!!
+        val alt = Chapter("alt3", "md-otra", "3", null, null, "es", emptyList(), 4, null)
+        r.openAlternative(com.mangamanhwa.app.data.works.AlternativeChapter("md-otra", "Otra fuente", alt, confirmed = false))
+        r.awaitChapter("alt3")
+        r.scrollVerticallyToBottom()
+        waitFor("alternativa y original leídos") { completed("alt3") && completed("c3") }
+        assertEquals(workId, runBlocking { repository.progress("alt3") }!!.mangaId)
+        val library = runBlocking { db.libraryDao().observeAll().first() }
+        assertEquals(listOf(workId), library.map { it.mangaId })
+        assertTrue(r.progressDiagnosis().contains("Capítulo de otra fuente"))
+    }
+
+    /** «Siguiente» sin marcar deja dicho el motivo en el diagnóstico. */
+    @Test fun v1089_nextWithoutMarkingExplainsWhy() {
+        val r = reader("c2")
+        r.awaitChapter("c2")
+        r.onPageChanged(0, 0, lastVisible = 0, endVisible = false, userDriven = false)
+        r.onPageChanged(1, 0, lastVisible = 1, endVisible = false, userDriven = true)
+        r.openNext()
+        r.awaitChapter("c3")
+        val text = r.progressDiagnosis()
+        assertTrue(text, text.contains("sin marcar (no se llegó leyendo a la última página)"))
+    }
 }

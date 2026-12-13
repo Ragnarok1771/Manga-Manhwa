@@ -51,21 +51,34 @@ class ChapterReadTracker(private val total: Int) {
      * (deslizar o pasar página), no la app (restaurar la posición o un salto pedido). [continuous]:
      * lectura vertical (se desliza sin saltar páginas); por páginas, avanzar de golpe más de unas pocas
      * páginas sin la barra también cuenta como salto (por seguridad).
+     * [firstVisible]: la primera página visible (en vertical, el salto coloca arriba la página pedida y
+     * debajo se ven otras: antes solo se miraba la última visible y el salto quedaba pendiente, de modo
+     * que al volver a pasar por esa página más tarde contaba como un salto; revisión v1.0.89 §11).
      * Devuelve cómo se llegó al final si se acaba de llegar; null si no.
      */
-    fun onView(lastVisible: Int, endVisible: Boolean, userDriven: Boolean, continuous: Boolean = false): Arrival? {
+    fun onView(
+        lastVisible: Int,
+        endVisible: Boolean,
+        userDriven: Boolean,
+        continuous: Boolean = false,
+        firstVisible: Int = lastVisible,
+    ): Arrival? {
         val page = lastVisible.coerceIn(0, lastIndex.coerceAtLeast(0))
+        val first = firstVisible.coerceIn(0, page)
         val before = previous
         previous = page
         // Lectura vertical recién abierta y aún sin tocar: lo que se ve al colocarse no es llegar a
         // ningún sitio (si ya cabe el final, contará en cuanto el usuario deslice).
         if (before == null && continuous && !userDriven) return null
         val seek = seekTarget
-        val bySeek = seek != null && (page == seek || (endVisible && seek >= lastIndex))
+        val bySeek = seek != null && (seek in first..page || (endVisible && seek >= lastIndex))
         if (seek != null && bySeek) {
             seekTarget = null
-            landedAt = page
+            landedAt = first
         }
+        // Tras un salto, volver atrás a mano y leer desde ahí: se cuenta desde donde se retoma (antes
+        // contaba siempre desde el salto, y llegar al final leyendo seguía siendo «un salto»).
+        landedAt?.let { if (userDriven && !bySeek && first < it) landedAt = first }
         val advancedEnough = landedAt?.let { lastIndex - it >= minAfterJump(total) } ?: true
         val step = continuous || before == null || page - before <= EndOfChapter.maxStep(total)
         val natural = before != null && userDriven && !bySeek && page >= before && advancedEnough && step

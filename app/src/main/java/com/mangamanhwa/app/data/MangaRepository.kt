@@ -1779,6 +1779,7 @@ class MangaRepository(
      * [manga]: la obra que se está leyendo (para el historial y por si hay que añadirla a la biblioteca).
      * [pageOffset]: posición dentro de la página (milésimas de su alto). [canComplete]: false si se llegó
      * al final demasiado rápido para haberlo leído (se guarda la posición, pero no cuenta como leído).
+     * [workId]: la obra a la que cuenta, si ya se sabe (un capítulo de una fuente alternativa).
      */
     suspend fun saveProgress(
         chapter: Chapter,
@@ -1787,7 +1788,8 @@ class MangaRepository(
         manga: Manga? = null,
         pageOffset: Int = 0,
         canComplete: Boolean = true,
-    ) = progressLock.withLock { saveProgressNow(chapter, page, totalPages, manga, pageOffset, canComplete) }
+        workId: String? = null,
+    ) = progressLock.withLock { saveProgressNow(chapter, page, totalPages, manga, pageOffset, canComplete, workId) }
 
     /**
      * Un guardado del progreso cada vez (Anexo I §7): cada uno lee lo guardado y lo actualiza; si dos se
@@ -1802,11 +1804,14 @@ class MangaRepository(
         manga: Manga?,
         pageOffset: Int,
         canComplete: Boolean,
+        knownWork: String?,
     ) {
         val previous = db.progressDao().get(chapter.id)
         val reachedEnd = canComplete && totalPages > 0 && page >= totalPages - 1
         val now = System.currentTimeMillis()
-        val workId = workFor(chapter, manga)
+        // Un capítulo leído en otra fuente (alternativa de una página que no cargó) cuenta para la obra
+        // que se estaba leyendo: antes creaba otra obra y hasta la añadía a la biblioteca (revisión v1.0.89 §11).
+        val workId = knownWork ?: workFor(chapter, manga)
         // Un aviso, anuncio, reseña o publicidad se puede abrir y su posición se guarda, pero no cuenta
         // como capítulo leído (ni en las estadísticas ni en "hasta dónde vas"). Lo guardado antes no se toca.
         val notStory = com.mangamanhwa.app.data.works.ChapterClassifier.isExcluded(chapter)

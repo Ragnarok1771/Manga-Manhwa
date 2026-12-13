@@ -507,9 +507,14 @@ private fun VerticalReader(
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged = true
         }
     }
+    // La lista de páginas puede cambiar sin recrear el lector (una página que recibe una dirección nueva
+    // al reintentar): antes se leía la del momento de abrirlo y, si era la última, su final no se
+    // detectaba nunca (revisión v1.0.89 §11).
+    val pagesNow by androidx.compose.runtime.rememberUpdatedState(state.pages)
     LaunchedEffect(listState) {
         snapshotFlow {
-            val lastIndex = state.pages.lastIndex
+            val pages = pagesNow
+            val lastIndex = pages.lastIndex
             val info = listState.layoutInfo
             val first = listState.firstVisibleItemIndex.coerceAtMost(lastIndex)
             val size = info.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
@@ -521,7 +526,7 @@ private fun VerticalReader(
             // que la última sea la primera visible: con varias páginas cortas a la vista, o con una sola
             // imagen muy larga, eso no pasa (Anexo I §5).
             val lastItem = pagesInView.firstOrNull { it.index == lastIndex }
-            val lastSettled = state.pages.getOrNull(lastIndex)?.let { pageInfo[it] != null } == true ||
+            val lastSettled = pages.getOrNull(lastIndex)?.let { pageInfo[it] != null } == true ||
                 pageRetry[lastIndex]?.failure != null
             val endVisible = lastItem != null && lastSettled &&
                 lastItem.offset + lastItem.size <= info.viewportEndOffset + END_TOLERANCE_PX
