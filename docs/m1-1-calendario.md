@@ -329,3 +329,12 @@ README reorganizado y guías para usuarios en `docs/usuario/`; índice en `docs/
    descarga automática (obra completa, pendientes, futuras), persistencia de suscripciones y
    preferencias, convivencia de descargas, lector y precarga, restaurar preferencias de descarga y
    avisos de obras distintas.
+
+## 17. Revisión de la v1.0.89
+
+Fechas con su precisión (una fecha sin hora ya no se lee como medianoche UTC: el domingo 13 no pasa a
+sábado ni el jueves a miércoles), corrección de los historiales ya guardados, Calendario con la semana
+pasada (lo publicado), hoy (disponible y pendiente) y las semanas siguientes (lo previsto), «No se
+siguen» eliminado, búsqueda ampliada de fechas por tandas y reintentos acotados de la importación. La
+marca «Oficial» de §16.3 pasa a llamarse **«Confirmada»** (sigue sin usarse). Base de datos v20 (solo
+añade). Detalle, pruebas y comprobaciones para el móvil: `docs/revision-v1.0.89.md`.

@@ -112,6 +112,8 @@ class TutorialsTest {
             val text = t.blocks.joinToString(" ") { it.text }
             if ("AniList" in text) assertTrue(t.id, "no se consulta" in text && "pendiente" in text.lowercase())
             assertFalse(t.id, "Oficial" in text) // la marca «Oficial» aún no se usa
+            // Bloques futuros del documento maestro (M4 y M5), aún sin hacer.
+            listOf("Descubrir", "colecciones", "Colecciones").forEach { assertFalse("${t.id}: $it", it in text || it in t.title) }
         }
     }
 
@@ -215,7 +217,10 @@ class TutorialsTest {
     /** Un tema con captura real: se ve dentro del tema (sin conexión). */
     @Test fun t09_topicWithScreenshot() {
         rule.setContent { MangaTheme { TutorialsScreen(settings, onBack = {}, onAction = {}, topic = "calendario/estados") } }
-        rule.onNodeWithTag("tutorial_topic_view").performScrollToNode(hasTestTag("tutorial_image_calendario"))
+        // La captura se lee del APK en segundo plano: se espera a que esté (con toda la suite tarda más).
+        rule.waitUntil(15_000) {
+            runCatching { rule.onNodeWithTag("tutorial_topic_view").performScrollToNode(hasTestTag("tutorial_image_calendario")) }.isSuccess
+        }
         rule.onNodeWithTag("tutorial_image_calendario").assertExists()
         shot("tutoriales-tema-captura")
     }

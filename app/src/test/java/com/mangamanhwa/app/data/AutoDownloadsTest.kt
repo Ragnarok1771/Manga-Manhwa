@@ -16,6 +16,7 @@ import com.mangamanhwa.app.data.local.LibraryEntity
 import com.mangamanhwa.app.data.remote.MangaDexApi
 import com.mangamanhwa.app.data.update.PublicationLog
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -321,6 +322,29 @@ class AutoDownloadsTest {
         downloads.enqueue(Manga("md-b", "B", null, "", null, null, "ko", emptyList(), emptyList()), repository.chapters("md-b").filter { it.number == "1" })
         assertEquals(1, auto.enable(b, null))
         assertEquals(listOf(false, true), rows(b).map { it.auto })
+    }
+
+    // Revisión de la v1.0.89 §31: descargas automáticas de varias obras a la vez.
+    @Test fun v1089_simultaneousAutomaticDownloads() = runBlocking {
+        val ids = (1..4).map { i -> work("md-$i", "Obra $i", "1", "2") }
+        ids.forEach { auto.enable(it, null) }
+        runQueue()
+        // Una sola revisión encuentra capítulos nuevos en las cuatro, y además la ficha de dos de ellas
+        // los ve a la vez (revisión, ficha y reconciliación general en paralelo).
+        ids.forEachIndexed { i, _ -> feeds["md-${i + 1}"] = feed("1", "2", "3", "4") }
+        kotlinx.coroutines.coroutineScope {
+            launch { repository.checkUpdates(via = PublicationLog.VIA_PERIODIC) }
+            launch { auto.reconcile(ids[0], repository.chapters("md-1", refresh = true)) }
+            launch { auto.reconcile(ids[2], repository.chapters("md-3", refresh = true)) }
+            launch { auto.reconcileAll() }
+        }
+        // Cada obra, sus capítulos una sola vez, y la cola los descarga todos.
+        ids.forEach { assertEquals(listOf("1", "2", "3", "4"), numbers(it)) }
+        runQueue()
+        ids.forEach { assertEquals(listOf("1", "2", "3", "4"), numbers(it, DownloadState.DONE)) }
+        // Cada capítulo se bajó una sola vez (3 páginas por capítulo, 16 capítulos).
+        assertEquals(fetched.size, fetched.toSet().size)
+        assertEquals(16 * 3, fetched.size)
     }
 
     // 11

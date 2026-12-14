@@ -19,6 +19,7 @@
 - [Hoja de ruta interna](hoja-de-ruta.md) — estado de cada punto y lo pendiente de verificar en el móvil
 - [M1 — Descargas automáticas](m1-descargas-automaticas.md)
 - [M1.1 — Calendario y avisos (y su cierre correctivo)](m1-1-calendario.md)
+- [Revisión de la v1.0.89](revision-v1.0.89.md) — fechas, lector, tutoriales y README (M10 y M11 adelantados)
 - [Fase previa a M1](fase-previa-m1.md)
 - [MyAnimeList](myanimelist.md) · [Clasificación de capítulos](capitulos.md)
 - Auditorías: [v1.0.37](auditoria-v1.0.37.md) · [v1.0.51](auditoria-v1.0.51.md) · [v1.0.62](auditoria-v1.0.62.md)

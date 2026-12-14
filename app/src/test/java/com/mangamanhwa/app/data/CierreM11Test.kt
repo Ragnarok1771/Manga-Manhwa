@@ -255,14 +255,16 @@ class CierreM11Test {
 
     @Test fun r02_manualSchedulesAreKept() = runBlocking {
         val a = legacyWork("md-a", "A", undated(20))
-        repository.tracking.setManualSchedule(a, Frequency.WEEKLY, setOf(DayOfWeek.MONDAY))
+        // Días que no son hoy: el día de su publicación, mientras no sale nada, la etiqueta es «Pendiente».
+        val manualDay = today.plusDays(2).dayOfWeek
+        repository.tracking.setManualSchedule(a, Frequency.WEEKLY, setOf(manualDay))
         repository.tracking.setManualStatus(a, PubStatus.ONGOING)
-        val copy = preMigrationCopy(listOf(Triple(a, DayOfWeek.TUESDAY.value, "WEEKLY")), lastChapterAt = millisAgo(6))
+        val copy = preMigrationCopy(listOf(Triple(a, today.plusDays(3).dayOfWeek.value, "WEEKLY")), lastChapterAt = millisAgo(6))
         repository.recoverPreviousSchedules(listOf(copy))
         repository.priorityCheck()
         val w = tracked(a)
         assertEquals(ScheduleKind.MANUAL, w.kind)
-        assertEquals(setOf(DayOfWeek.MONDAY), w.days)
+        assertEquals(setOf(manualDay), w.days)
         assertEquals(PubStatus.ONGOING, w.pub)
         assertEquals(Origin.MANUAL, w.pubOrigin)
         assertEquals(DayBadge.MANUAL, onADay(a)!!.badge)

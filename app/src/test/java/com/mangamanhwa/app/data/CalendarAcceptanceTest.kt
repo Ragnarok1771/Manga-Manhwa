@@ -147,7 +147,8 @@ class CalendarAcceptanceTest {
     private suspend fun events(workId: String) = repository.publications.all().filter { it.workId == workId }
 
     private fun obs(vararg daysAgo: Long, hour: Int = 12, real: Boolean = true) =
-        daysAgo.map { Observation(today.minusDays(it).atTime(hour, 0).atZone(zone).toInstant(), real) }
+        // Nunca en el futuro: de madrugada, «hoy a las 12» aún no ha llegado y la estimación la descartaría.
+        daysAgo.map { Observation(minOf(today.minusDays(it).atTime(hour, 0).atZone(zone).toInstant(), Instant.now()), real) }
 
     private val now: Instant get() = Instant.now()
 

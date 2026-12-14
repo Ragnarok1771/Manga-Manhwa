@@ -54,6 +54,19 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
      y 5 de avisos, simuladas. Detalle y comprobaciones pendientes en el móvil: `docs/m1-1-calendario.md`
      §16. Implementado y probado automáticamente; **pendiente de verificar en el dispositivo**, igual que
      lo pendiente de la fase previa y de M1. M2 no empieza sin aprobación.
+9. **Revisión de la v1.0.89** (autorizada en un solo mensaje, con M10 y M11 adelantados): fechas con su
+   precisión (domingo y jueves ya no se desplazan), corrección de historiales, Calendario con semana
+   pasada, hoy y semanas siguientes, sin «No se siguen», búsqueda ampliada de fechas, cuatro fallos del
+   registro de capítulos leídos, bienvenida y centro de tutoriales (107 temas), capturas reales y README
+   nuevo. Base de datos v20 (solo añade). Detalle, requisitos y comprobaciones para el móvil:
+   `docs/revision-v1.0.89.md`.
+   - Implementado y probado automáticamente (pruebas d01–d18, e01–e06, `v1089_*`, tutoriales y README).
+   - «Capítulos pendientes» de la descarga automática: verificado en el dispositivo por el usuario.
+   - **Pendiente de comprobación en el teléfono:** fechas del Calendario, el lector (el caso concreto del
+     usuario no se reprodujo), descarga automática de publicaciones futuras, tutoriales y bienvenida.
+   - La prueba de fluidez de 50 capítulos queda pendiente durante el uso normal.
+   - M10 y M11 quedan adelantados para las funciones actuales; en adelante, mantener tutoriales y
+     documentación al día. Trabajo detenido aquí: **M2 no empieza sin autorización.**
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 

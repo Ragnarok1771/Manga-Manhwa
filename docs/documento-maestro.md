@@ -24,8 +24,8 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 | M7 | Estadísticas y objetivos | Sin autorizar |
 | M8 | Calendario y notificaciones avanzadas (lo que no entra en M1.1) | Sin autorizar |
 | M9 | Personalización | Sin autorizar |
-| M10 | Bienvenida y centro de tutoriales | Sin autorizar (requisitos registrados abajo) |
-| M11 | Presentación pública en GitHub | Sin autorizar (requisitos registrados abajo) |
+| M10 | Bienvenida y centro de tutoriales | Adelantado en la revisión de la v1.0.89 (hecho para las funciones actuales); en adelante, mantenerlo al día |
+| M11 | Presentación pública en GitHub | Adelantado en la revisión de la v1.0.89 (README y guías); en adelante, mantenerlo al día |
 | — | Auditoría final | — |
 
 Forma de trabajo: un bloque cada vez, en cambios diferenciados, con sus pruebas, su documentación y una
@@ -224,7 +224,15 @@ la solución vale para todas las obras.
   aviso pendiente tras reiniciar, con descargas automáticas, con lectura larga, sin conexión, cambio de
   día y de zona horaria.
 
-## M10 — Bienvenida y centro de tutoriales (registrado, sin autorizar)
+## M10 — Bienvenida y centro de tutoriales (adelantado en la revisión de la v1.0.89)
+
+**Estado:** hecho para todas las funciones actuales (detalle en `docs/revision-v1.0.89.md` §6):
+bienvenida de primera instalación, acceso desde Inicio y Ajustes, 107 temas en 12 categorías,
+búsqueda, progreso, capturas reales y funcionamiento sin conexión. **Tarea futura:** mantener y
+ampliar los tutoriales a la vez que cada función nueva (AniList, Descubrir, valoraciones, colecciones,
+estadísticas… cuando se aprueben e implementen), sin describir nada que no exista.
+
+Requisitos registrados originalmente:
 
 - Objetivo: que alguien que nunca ha visto Shiori pueda usarla bien.
 - Primera instalación: un mensaje de bienvenida que presenta el centro de tutoriales, con «Abrir» u
@@ -242,7 +250,15 @@ la solución vale para todas las obras.
   conexión. Se actualiza junto con las funciones.
 - No se hace durante M1: se desarrolla poco a poco cuando se autorice.
 
-## M11 — Presentación pública en GitHub (registrado, sin autorizar)
+## M11 — Presentación pública en GitHub (adelantado en la revisión de la v1.0.89)
+
+**Estado:** README rediseñado con capturas reales (tema oscuro y rosa, obras ficticias), descarga
+destacada, funciones, primeros pasos, galería y documentación; guías de usuario de tutoriales y hoja de
+ruta pública (`docs/revision-v1.0.89.md` §7). **Sin hacer:** el apartado de fuentes recomendadas,
+porque ningún repositorio se ha podido comprobar de forma verificable (se explica en el tutorial).
+**Tarea futura:** mantener el README, las capturas y las guías al día con cada versión.
+
+Requisitos registrados originalmente:
 
 - GitHub como presentación oficial para usuarios nuevos. El README principal presenta: nombre Shiori,
   icono definitivo, descripción, funciones reales, capturas actuales, descarga de la última versión,
