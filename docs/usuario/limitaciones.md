@@ -14,3 +14,9 @@
   [hoja de ruta interna](../hoja-de-ruta.md).
 - Los tutoriales describen la versión con la que se instalan; las capturas que incluyen usan obras
   ficticias de demostración.
+- Las descargas no usan un servicio en primer plano: Android puede pausar una descarga larga en segundo
+  plano y la retoma después sola. El aviso de progreso es una notificación normal, que en Android 14 o
+  posterior se puede apartar aunque siga descargando (el progreso se sigue viendo en Descargas).
+- Al pausar, el capítulo que estaba a medias vuelve a empezar al reanudar (los terminados se conservan).
+- La velocidad de descarga depende de cada fuente y de la red; las mejoras se midieron con una fuente
+  simulada, no en el teléfono.

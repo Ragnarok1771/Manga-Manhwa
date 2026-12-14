@@ -79,7 +79,7 @@ class TutorialsTest {
         "biblioteca" to listOf("anadir", "estados", "visualizacion", "filtros", "orden", "historial", "progreso", "actualizar"),
         "fuentes" to listOf("sin-fuente", "buscar", "comparar", "recomendada", "novelas", "confirmar", "cambiar", "identidad", "clasificar"),
         "lector" to listOf("modos", "gestos", "controles", "ordenar", "selector", "finalizacion", "posicion", "precarga", "cache", "errores", "alternativa", "ampliar"),
-        "descargas" to listOf("individual", "varios", "automatica", "modalidades", "red", "cola", "offline", "borrar", "precarga"),
+        "descargas" to listOf("individual", "varios", "automatica", "modalidades", "red", "cola", "avisos", "pausar", "simultaneas", "offline", "borrar", "precarga"),
         "myanimelist" to listOf("publico", "conectar", "importar", "vincular", "sincronizar", "offline", "mangaupdates", "discrepancias", "limitaciones"),
         "calendario" to listOf("estados", "original", "marcas", "sin-dia", "manual", "frecuencia", "preferencias", "nuevo", "diagnostico"),
         "copias" to listOf("manual", "automaticas", "retencion", "protegidas", "restaurar", "recuperar", "dispositivo", "contenido"),

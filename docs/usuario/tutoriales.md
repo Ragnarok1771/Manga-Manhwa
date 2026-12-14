@@ -1,6 +1,6 @@
 # Tutoriales de Shiori
 
-Shiori incluye un **centro de tutoriales** con 107 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
+Shiori incluye un **centro de tutoriales** con 110 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
 
 - En **Inicio**, el botón del birrete (🎓) de arriba.
 - En **Ajustes › Tutoriales y ayuda** (la primera opción).
@@ -111,9 +111,23 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 4. **Obra completa y Capítulos pendientes** — Qué se descarga
 5. **Wi-Fi y datos móviles** — Cuándo se descarga
 6. **Cola de descargas** — Estados y acciones
-7. **Lectura sin conexión** — Leer lo descargado
-8. **Eliminar archivos sin perder progreso** — Liberar espacio
-9. **Descarga frente a precarga** — Permanente o temporal
+7. **Avisos de progreso** — Ver cómo avanza sin abrir Shiori
+8. **Pausar, reanudar y cancelar** — Desde el aviso o desde Descargas
+9. **Descargas simultáneas** — Cuántas cosas se piden a la vez
+10. **Lectura sin conexión** — Leer lo descargado
+11. **Eliminar archivos sin perder progreso** — Liberar espacio
+12. **Descarga frente a precarga** — Permanente o temporal
+
+**Avisos de las descargas (M1.2).** Mientras se descarga, un único aviso silencioso dice la obra
+(o cuántas obras), «37 de 200 capítulos · 18,5 %» (capítulos terminados del total pedido, no megas), una
+barra y el capítulo en curso, con **Pausar** (o **Reanudar**) y **Cancelar**. Al terminar se quita y llega
+un resumen: completa, o con cuántos capítulos fallaron. En **Descargas › Avisos de las descargas** se
+eligen: mostrar el progreso, avisar al terminar y avisar de errores (activados) y sonido al terminar
+(desactivado). Son aparte de los avisos de capítulos nuevos y van en las copias de seguridad. Sin permiso
+de notificaciones, las descargas siguen igual y el progreso se ve en Descargas. **Pausar** deja en pausa
+toda la cola (también tras reiniciar) sin tocar lo terminado ni la descarga automática de las obras;
+**Cancelar** quita lo pendiente de esa descarga, conserva lo ya descargado y la descarga automática no lo
+vuelve a bajar hasta que lo pidas.
 
 ### MyAnimeList y metadatos
 

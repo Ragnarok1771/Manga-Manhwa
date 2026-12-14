@@ -414,6 +414,7 @@ object Tutorials {
         }
         topic("precarga", "Precarga", "El siguiente capítulo, listo antes de llegar") {
             p("En Ajustes › Lector › Precargar capítulos siguientes eliges Desactivada, el siguiente (recomendado) o los 2 siguientes. «Precargar solo con Wi-Fi» está activado de serie: con datos móviles solo se carga lo que lees.")
+            p("Empieza en cuanto ves la primera imagen del capítulo: primero prepara las primeras páginas del siguiente y, desde la mitad del capítulo, el resto. Siempre después de la página que estás viendo, de una en una y sin repetir nada. Si una imagen falla, la salta; tras varias seguidas se detiene y lo explica el diagnóstico de la página.")
             p("La precarga es temporal (caché), no una descarga.")
         }
         topic("cache", "Caché", "Espacio temporal de imágenes") {
@@ -471,8 +472,28 @@ object Tutorials {
             p("Con menos de 300 MB libres se pausa todo y se reanuda al liberar espacio.")
         }
         topic("cola", "Cola de descargas", "Estados y acciones") {
-            p("En Descargas (Biblioteca › Descargas o Ajustes › Descargas) se ve la cola: pendiente, descargando, pausada por conexión o espacio, completada y error, con la marca «Automática». «Reintentar fallidas» vuelve a intentar los errores.")
+            p("En Descargas (Biblioteca › Descargas o Ajustes › Descargas) se ve la cola: pendiente, descargando, en pausa, pausada por conexión o espacio, completada y error, con la marca «Automática». «Reintentar fallidas» vuelve a intentar los errores.")
+            p("Arriba, una tarjeta resume la descarga en curso igual que el aviso de Android: capítulos completados del total pedido, porcentaje, el capítulo que se está bajando y los botones Pausar o Reanudar y Cancelar.")
             go(DOWNLOADS)
+        }
+        topic("avisos", "Avisos de progreso", "Ver cómo avanza sin abrir Shiori") {
+            p("Mientras descarga, Shiori muestra un único aviso silencioso que se va actualizando: la obra (o cuántas obras), «37 de 200 capítulos · 18,5 %», una barra y el capítulo en curso. El porcentaje es de capítulos terminados, no de megas.")
+            p("Al terminar se quita y llega un resumen: completa, o con cuántos capítulos no se pudieron descargar. Tocar el aviso abre Descargas.")
+            steps(
+                "Abre Descargas y toca «Avisos de las descargas».",
+                "Mostrar el progreso, Avisar al terminar y Avisar de errores vienen activados.",
+                "Sonido al terminar viene desactivado.",
+            )
+            p("Son aparte de los avisos de capítulos nuevos: desactivar uno no desactiva el otro. Si Android no permite los avisos de Shiori, las descargas siguen igual y el progreso se ve en Descargas.")
+            go(DOWNLOADS)
+        }
+        topic("pausar", "Pausar, reanudar y cancelar", "Desde el aviso o desde Descargas") {
+            p("Pausar deja en pausa toda la cola, también lo que se añada después, hasta que toques Reanudar, aunque cierres Shiori o reinicies el móvil. El capítulo que estaba a medias vuelve a empezar al reanudar; los terminados no se tocan. Pausar no desactiva la descarga automática de ninguna obra.")
+            p("Cancelar quita de la cola lo pendiente de esa descarga (y lo que falló) y conserva todo lo ya descargado. Como al quitar un capítulo a mano, la descarga automática no vuelve a bajar lo cancelado hasta que lo pidas. Para dejar de descargar una obra en el futuro, desactiva su descarga automática en la ficha.")
+        }
+        topic("simultaneas", "Descargas simultáneas", "Cuántas cosas se piden a la vez") {
+            p("Se baja un capítulo cada vez, en orden, con hasta 3 imágenes a la vez; con el lector abierto, una sola, para que lo que lees vaya primero. Las que pides tú van antes que las automáticas, sin dejarlas paradas.")
+            p("Mientras se baja un capítulo se pide ya la lista de páginas del siguiente, y las imágenes que ya estaban en la caché (porque las leíste o precargaste) no se vuelven a pedir. No se fuerzan los límites de las fuentes.")
         }
         topic("offline", "Lectura sin conexión", "Leer lo descargado") {
             p("Lo descargado se guarda comprimido dentro de Shiori (no sale en la galería) y se lee sin internet. Al tocar una obra en Descargas se abre su ficha con «Solo descargados». El progreso es el mismo con o sin conexión.")

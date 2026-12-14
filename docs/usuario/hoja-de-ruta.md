@@ -10,12 +10,12 @@ está en [docs/documento-maestro.md](../documento-maestro.md) y [docs/hoja-de-ru
 |---|---|
 | Biblioteca y lectura | Cinco estados, historial, lector de páginas y vertical, regreso exacto a la página, capítulos leídos fiables |
 | Fuentes | MangaDex y extensiones compatibles con Mihon (repositorios que añades tú), comparación de proveedores y cambio de fuente |
-| Sin conexión | Descargas manuales y **descargas automáticas por obra** |
+| Sin conexión | Descargas manuales y **descargas automáticas por obra**, con aviso de progreso, Pausar, Reanudar y Cancelar |
 | Calendario y avisos | Semana pasada, hoy y semanas siguientes; origen de cada fecha; un aviso por capítulo nuevo |
 | MyAnimeList | Importar la lista y sincronizar estados y capítulos (opcional) |
 | Metadatos | MyAnimeList y MangaUpdates (sin cuenta) con su procedencia |
 | Copias de seguridad | Automáticas y manuales, restauración sin perder datos |
-| Ayuda | **Bienvenida** en la primera instalación y **centro de tutoriales** con 107 temas |
+| Ayuda | **Bienvenida** en la primera instalación y **centro de tutoriales** con 110 temas |
 
 ## Más adelante (sin empezar)
 

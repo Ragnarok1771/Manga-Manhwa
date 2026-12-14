@@ -11,20 +11,20 @@ Lector y biblioteca de manga, manhwa y manhua para Android
 <img src="https://img.shields.io/badge/Android-8.0%2B-1f1f26?style=flat-square&logo=android&logoColor=FF5C8A" alt="Android 8.0 o posterior">
 <img src="https://img.shields.io/badge/idioma-espa%C3%B1ol-1f1f26?style=flat-square" alt="En español">
 <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-1f1f26?style=flat-square&logo=kotlin&logoColor=FF5C8A" alt="Kotlin y Jetpack Compose">
-<a href="https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest"><img src="https://img.shields.io/github/v/release/Ragnarok1771/Manga-Manhwa?style=flat-square&label=versi%C3%B3n&color=FF5C8A" alt="Última versión"></a>
+<a href="https://github.com/Ragnarok1771/Shiori/releases/latest"><img src="https://img.shields.io/github/v/release/Ragnarok1771/Shiori?style=flat-square&label=versi%C3%B3n&color=FF5C8A&cacheSeconds=1800" alt="Última versión"></a>
 
 <br>
 
-<a href="https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest"><img src="https://img.shields.io/badge/Descargar%20Shiori-%C3%BAltima%20versi%C3%B3n%20(.apk)-FF5C8A?style=for-the-badge&logo=android&logoColor=white" alt="Descargar Shiori (última versión, archivo .apk)"></a>
+<a href="https://github.com/Ragnarok1771/Shiori/releases/latest"><img src="https://img.shields.io/badge/Descargar%20Shiori-%C3%BAltima%20versi%C3%B3n%20(.apk)-FF5C8A?style=for-the-badge&logo=android&logoColor=white" alt="Descargar Shiori (última versión, archivo .apk)"></a>
 
 **[Instalación](docs/usuario/instalacion.md)** · **[Tutoriales](docs/usuario/tutoriales.md)** · **[Novedades](docs/usuario/historial-de-versiones.md)**
 
 <br>
 
-<img src="docs/img/capturas/inicio.webp" width="22%" alt="Inicio">
-<img src="docs/img/capturas/biblioteca.webp" width="22%" alt="Biblioteca">
-<img src="docs/img/capturas/lector-menu.webp" width="22%" alt="Lector vertical">
-<img src="docs/img/capturas/calendario.webp" width="22%" alt="Calendario">
+<img src="docs/img/capturas/inicio.webp" width="160" alt="Inicio">
+<img src="docs/img/capturas/biblioteca.webp" width="160" alt="Biblioteca">
+<img src="docs/img/capturas/lector-menu.webp" width="160" alt="Lector vertical">
+<img src="docs/img/capturas/calendario.webp" width="160" alt="Calendario">
 
 <sub>Capturas de la app real con obras ficticias de demostración.</sub>
 
@@ -109,7 +109,7 @@ Automáticas en la carpeta que elijas y restauración que junta datos sin borrar
 <td valign="top">
 
 **🎓 Tutoriales completos**<br>
-107 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
+110 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
 
 </td>
 <td valign="top">
@@ -125,7 +125,7 @@ Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: d
 
 | | Paso | Cómo |
 |:---:|---|---|
-| **1** | **Descarga e instala la aplicación** | Descarga el `.apk` de la [última versión](https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest) y ábrelo. [Instalación paso a paso](docs/usuario/instalacion.md) |
+| **1** | **Descarga e instala la aplicación** | Descarga el `.apk` de la [última versión](https://github.com/Ragnarok1771/Shiori/releases/latest) y ábrelo. [Instalación paso a paso](docs/usuario/instalacion.md) |
 | **2** | **Configura fuentes y extensiones** | MangaDex funciona desde el principio. Para otras webs, añade el repositorio que conozcas con el botón **+** de Inicio. [Extensiones y repositorios](docs/usuario/extensiones-y-repositorios.md) |
 | **3** | **Busca y añade obras** | En **Explorar**, abre una obra y elige su estado (Leyendo, Plan para leer…) para guardarla en la Biblioteca. |
 | **4** | **Comienza a leer** | Pulsa **Empezar a leer** o **Continuar** en la ficha. Shiori recuerda la página y avisa de los capítulos nuevos. |
@@ -136,10 +136,10 @@ Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: d
 
 <div align="center">
 
-<img src="docs/img/capturas/explorar.webp" width="22%" alt="Explorar">
-<img src="docs/img/capturas/ficha.webp" width="22%" alt="Ficha de una obra">
-<img src="docs/img/capturas/descargas.webp" width="22%" alt="Descargas con una obra automática">
-<img src="docs/img/capturas/tutoriales.webp" width="22%" alt="Centro de tutoriales">
+<img src="docs/img/capturas/explorar.webp" width="160" alt="Explorar">
+<img src="docs/img/capturas/ficha.webp" width="160" alt="Ficha de una obra">
+<img src="docs/img/capturas/descargas.webp" width="160" alt="Descargas con una obra automática">
+<img src="docs/img/capturas/tutoriales.webp" width="160" alt="Centro de tutoriales">
 
 <sub>Explorar · Ficha de una obra · Descargas (con descarga automática) · Centro de tutoriales</sub>
 

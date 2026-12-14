@@ -2,7 +2,7 @@
 
 ## Instalar
 
-1. Descarga el archivo `.apk` de la [última versión](https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest)
+1. Descarga el archivo `.apk` de la [última versión](https://github.com/Ragnarok1771/Shiori/releases/latest)
    (sección *Assets*).
 2. Ábrelo en el móvil. Android pedirá permiso para instalar aplicaciones desde el navegador o el
    gestor de archivos: es el permiso normal para instalar un APK fuera de Google Play.

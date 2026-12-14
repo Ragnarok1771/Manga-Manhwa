@@ -1,11 +1,12 @@
 # Historial de versiones
 
-Todas las versiones están en [Releases](https://github.com/Ragnarok1771/Manga-Manhwa/releases). Las
+Todas las versiones están en [Releases](https://github.com/Ragnarok1771/Shiori/releases). Las
 más importantes:
 
 | Versión | Qué trajo |
 |---|---|
-| Siguiente (revisión de v1.0.89) | Fechas del Calendario en el día correcto (también con extensiones), historiales corregidos, publicaciones reales frente a previstas, sin «No se siguen», búsqueda ampliada de fechas, capítulos leídos registrados de forma fiable, **bienvenida** y **centro de tutoriales**, README y capturas nuevos |
+| Siguiente (M1.2) | Descargas más rápidas (varias imágenes a la vez, sin pisar al lector), un aviso único con el progreso y Pausar/Reanudar/Cancelar, ajustes de avisos en Descargas, precarga del lector que prepara las imágenes antes y reaprovecha las ya bajadas, páginas que ya no se quedan en negro sin indicador |
+| v1.0.97 (revisión de v1.0.89) | Fechas del Calendario en el día correcto (también con extensiones), historiales corregidos, publicaciones reales frente a previstas, sin «No se siguen», búsqueda ampliada de fechas, capítulos leídos registrados de forma fiable, **bienvenida** y **centro de tutoriales**, README y capturas nuevos |
 | v1.0.89 (cierre de M1.1) | Calendario que no se vacía al actualizar (día anterior como provisional), importación de fechas históricas, niveles de confianza, estado de MangaUpdates, revisión inmediata al pasar a Leyendo, gestor de repositorios con validación y primeros pasos, documentación nueva |
 | v1.0.87 | M1.1: Calendario, publicaciones y avisos |
 | v1.0.85 | M1: descargas automáticas por obra |
