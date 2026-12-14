@@ -96,6 +96,8 @@ class ReaderBlackPagesTest {
     }
 
     @After fun tearDown() {
+        // El cargador de imágenes de Coil es de todo el proceso: no se deja a las pruebas siguientes.
+        @OptIn(coil3.annotation.DelicateCoilApi::class) SingletonImageLoader.reset()
         cacheDir.deleteRecursively()
     }
 

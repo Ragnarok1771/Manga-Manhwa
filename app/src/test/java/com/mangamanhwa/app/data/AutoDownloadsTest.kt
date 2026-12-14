@@ -89,6 +89,7 @@ class AutoDownloadsTest {
         downloads = DownloadManager(context, db).apply {
             pagesOf = { id -> List(3) { "https://img.test/$id/$it.jpg" } }
             bytesOf = { url -> fetched += url; byteArrayOf(1, 2, 3) }
+            cachedOf = { null } // Sin la caché de imágenes del proceso (la de otras pruebas).
             wifiOnlyOf = { settings.current().autoDownloadWifiOnly }
             unmetered = { connected && wifi }
             online = { connected }
@@ -235,7 +236,7 @@ class AutoDownloadsTest {
         auto.enable(a, null)
         // Se cierra la app con la cola a medias: la base de datos lo conserva.
         val restarted = DownloadManager(context, db).apply {
-            pagesOf = downloads.pagesOf; bytesOf = downloads.bytesOf; wifiOnlyOf = downloads.wifiOnlyOf
+            pagesOf = downloads.pagesOf; bytesOf = downloads.bytesOf; cachedOf = downloads.cachedOf; wifiOnlyOf = downloads.wifiOnlyOf
             unmetered = downloads.unmetered; online = downloads.online; freeSpace = downloads.freeSpace
         }
         downloads = restarted
