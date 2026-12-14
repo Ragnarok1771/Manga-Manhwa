@@ -226,6 +226,8 @@ fun VerticalPage(
         // Una página que se ve tiene prioridad: mientras carga, la precarga y las descargas esperan
         // (Anexo I §9). Se mide cuánto tarda en estar lista para el diagnóstico de fluidez.
         val started = System.currentTimeMillis()
+        // Al reintentar (o al volver a una que falló) se ve que se está cargando, no el error anterior.
+        if (value is PageLoad.Failed) value = PageLoad.Loading()
         metrics?.trace?.started(index, url)
         com.mangamanhwa.app.data.ReaderPriority.visibleLoadStarted()
         value = try {

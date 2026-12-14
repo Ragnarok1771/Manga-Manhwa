@@ -392,7 +392,7 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun PagedReader(
+internal fun PagedReader(
     state: ReaderState,
     pageRetry: Map<Int, PageRetry>,
     onPageFailed: (Int, Throwable?) -> Unit,

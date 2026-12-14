@@ -384,6 +384,39 @@ class ReaderRestoreTest {
         runBlocking { settings.setPrefetchChapters(1) }
     }
 
+    /** Anexo del lector §7/§15: un capítulo ya descargado se lee del archivo; la precarga no pide nada de él. */
+    @Test fun downloadedChaptersAreNotPrefetched() {
+        val downloads = com.mangamanhwa.app.data.download.DownloadManager(context, db)
+        repository = MangaRepository(MangaDexApi(client, json), db, repository.extensions, downloads = downloads)
+        runBlocking {
+            val row = com.mangamanhwa.app.data.download.DownloadEntity(
+                chapterId = "c2", mangaId = "md1", mangaTitle = "Player", coverUrl = null, originalLanguage = "ko",
+                chapterNumber = "2", chapterVolume = null, chapterTitle = null, language = "es", groups = "",
+                publishedAt = null, state = com.mangamanhwa.app.data.download.DownloadState.DONE.name, pagesDone = 2,
+                pageCount = 2, createdAt = 1, sourceId = "md1",
+            )
+            val file = downloads.fileFor(row).apply { parentFile!!.mkdirs() }
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                (1..2).forEach { zip.putNextEntry(java.util.zip.ZipEntry("00$it.jpg")); zip.write(byteArrayOf(1, 2, 3)); zip.closeEntry() }
+            }
+            db.downloadDao().upsert(listOf(row))
+            settings.setPrefetchChapters(2); settings.setPrefetchWifiOnly(false)
+        }
+        val vm = reader("c1")
+        vm.awaitChapter("c1")
+        val before = atHome.get()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3_000))
+        waitFor("precarga del capítulo 3") { vm.prefetch.value.any { it.chapterId == "c3" } }
+        assertEquals("solo la lista del capítulo 3, no la del 2 descargado", before + 1, atHome.get())
+        assertTrue(vm.prefetch.value.none { it.chapterId == "c2" })
+        // Al abrirlo, sus páginas salen del archivo descargado, sin pedir nada.
+        vm.openChapter("c2")
+        vm.awaitChapter("c2")
+        assertEquals(before + 1, atHome.get())
+        assertTrue(vm.state.value.pages.all { it.startsWith(com.mangamanhwa.app.data.download.DownloadedPageFetcher.SCHEME) })
+        runBlocking { settings.setPrefetchChapters(1) }
+    }
+
     /** Con 2 capítulos se preparan los dos siguientes; al cambiar de capítulo se cancela lo anterior. */
     @Test fun twoChaptersAreQueuedAndChangingChapterCancels() {
         runBlocking { settings.setPrefetchChapters(2); settings.setPrefetchWifiOnly(false) }

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -40,6 +41,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -64,6 +66,7 @@ class ReaderBlackPagesTest {
     private val images = ConcurrentHashMap<String, ByteArray>()
     private val requests = ConcurrentHashMap<String, AtomicInteger>()
     @Volatile private var offline = false
+    @Volatile private var delayMs = 0L
     private lateinit var cacheDir: File
     private lateinit var loader: ImageLoader
 
@@ -71,6 +74,7 @@ class ReaderBlackPagesTest {
         val url = chain.request().url.toString()
         requests.getOrPut(url) { AtomicInteger() }.incrementAndGet()
         if (offline) throw java.io.IOException("Sin conexión (simulada)")
+        if (delayMs > 0) Thread.sleep(delayMs)
         val bytes = images[url]
         val builder = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
         if (bytes == null) builder.code(404).message("No").body("".toResponseBody(null)).build()
@@ -80,7 +84,10 @@ class ReaderBlackPagesTest {
     @Before fun setUp() {
         cacheDir = File(context.cacheDir, "black-pages-${System.nanoTime()}").apply { mkdirs() }
         loader = ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { client }))
+                add(com.mangamanhwa.app.data.download.DownloadedPageFetcher.Factory())
+            }
             .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
             .diskCache { DiskCache.Builder().directory(cacheDir.toOkioPath()).maxSizeBytes(64L * 1024 * 1024).build() }
             .build()
@@ -102,14 +109,44 @@ class ReaderBlackPagesTest {
         return url
     }
 
+    /** Si se ve el lector (false: la app pasó a segundo plano y Android se llevó la pantalla). */
+    private val visible = androidx.compose.runtime.mutableStateOf(true)
+    /** Reintentos pedidos con «Reintentar página», como los lleva el lector. */
+    private val retries = mutableStateMapOf<Int, PageRetry>()
+
     private fun show(urls: List<String>) {
         val infos = mutableStateMapOf<String, PageInfo>()
         rule.setContent {
-            LazyColumn(Modifier.fillMaxSize().background(Color.Black).testTag(LIST)) {
-                itemsIndexed(urls, key = { index, _ -> index }) { index, url ->
-                    VerticalPage(url, index, WIDTH, infos[url], onInfo = { infos[url] = it })
+            if (visible.value) {
+                LazyColumn(Modifier.fillMaxSize().background(Color.Black).testTag(LIST)) {
+                    itemsIndexed(urls, key = { index, _ -> index }) { index, url ->
+                        VerticalPage(
+                            url, index, WIDTH, infos[url], onInfo = { infos[url] = it },
+                            retry = retries[index],
+                            onRetry = { retries[index] = PageRetry(token = (retries[index]?.token ?: 0) + 1) },
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private fun inPage(i: Int, text: String) = rule.onNode(
+        androidx.compose.ui.test.hasText(text) and
+            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("$PAGE_FAILED_TAG$i")),
+    )
+
+    private fun exists(tag: String) =
+        rule.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Lleva la página [i] arriba y espera a que quede en error: con sus acciones a la vista, nunca negra. */
+    private fun assertFailedWithActions(i: Int, what: String) {
+        rule.onNodeWithTag(LIST).performScrollToIndex(i)
+        rule.waitUntil(15_000) { exists("$PAGE_FAILED_TAG$i") || exists("$PAGE_READY_TAG$i") }
+        rule.waitForIdle()
+        assertTrue("$what: la página ${i + 1} debía quedar en error", exists("$PAGE_FAILED_TAG$i"))
+        listOf("No cargó la página ${i + 1}", "Reintentar página", "Buscar alternativa", "Diagnóstico").forEach {
+            inPage(i, it).assertExists()
         }
     }
 
@@ -187,6 +224,123 @@ class ReaderBlackPagesTest {
             }
         }
         scrollThrough(urls.size, "tras la precarga")
+    }
+
+    // 4 y 25: lento y rápido. Con una red lenta se baja de golpe hasta el final (las páginas que se
+    // estaban cargando se cancelan al salir) y se vuelve: cada una se vuelve a pedir y se ve.
+    @Test fun fastScrollCancelsLoadsThatComeBackLater() {
+        val urls = (0 until 12).map { page(it) }
+        delayMs = 400
+        show(urls)
+        rule.onNodeWithTag(LIST).performScrollToIndex(urls.lastIndex)
+        rule.onNodeWithTag(LIST).performScrollToIndex(0)
+        rule.onNodeWithTag(LIST).performScrollToIndex(urls.lastIndex)
+        for (i in urls.indices.reversed()) assertShown(i, "red lenta, volviendo tras bajar deprisa")
+        delayMs = 0
+        scrollThrough(urls.size, "red rápida")
+        // Las cancelaciones no dejan pedidas de más: como mucho una vez por cada vez que se cargó la página.
+        assertTrue(urls.all { (requests[it]?.get() ?: 0) in 1..3 })
+    }
+
+    // 12 y 23: se pierde la conexión con el capítulo ya leído: lo visto sigue saliendo del disco; lo que
+    // no está en ningún sitio queda en error con sus acciones (no negro) y vuelve al recuperar la conexión.
+    @Test fun losingAndRecoveringTheConnection() {
+        val urls = (0 until 6).map { page(it) }
+        show(urls)
+        scrollThrough(urls.size, "con conexión")
+        offline = true
+        loader.memoryCache?.clear()
+        scrollThrough(urls.size, "sin conexión, desde el disco")
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+        assertFailedWithActions(urls.lastIndex, "sin conexión ni copia")
+        offline = false
+        inPage(urls.lastIndex, "Reintentar página").performClick()
+        assertShown(urls.lastIndex, "al recuperar la conexión y reintentar")
+        // Las que siguen a la vista en error se recuperan con su «Reintentar página» (no hay reintentos
+        // solos); las que salieron de la pantalla vuelven solas al pasar por ellas otra vez.
+        for (i in urls.lastIndex - 1 downTo 0) {
+            rule.onNodeWithTag(LIST).performScrollToIndex(i)
+            rule.waitForIdle()
+            if (exists("$PAGE_FAILED_TAG$i")) inPage(i, "Reintentar página").performClick()
+            assertShown(i, "al recuperar la conexión")
+        }
+    }
+
+    // 24: una imagen dañada (no se puede decodificar) es un error con sus acciones, sin bucles de reintentos.
+    @Test fun aBrokenImageIsAnErrorNotABlankPage() {
+        val urls = (0 until 4).map { page(it) }
+        images[urls[2]] = ByteArray(2_000) { (it * 31).toByte() }
+        show(urls)
+        assertShown(0, "antes de la dañada")
+        assertShown(1, "antes de la dañada")
+        assertFailedWithActions(2, "imagen dañada")
+        assertShown(3, "después de la dañada")
+        Thread.sleep(1_000)
+        rule.waitForIdle()
+        assertTrue("sin reintentos solos", (requests[urls[2]]?.get() ?: 0) <= 2)
+        // Al volver a ella, se intenta otra vez (una vez) y sigue en error, nunca negra.
+        assertShown(0, "volviendo arriba")
+        assertFailedWithActions(2, "imagen dañada al volver")
+        assertTrue((requests[urls[2]]?.get() ?: 0) <= 4)
+    }
+
+    // 11 y offline total: un capítulo descargado (CBZ) se lee sin red, incluso sin cachés; nada se pide.
+    @Test fun downloadedChapterIsShownWithoutAnyNetwork() {
+        offline = true
+        val cbz = File(cacheDir, "capitulo.cbz")
+        val urls = java.util.zip.ZipOutputStream(cbz.outputStream()).use { zip ->
+            (0 until 6).map { i ->
+                val bytes = images.remove(page(i))!!
+                zip.putNextEntry(java.util.zip.ZipEntry("%03d.png".format(i)))
+                zip.write(bytes)
+                zip.closeEntry()
+                com.mangamanhwa.app.data.download.DownloadedPageFetcher.uri(cbz, "%03d.png".format(i))
+            }
+        }
+        show(urls)
+        scrollThrough(urls.size, "descargado, sin conexión")
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+        scrollThrough(urls.size, "descargado, sin cachés")
+        assertTrue("ninguna petición a la red", requests.isEmpty())
+    }
+
+    // 21: la app pasa a segundo plano (Android se lleva la pantalla y libera memoria) y se vuelve.
+    @Test fun pagesComeBackAfterReturningFromTheBackground() {
+        val urls = (0 until 8).map { page(it) }
+        show(urls)
+        scrollThrough(urls.size, "antes")
+        visible.value = false
+        rule.waitForIdle()
+        loader.memoryCache?.clear()
+        visible.value = true
+        rule.waitForIdle()
+        scrollThrough(urls.size, "al volver")
+        assertTrue(urls.all { (requests[it]?.get() ?: 0) == 1 })
+    }
+
+    // 18 y 19: mientras se lee, otras imágenes se bajan a la vez (descargas y precarga): lo visible se ve.
+    @Test fun pagesAreShownWhileOtherImagesAreBeingFetched() {
+        val urls = (0 until 8).map { page(it) }
+        val others = (20 until 50).map { page(it) }
+        delayMs = 50
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val jobs = others.chunked(10).map { chunk ->
+            scope.launch {
+                chunk.forEach { url ->
+                    loader.execute(
+                        ImageRequest.Builder(context).data(url)
+                            .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                            .decoderFactory(DiskOnlyDecoder).build(),
+                    )
+                }
+            }
+        }
+        show(urls)
+        repeat(2) { scrollThrough(urls.size, "con otras imágenes bajando, vuelta ${it + 1}") }
+        kotlinx.coroutines.runBlocking { jobs.forEach { it.join() } }
+        assertTrue(others.all { (requests[it]?.get() ?: 0) == 1 })
     }
 
     companion object {
