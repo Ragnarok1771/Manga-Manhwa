@@ -388,7 +388,7 @@ class DemoServer(private val today: LocalDate = LocalDate.now(ZoneId.systemDefau
             val line = LINES[(w.index * 3 + chapter + page * 2 + i) % LINES.size]
             val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 30f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
             val wrapped = wrap(line, text, 360f)
-            val bubble = RectF(r.left + 40, r.top + 40, r.left + 440, r.top + 70 + wrapped.size * 38f)
+            val bubble = RectF(r.left + 40, r.top + 150, r.left + 440, r.top + 180 + wrapped.size * 38f)
             paint.color = Color.WHITE
             c.drawOval(RectF(bubble.left - 20, bubble.top - 16, bubble.right + 20, bubble.bottom + 16), paint)
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f; paint.color = Color.BLACK

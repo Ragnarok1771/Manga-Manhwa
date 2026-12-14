@@ -21,10 +21,10 @@ Lector y biblioteca de manga, manhwa y manhua para Android
 
 <br>
 
-<img src="docs/img/capturas/inicio.webp" width="23%" alt="Inicio">&nbsp;
-<img src="docs/img/capturas/biblioteca.webp" width="23%" alt="Biblioteca">&nbsp;
-<img src="docs/img/capturas/lector-menu.webp" width="23%" alt="Lector vertical">&nbsp;
-<img src="docs/img/capturas/calendario.webp" width="23%" alt="Calendario">
+<img src="docs/img/capturas/inicio.webp" width="22%" alt="Inicio">
+<img src="docs/img/capturas/biblioteca.webp" width="22%" alt="Biblioteca">
+<img src="docs/img/capturas/lector-menu.webp" width="22%" alt="Lector vertical">
+<img src="docs/img/capturas/calendario.webp" width="22%" alt="Calendario">
 
 <sub>Capturas de la app real con obras ficticias de demostración.</sub>
 
@@ -136,10 +136,10 @@ Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: d
 
 <div align="center">
 
-<img src="docs/img/capturas/explorar.webp" width="23%" alt="Explorar">&nbsp;
-<img src="docs/img/capturas/ficha.webp" width="23%" alt="Ficha de una obra">&nbsp;
-<img src="docs/img/capturas/descargas.webp" width="23%" alt="Descargas con una obra automática">&nbsp;
-<img src="docs/img/capturas/tutoriales.webp" width="23%" alt="Centro de tutoriales">
+<img src="docs/img/capturas/explorar.webp" width="22%" alt="Explorar">
+<img src="docs/img/capturas/ficha.webp" width="22%" alt="Ficha de una obra">
+<img src="docs/img/capturas/descargas.webp" width="22%" alt="Descargas con una obra automática">
+<img src="docs/img/capturas/tutoriales.webp" width="22%" alt="Centro de tutoriales">
 
 <sub>Explorar · Ficha de una obra · Descargas (con descarga automática) · Centro de tutoriales</sub>
 
