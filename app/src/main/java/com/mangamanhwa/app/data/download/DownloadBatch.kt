@@ -1,6 +1,7 @@
 package com.mangamanhwa.app.data.download
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * El lote de descargas en curso (M1.2 §9-12): los capítulos pedidos desde que la cola estaba vacía,
@@ -29,7 +30,7 @@ class DownloadBatch(context: Context) {
 
     @Synchronized fun setPaused(value: Boolean) {
         paused = value
-        prefs.edit().putBoolean(KEY_PAUSED, value).apply()
+        prefs.edit { putBoolean(KEY_PAUSED, value) }
     }
 
     /**
@@ -39,16 +40,17 @@ class DownloadBatch(context: Context) {
     @Synchronized fun add(ids: Collection<String>, active: Boolean, now: Long = System.currentTimeMillis()) {
         if (ids.isEmpty()) return
         val current = if (active) members() else emptySet()
-        prefs.edit()
-            .putStringSet(KEY_MEMBERS, current + ids)
-            .putLong(KEY_STARTED, if (active && startedAt() > 0) startedAt() else now)
-            .putBoolean(KEY_SUMMARIZED, false)
-            .apply()
+        val started = if (active && startedAt() > 0) startedAt() else now
+        prefs.edit {
+            putStringSet(KEY_MEMBERS, current + ids)
+            putLong(KEY_STARTED, started)
+            putBoolean(KEY_SUMMARIZED, false)
+        }
     }
 
     /** Ya se mostró el resumen final de este lote. */
     @Synchronized fun markSummarized() {
-        prefs.edit().putBoolean(KEY_SUMMARIZED, true).apply()
+        prefs.edit { putBoolean(KEY_SUMMARIZED, true) }
     }
 
     companion object {
