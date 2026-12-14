@@ -857,7 +857,8 @@ internal fun AutoDownloadConfirmDialog(
                     }
                     Text(
                         if (confirm.recover) {
-                            "Borraste ${chaptersText(confirm.excludedCount)} de esta obra: se podrán volver a descargar según la modalidad."
+                            "Borraste ${chaptersText(confirm.excludedCount)} de esta obra: se podrán volver a descargar según la modalidad." +
+                                recoverRestText(confirm.excludedCount, confirm.preview?.recovered, confirm.mode)
                         } else {
                             "Borraste ${chaptersText(confirm.excludedCount)} de esta obra: no se volverán a bajar solos."
                         },
@@ -915,6 +916,18 @@ internal fun AutoPreviewLines(p: com.mangamanhwa.app.data.download.AutoDownloadP
         } + if (p.recovered > 0) " (${p.recovered} de ellos los habías borrado)." else "",
         fontWeight = if (p.count >= LARGE_AUTO_DOWNLOAD) androidx.compose.ui.text.font.FontWeight.Bold else null,
     )
+}
+
+/**
+ * Recuperando lo borrado, los borrados que aun así no se ponen en cola (ya leídos con «Capítulos
+ * pendientes», ya descargados o en cola, o que ya no están en la fuente), para que las cuentas cuadren.
+ */
+internal fun recoverRestText(excluded: Int, recovered: Int?, mode: com.mangamanhwa.app.data.download.AutoDownloadMode): String {
+    val rest = excluded - (recovered ?: return "")
+    if (rest <= 0) return ""
+    val why = if (mode == com.mangamanhwa.app.data.download.AutoDownloadMode.PENDING) "ya leídos, ya descargados o en cola, o que ya no están en la fuente"
+    else "ya descargados o en cola, o que ya no están en la fuente"
+    return " " + (if (rest == 1) "1 de ellos no se pone en cola ($why)." else "$rest de ellos no se ponen en cola ($why).")
 }
 
 private fun chaptersText(n: Int) = if (n == 1) "1 capítulo" else "$n capítulos"
