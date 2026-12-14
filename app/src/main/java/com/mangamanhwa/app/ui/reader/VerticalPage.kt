@@ -21,7 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import coil3.asImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -139,11 +141,64 @@ object PageLayout {
     }
 }
 
-private sealed interface PageLoad {
-    data object Loading : PageLoad
+internal sealed interface PageLoad {
+    /** Pidiéndose o preparándose; [stage] lo dice en pantalla (y en el diagnóstico). */
+    data class Loading(val stage: String = STAGE_LOADING) : PageLoad
     class Failed(val error: Throwable?) : PageLoad
     class Ready(val slices: List<ImageBitmap>, val info: PageInfo) : PageLoad
+
+    companion object {
+        const val STAGE_LOADING = "Cargando la página…"
+        const val STAGE_DECODING = "Preparando la imagen…"
+    }
 }
+
+/**
+ * Páginas troceadas (tiras altas) ya preparadas, guardadas en la caché de memoria de Coil con su propio
+ * límite (el mismo de siempre): al volver a una página que se vio hace poco se muestra al momento, sin
+ * decodificarla otra vez desde el disco (M1.2, anexo «páginas negras»: desde la v1.0.8x se quitaban de la
+ * memoria y cada vuelta exigía decodificarlas de nuevo; mientras tanto el hueco se veía negro).
+ */
+internal object PreparedPages {
+    private fun key(url: String, widthPx: Int, part: Int) =
+        coil3.memory.MemoryCache.Key("shiori-page|$widthPx|$part|$url")
+
+    fun get(loader: coil3.ImageLoader, url: String, widthPx: Int): PageLoad.Ready? {
+        val cache = loader.memoryCache ?: return null
+        val first = cache[key(url, widthPx, 0)] ?: return null
+        val info = first.extras[EXTRA_INFO] as? PageInfo ?: return null
+        val bitmaps = ArrayList<ImageBitmap>(info.slices)
+        for (i in 0 until info.slices) {
+            val value = if (i == 0) first else cache[key(url, widthPx, i)] ?: return null
+            val bitmap = (value.image as? coil3.BitmapImage)?.bitmap ?: return null
+            if (bitmap.isRecycled) return null
+            bitmaps += bitmap.asImageBitmap()
+        }
+        return PageLoad.Ready(bitmaps, info.copy(origin = ORIGIN_PREPARED))
+    }
+
+    /** Solo si cabe con holgura (una tira enorme no echa de la memoria todo lo demás). */
+    fun put(loader: coil3.ImageLoader, url: String, widthPx: Int, page: PageLoad.Ready) {
+        val cache = loader.memoryCache ?: return
+        val bytes = page.slices.sumOf { it.width.toLong() * it.height * 4 }
+        if (bytes > cache.maxSize / 3) return
+        page.slices.forEachIndexed { i, slice ->
+            val extras = if (i == 0) mapOf(EXTRA_INFO to page.info) else emptyMap()
+            cache[key(url, widthPx, i)] = coil3.memory.MemoryCache.Value(slice.asAndroidBitmap().asImage(), extras)
+        }
+    }
+
+    fun remove(loader: coil3.ImageLoader, url: String, widthPx: Int, parts: Int = 64) {
+        val cache = loader.memoryCache ?: return
+        for (i in 0 until parts) if (!cache.remove(key(url, widthPx, i)) && i > 0) break
+    }
+
+    const val ORIGIN_PREPARED = "memoria (página ya preparada)"
+    private const val EXTRA_INFO = "shiori.pageInfo"
+}
+
+/** Tiempo máximo esperando una página: después se muestra un error con sus acciones (nunca negro sin fin). */
+internal const val PAGE_TIMEOUT_MS = 45_000L
 
 /**
  * Una página del lector vertical. Su hueco tiene siempre el alto de la página (el que se midió al
@@ -167,25 +222,39 @@ fun VerticalPage(
     val context = LocalContext.current
     val token = retry?.token ?: 0
     val metrics = LocalReaderMetrics.current
-    val load by produceState<PageLoad>(PageLoad.Loading, url, token, widthPx) {
+    val load by produceState<PageLoad>(PageLoad.Loading(), url, token, widthPx) {
         // Una página que se ve tiene prioridad: mientras carga, la precarga y las descargas esperan
         // (Anexo I §9). Se mide cuánto tarda en estar lista para el diagnóstico de fluidez.
         val started = System.currentTimeMillis()
+        metrics?.trace?.started(index, url)
         com.mangamanhwa.app.data.ReaderPriority.visibleLoadStarted()
         value = try {
-            loadPage(context, url, widthPx, fresh = token > 0)
+            // Nunca un hueco negro sin fin: si tarda demasiado, error con «Reintentar página».
+            kotlinx.coroutines.withTimeoutOrNull(PAGE_TIMEOUT_MS) {
+                loadPage(context, url, widthPx, fresh = token > 0) { stage -> value = PageLoad.Loading(stage); metrics?.trace?.stage(index, stage) }
+            } ?: PageLoad.Failed(java.io.InterruptedIOException(PageErrors.TIMEOUT_MESSAGE))
         } catch (e: CancellationException) {
+            // Salió de la pantalla antes de estar lista: al volver se pide otra vez.
+            metrics?.trace?.cancelled(index)
             throw e
         } catch (e: Exception) {
             PageLoad.Failed(e)
+        } catch (e: OutOfMemoryError) {
+            PageLoad.Failed(java.io.IOException(PageErrors.MEMORY_MESSAGE, e))
         } finally {
             com.mangamanhwa.app.data.ReaderPriority.visibleLoadFinished()
         }
-        (value as? PageLoad.Ready)?.let { metrics?.pageShown(System.currentTimeMillis() - started, it.info.origin) }
+        val ms = System.currentTimeMillis() - started
+        when (val v = value) {
+            is PageLoad.Ready -> metrics?.trace?.ready(index, v.info, ms)
+            is PageLoad.Failed -> metrics?.trace?.failed(index, v.error, ms)
+            else -> Unit
+        }
+        (value as? PageLoad.Ready)?.let { metrics?.pageShown(ms, it.info.origin) }
         when (val v = value) {
             is PageLoad.Ready -> { onInfo(v.info); onLoaded() }
             is PageLoad.Failed -> onFailed(v.error)
-            PageLoad.Loading -> Unit
+            is PageLoad.Loading -> Unit
         }
     }
     val ratio = when (val l = load) {
@@ -193,7 +262,7 @@ fun VerticalPage(
         else -> PageLayout.ratioFor(info, fallbackRatio)
     }
     when (val l = load) {
-        is PageLoad.Ready -> Column(Modifier.fillMaxWidth().aspectRatio(ratio)) {
+        is PageLoad.Ready -> Column(Modifier.fillMaxWidth().aspectRatio(ratio).testTag("$PAGE_READY_TAG$index")) {
             l.slices.forEach { slice ->
                 Image(
                     slice,
@@ -203,15 +272,25 @@ fun VerticalPage(
                 )
             }
         }
-        PageLoad.Loading -> Box(Modifier.fillMaxWidth().aspectRatio(ratio), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = Color.White.copy(alpha = 0.5f))
-                retry?.working?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp)) }
+        is PageLoad.Loading -> Box(Modifier.fillMaxWidth().aspectRatio(ratio).testTag("$PAGE_LOADING_TAG$index")) {
+            // En una página alta el centro puede quedar muy lejos de lo que se ve: el aviso se repite arriba,
+            // en medio y abajo, para que nunca parezca un hueco negro sin más.
+            val tall = ratio < TALL_RATIO
+            val text = retry?.working ?: l.stage
+            val alignments = if (tall) listOf(Alignment.TopCenter, Alignment.Center, Alignment.BottomCenter) else listOf(Alignment.Center)
+            alignments.forEach { alignment ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.align(alignment).padding(vertical = if (tall) 96.dp else 0.dp),
+                ) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.5f))
+                    Text("${index + 1} · $text", color = Color.LightGray, modifier = Modifier.padding(top = 8.dp))
+                }
             }
         }
         is PageLoad.Failed -> Box(
             // Sin tamaño conocido, un hueco fijo (no el de una página entera, que dejaría mucho negro).
-            if (info != null) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxWidth().height(320.dp),
+            (if (info != null) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxWidth().height(320.dp)).testTag("$PAGE_FAILED_TAG$index"),
             contentAlignment = Alignment.Center,
         ) {
             PageFailedBox(index, retry, onRetry)
@@ -227,6 +306,9 @@ val LocalPageActions = androidx.compose.runtime.staticCompositionLocalOf { PageA
 /** Mediciones del lector abierto (null fuera del lector, p. ej. en las pruebas de una sola página). */
 val LocalReaderMetrics = androidx.compose.runtime.staticCompositionLocalOf<ReaderMetrics?> { null }
 
+internal const val PAGE_READY_TAG = "page-ready-"
+internal const val PAGE_LOADING_TAG = "page-loading-"
+internal const val PAGE_FAILED_TAG = "page-failed-"
 internal const val PAGE_FIND_ALTERNATIVE_TAG = "page-find-alternative"
 internal const val PAGE_DIAGNOSE_TAG = "page-diagnose"
 
@@ -286,9 +368,24 @@ internal fun PageFailedBox(index: Int, retry: PageRetry?, onRetry: () -> Unit) {
     }
 }
 
-private suspend fun loadPage(context: android.content.Context, url: String, widthPx: Int, fresh: Boolean): PageLoad {
+/** Más alta que esto (ancho / alto), el aviso de carga se repite a lo largo de la página. */
+private const val TALL_RATIO = 0.35f
+
+private suspend fun loadPage(
+    context: android.content.Context,
+    url: String,
+    widthPx: Int,
+    fresh: Boolean,
+    onStage: (String) -> Unit = {},
+): PageLoad {
     val loader = SingletonImageLoader.get(context)
-    if (fresh) withContext(Dispatchers.IO) { runCatching { loader.diskCache?.remove(url) } }
+    if (fresh) {
+        PreparedPages.remove(loader, url, widthPx)
+        withContext(Dispatchers.IO) { runCatching { loader.diskCache?.remove(url) } }
+    } else {
+        // Vista hace poco y ya troceada: al momento, sin decodificarla otra vez.
+        PreparedPages.get(loader, url, widthPx)?.let { return it }
+    }
     val request = ImageRequest.Builder(context)
         .data(url)
         // Al reintentar no se usa nada guardado (podía ser una copia rota); lo nuevo sí se guarda.
@@ -307,10 +404,18 @@ private suspend fun loadPage(context: android.content.Context, url: String, widt
         .allowHardware(false)
         .build()
     // Una tira muy larga que ya está en el disco (descargada o vista antes): directamente por partes.
-    if (!fresh) longPage(loader, null, url, widthPx, origin = if (isLocal(url)) "disco (descarga)" else "disco (caché)")?.let { return it }
+    if (!fresh) longPage(loader, null, url, widthPx, origin = if (isLocal(url)) "disco (descarga)" else "disco (caché)", onStage)
+        ?.let { return it.also { PreparedPages.put(loader, url, widthPx, it) } }
     val result = when (val r = loader.execute(request)) {
         is SuccessResult -> r
         is coil3.request.ErrorResult -> return PageLoad.Failed(r.throwable)
+    }
+    // Una imagen vacía (sin píxeles) nunca se da por buena: se pide otra vez una vez, sin cachés; si
+    // sigue igual, es un error con sus acciones (no un hueco negro).
+    if (result.image !is coil3.BitmapImage || result.image.width <= 1 || result.image.height <= 1) {
+        result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
+        if (!fresh) return loadPage(context, url, widthPx, fresh = true, onStage)
+        return PageLoad.Failed(IllegalStateException(PageErrors.EMPTY_IMAGE_MESSAGE))
     }
     val origin = when (result.dataSource) {
         DataSource.NETWORK -> "red"
@@ -321,12 +426,16 @@ private suspend fun loadPage(context: android.content.Context, url: String, widt
     if (original != null && LongImage.needed(original.first, original.second, widthPx)) {
         // Coil la redujo para que cupiera de una vez: se libera y se decodifica por partes, sin reducir.
         result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
-        longPage(loader, result, url, widthPx, origin)?.let { return it }
+        longPage(loader, result, url, widthPx, origin, onStage)?.let { return it.also { PreparedPages.put(loader, url, widthPx, it) } }
     }
     val page = withContext(Dispatchers.Default) { wholePage(result.image.toBitmap(), original, origin) }
     // Troceada, lo que se dibuja son copias: la imagen entera ya no hace falta en la memoria (ocupaba lo
-    // mismo otra vez y echaba de la caché las páginas normales, Anexo I §3).
-    if (page.slices.size > 1) result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
+    // mismo otra vez y echaba de la caché las páginas normales, Anexo I §3). Los trozos sí se guardan (con
+    // el mismo límite de memoria): así, al volver a ella, se ve al momento.
+    if (page.slices.size > 1) {
+        result.memoryCacheKey?.let { loader.memoryCache?.remove(it) }
+        PreparedPages.put(loader, url, widthPx, page)
+    }
     return page
 }
 
@@ -351,13 +460,21 @@ private fun wholePage(bitmap: Bitmap, original: Pair<Int, Int>?, origin: String)
 }
 
 /** La página por partes ([LongImage]) si es una tira muy larga y su archivo está en el disco; null si no. */
-private suspend fun longPage(loader: coil3.ImageLoader, result: SuccessResult?, url: String, widthPx: Int, origin: String): PageLoad.Ready? =
+private suspend fun longPage(
+    loader: coil3.ImageLoader,
+    result: SuccessResult?,
+    url: String,
+    widthPx: Int,
+    origin: String,
+    onStage: (String) -> Unit = {},
+): PageLoad.Ready? =
     withContext(Dispatchers.IO) {
         val scope = this
         withPageFile(loader, result, url) { path ->
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, opts)
             if (!LongImage.needed(opts.outWidth, opts.outHeight, widthPx)) return@withPageFile null
+            onStage(PageLoad.STAGE_DECODING)
             val plan = LongImage.plan(opts.outWidth, opts.outHeight, widthPx)
             val strips = LongImage.decode(path, plan) { scope.isActive } ?: return@withPageFile null
             PageLoad.Ready(

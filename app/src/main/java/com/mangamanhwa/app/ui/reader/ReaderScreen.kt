@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.core.net.toUri
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -131,13 +133,14 @@ fun ReaderScreen(
                     loader.diskCache?.size, loader.diskCache?.maxSize,
                     runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
                     now = runtimeSnapshot(loader, LocalContext.current),
-                ) + "\n\n" + viewModel.progressDiagnosis()
+                ) + "\n\n" + viewModel.metrics.trace.describe(page) + "\n" + viewModel.metrics.trace.summary() +
+                    "\n\n" + viewModel.progressDiagnosis()
             }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { diagnose = false; diagnosePage = null },
             title = { Text(if (diagnosePage != null) "Diagnóstico de la página ${page + 1}" else "Calidad de la página") },
-            text = { Text(text) },
+            text = { Text(text, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { diagnose = false; diagnosePage = null }) { Text("Cerrar") } },
             dismissButton = {
                 TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { Text("Copiar") }
@@ -205,6 +208,11 @@ fun ReaderScreen(
     // páginas que quedan del actual. Se cancela al cambiar de capítulo o de modo; nada se repite.
     val upcoming by viewModel.prefetch.collectAsStateWithLifecycle()
     val imagesAllowed = ready && PrefetchPlan.imagesAllowed(state.currentPage, state.pages.size, PREFETCH_AHEAD)
+    // Con el lector abierto, las descargas piden menos imágenes a la vez (lo que se lee va primero, M1.2).
+    DisposableEffect(Unit) {
+        com.mangamanhwa.app.data.ReaderPriority.readerOpened()
+        onDispose { com.mangamanhwa.app.data.ReaderPriority.readerClosed() }
+    }
     DisposableEffect(Unit) {
         val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         viewModel.unmetered = {

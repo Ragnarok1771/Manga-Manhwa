@@ -12,6 +12,7 @@ enum class PageFailureKind(val label: String) {
     NOT_IMAGE("La web devolvió otra cosa en lugar de la imagen"),
     DECODE("La imagen llegó dañada o en un formato que no se puede abrir"),
     LOCAL("El archivo descargado está dañado o falta"),
+    MEMORY("No había memoria libre para preparar la imagen"),
     UNKNOWN("Error desconocido"),
 }
 
@@ -45,6 +46,7 @@ object PageErrors {
         val code = chain.firstNotNullOfOrNull(::httpCode)
         val kind = when {
             error == null -> PageFailureKind.UNKNOWN
+            chain.any { it.message == MEMORY_MESSAGE || it is OutOfMemoryError } -> PageFailureKind.MEMORY
             chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException } -> PageFailureKind.OFFLINE
             chain.any { it is java.io.InterruptedIOException } -> PageFailureKind.TIMEOUT
             code == 404 || code == 410 -> PageFailureKind.NOT_FOUND
@@ -85,6 +87,9 @@ object PageErrors {
     }
 
     const val NOT_IMAGE_MESSAGE = "La web devolvió una página en lugar de la imagen"
+    const val TIMEOUT_MESSAGE = "La página tardó demasiado en cargar."
+    const val EMPTY_IMAGE_MESSAGE = "La imagen llegó vacía (sin píxeles)."
+    const val MEMORY_MESSAGE = "No había memoria para preparar esta página."
     private val HTTP_CODE = Regex("""(?:HTTP(?: error)?|code)\s*:?\s*(\d{3})""", RegexOption.IGNORE_CASE)
 
     /** Texto para el usuario bajo el botón Reintentar. */

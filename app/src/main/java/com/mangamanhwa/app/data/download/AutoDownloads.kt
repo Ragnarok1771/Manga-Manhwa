@@ -190,7 +190,7 @@ class AutoDownloads(
         dao.upsert(listOf(AutoDownloadEntity(workId, sourceId.takeIf { db.libraryDao().get(workId) == null }, System.currentTimeMillis())))
         val queued = reconcile(workId, chapters)
         // Sin conexión ahora: se reconcilia cuando la haya.
-        if (chapters == null && !isOnline()) scheduleResume(context, settings.current().autoDownloadWifiOnly)
+        if (chapters == null && !isOnline()) scheduleResumeFor(context, db, settings.current().autoDownloadWifiOnly)
         return queued
     }
 
@@ -277,7 +277,7 @@ class AutoDownloads(
 
     /** Cambió «Solo Wi-Fi»: lo pausado por la conexión espera ahora a la red que toque (o sigue ya, con datos). */
     suspend fun connectionChanged(wifiOnly: Boolean) {
-        if (db.downloadDao().all().any { it.downloadState == DownloadState.PAUSED_NETWORK }) scheduleResume(context, wifiOnly)
+        if (db.downloadDao().all().any { it.downloadState == DownloadState.PAUSED_NETWORK }) scheduleResumeFor(context, db, wifiOnly)
     }
 
     /**
@@ -331,6 +331,15 @@ class AutoDownloads(
                 )
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(RESUME_WORK, ExistingWorkPolicy.REPLACE, request)
+        }
+
+        /**
+         * Como [scheduleResume], mirando qué espera: si alguna pausada por la conexión la pidió el usuario
+         * (no la automática), basta cualquier conexión; si solo hay automáticas con «solo Wi-Fi», el Wi-Fi.
+         */
+        suspend fun scheduleResumeFor(context: Context, db: com.mangamanhwa.app.data.local.AppDatabase, wifiOnly: Boolean) {
+            val manualWaiting = db.downloadDao().all().any { it.downloadState == DownloadState.PAUSED_NETWORK && !it.auto }
+            scheduleResume(context, wifiOnly && !manualWaiting)
         }
 
         private const val RESUME_WORK = "auto-downloads-resume"

@@ -111,6 +111,9 @@ class ReaderMetrics {
     /** Fluidez de los fotogramas (Anexo I §3-4). */
     val frames = FrameStats()
 
+    /** Qué le pasa a cada página (M1.2, anexo «páginas negras» §7). */
+    val trace = PageTrace()
+
     /** Capítulos abiertos desde que se entró al lector (para relacionar los tirones con sesiones largas). */
     @Volatile var chaptersOpened: Int = 0
         private set
@@ -168,6 +171,7 @@ class ReaderMetrics {
     fun transition(ms: Long) {
         transitionMs = ms
         chaptersOpened++
+        trace.reset()
     }
 
     fun firstImage(ms: Long) {

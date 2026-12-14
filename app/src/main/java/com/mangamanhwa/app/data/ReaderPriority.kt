@@ -20,6 +20,15 @@ object ReaderPriority {
     /** Páginas visibles del lector cargándose ahora mismo. */
     val visibleLoads: Int get() = visible.value
 
+    private val openReaders = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Hay un lector abierto: las descargas piden menos imágenes a la vez (M1.2). */
+    val readerOpen: Boolean get() = openReaders.get() > 0
+
+    fun readerOpened() { openReaders.incrementAndGet() }
+
+    fun readerClosed() { openReaders.updateAndGet { (it - 1).coerceAtLeast(0) } }
+
     /** Una descarga está en marcha (para el diagnóstico de fluidez). */
     @Volatile var downloading: Boolean = false
 
@@ -48,6 +57,7 @@ object ReaderPriority {
     /** Solo para las pruebas. */
     internal fun reset() {
         visible.value = 0
+        openReaders.set(0)
         downloading = false
         prefetching = false
         yields = 0
