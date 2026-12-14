@@ -29,7 +29,7 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
-        buildConfigField("String", "UPDATE_REPO", "\"ragnarok1771/manga-manhwa\"")
+        buildConfigField("String", "UPDATE_REPO", "\"Ragnarok1771/Shiori\"")
         // Client ID de la app registrada en MyAnimeList (secreto de GitHub MAL_CLIENT_ID). Vacío: no se ofrece.
         val malClientId = (System.getenv("MAL_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() }
         buildConfigField("String", "MAL_CLIENT_ID", "\"$malClientId\"")

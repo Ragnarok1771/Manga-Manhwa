@@ -32,6 +32,8 @@ private data class GhAsset(
     val name: String,
     val size: Long = 0,
     @SerialName("browser_download_url") val downloadUrl: String,
+    /** Huella que GitHub calcula del archivo publicado ("sha256:…"); las versiones antiguas no la tienen. */
+    val digest: String? = null,
 )
 
 data class AppUpdate(
@@ -40,6 +42,8 @@ data class AppUpdate(
     val notes: String,
     val apkUrl: String,
     val sizeBytes: Long,
+    /** SHA-256 del APK publicado (en hexadecimal), si GitHub la da: la descarga tiene que coincidir. */
+    val sha256: String? = null,
 )
 
 /**
@@ -64,6 +68,8 @@ class UpdateChecker(
         if (release.draft || release.prerelease) return@withContext null
         val code = versionCodeOf(release.tagName) ?: return@withContext null
         val apk = release.assets.firstOrNull { it.name.endsWith(".apk") } ?: return@withContext null
+        // Solo por HTTPS (la dirección la da GitHub; nunca se baja un APK por una conexión sin cifrar).
+        if (!apk.downloadUrl.startsWith("https://")) return@withContext null
         if (code <= BuildConfig.VERSION_CODE) return@withContext null
         AppUpdate(
             tag = release.tagName,
@@ -74,6 +80,7 @@ class UpdateChecker(
                 .joinToString("\n").trim(),
             apkUrl = apk.downloadUrl,
             sizeBytes = apk.size,
+            sha256 = sha256Of(apk.digest),
         )
     }
 
@@ -110,6 +117,12 @@ class UpdateChecker(
                 partial.delete()
                 throw IOException("La descarga llegó incompleta. Inténtalo de nuevo.")
             }
+            update.sha256?.let { expected ->
+                if (!expected.equals(fileSha256(partial), ignoreCase = true)) {
+                    partial.delete()
+                    throw IOException("La descarga no coincide con la publicada en GitHub. Inténtalo de nuevo.")
+                }
+            }
             target.delete()
             if (!partial.renameTo(target)) throw IOException("No se pudo guardar la descarga.")
             verify(context, target)
@@ -129,7 +142,7 @@ class UpdateChecker(
             val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             val mine = installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
             val theirs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-            if (mine.isNotEmpty() && theirs.isNotEmpty() && mine != theirs) {
+            if (!sameSigners(mine, theirs)) {
                 throw IOException(
                     "La actualización está firmada con otra clave. Desinstala esta versión de prueba " +
                         "e instala la de GitHub una vez; desde ahí las actualizaciones funcionarán solas.",
@@ -171,6 +184,32 @@ class UpdateChecker(
     }
 
     companion object {
+        /** "sha256:abc…" → "abc…" (null si no hay huella o es de otro tipo). */
+        fun sha256Of(digest: String?): String? =
+            digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
+                ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+
+        fun fileSha256(file: File): String {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    md.update(buffer, 0, read)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * La firma del APK descargado tiene que ser la de la app instalada. Si no se puede leer la del
+         * descargado, no se da por buena (antes se dejaba pasar; Android la habría rechazado igualmente
+         * al instalar, pero así se avisa antes y con un motivo claro).
+         */
+        fun sameSigners(installed: Set<String>, downloaded: Set<String>): Boolean =
+            installed.isEmpty() || (downloaded.isNotEmpty() && installed == downloaded)
+
         fun versionCodeOf(tag: String): Int? = Regex("(\\d+)$").find(tag)?.value?.toIntOrNull()
     }
 }
