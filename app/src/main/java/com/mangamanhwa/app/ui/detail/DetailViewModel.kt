@@ -223,16 +223,32 @@ data class WorkIdentity(
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-/** Lo que se muestra antes de activar la descarga automática de una obra. */
+/** Lo que se muestra antes de activar la descarga automática de una obra (cierre de M1.2 §5-6). */
 data class AutoConfirm(
-    /** Capítulos que se pondrían en cola ahora (null = aún no se sabe: la lista no ha cargado). */
-    val count: Int?,
+    /**
+     * Las vistas previas de las dos modalidades, recuperando o no lo borrado (null = aún no se sabe: la
+     * lista no ha cargado). Salen del mismo cálculo que la activación.
+     */
+    val previews: Map<Pair<com.mangamanhwa.app.data.download.AutoDownloadMode, Boolean>, com.mangamanhwa.app.data.download.AutoDownloadPreview>?,
+    /** La modalidad general (Ajustes). */
+    val generalMode: com.mangamanhwa.app.data.download.AutoDownloadMode,
+    /** La elegida para esta obra en el diálogo (al abrirlo, la general). */
     val mode: com.mangamanhwa.app.data.download.AutoDownloadMode,
+    /** Capítulos de esta obra que el usuario había borrado y no se vuelven a bajar solos. */
+    val excludedCount: Int,
+    /** «Permitir volver a descargar capítulos eliminados» (activada al abrir el diálogo). */
+    val recover: Boolean,
     val wifiOnly: Boolean,
     /** Si no está en la biblioteca, no hay avisos: lo nuevo se detecta en la revisión periódica o al abrir su ficha. */
     val inLibrary: Boolean,
     val title: String,
-)
+) {
+    /** La vista previa de lo elegido ahora. */
+    val preview: com.mangamanhwa.app.data.download.AutoDownloadPreview?
+        get() = previews?.get(mode to (recover && excludedCount > 0))
+
+    val count: Int? get() = preview?.count
+}
 
 class DetailViewModel(
     private val mangaId: String,
@@ -926,12 +942,35 @@ class DetailViewModel(
             val workId = repository.works.workIdOf(mangaId)
             val source = autoSource(s)
             val own = s.chapters.filter { it.mangaId == source }
-            val count = if (workId != null && own.isNotEmpty()) runCatching { auto.preview(workId, own) }.getOrNull() else null
+            val previews = if (workId != null && own.isNotEmpty()) runCatching { auto.previews(workId, own) }.getOrNull()
+            else if (own.isNotEmpty()) {
+                // Obra que aún no tiene identidad en Shiori: nada descargado, leído ni borrado.
+                com.mangamanhwa.app.data.download.AutoDownloadMode.entries.flatMap { m ->
+                    listOf(false, true).map { r -> (m to r) to com.mangamanhwa.app.data.download.AutoDownloadPlan.breakdown(own, m) }
+                }.toMap()
+            } else {
+                null
+            }
+            val excluded = workId?.let { runCatching { auto.excludedCount(it) }.getOrDefault(0) } ?: 0
+            val general = runCatching { auto.generalMode() }.getOrDefault(s.autoMode)
             remote.update {
-                it.copy(autoConfirm = AutoConfirm(count = count, mode = s.autoMode, wifiOnly = s.autoWifiOnly, inLibrary = s.library != null, title = manga.title))
+                it.copy(
+                    autoConfirm = AutoConfirm(
+                        previews = previews, generalMode = general, mode = general, excludedCount = excluded, recover = true,
+                        wifiOnly = s.autoWifiOnly, inLibrary = s.library != null, title = manga.title,
+                    ),
+                )
             }
         }
     }
+
+    /** En el diálogo: la modalidad para esta obra (no cambia la general ni las demás obras). */
+    fun setAutoConfirmMode(mode: com.mangamanhwa.app.data.download.AutoDownloadMode) =
+        remote.update { st -> st.copy(autoConfirm = st.autoConfirm?.copy(mode = mode)) }
+
+    /** En el diálogo: «Permitir volver a descargar capítulos eliminados». */
+    fun setAutoConfirmRecover(recover: Boolean) =
+        remote.update { st -> st.copy(autoConfirm = st.autoConfirm?.copy(recover = recover)) }
 
     fun dismissAutoConfirm() = remote.update { it.copy(autoConfirm = null) }
 
@@ -941,6 +980,7 @@ class DetailViewModel(
         val auto = repository.autoDownloads ?: return
         val s = state.value
         val manga = s.manga ?: return
+        val confirm = s.autoConfirm
         remote.update { it.copy(autoConfirm = null) }
         viewModelScope.launch {
             val workId = repository.works.workIdOf(mangaId)
@@ -948,7 +988,13 @@ class DetailViewModel(
                 ?: return@launch
             val source = autoSource(s)
             val own = s.chapters.filter { it.mangaId == source }.takeIf { it.isNotEmpty() }
-            val queued = runCatching { auto.enable(workId, source, own) }.getOrDefault(0)
+            val queued = runCatching {
+                auto.enable(
+                    workId, source, own,
+                    mode = confirm?.mode,
+                    recoverDeleted = confirm != null && confirm.recover && confirm.excludedCount > 0,
+                )
+            }.getOrDefault(0)
             remote.update {
                 it.copy(
                     autoNotice = when {
@@ -983,10 +1029,18 @@ class DetailViewModel(
 
     fun retryDownload(chapter: Chapter) = download(listOf(chapter))
 
-    fun deleteAllDownloads() {
+    /** Borrar todas las descargas de esta obra; [disableAuto]: desactivar también su descarga automática. */
+    fun deleteAllDownloads(disableAuto: Boolean = false) {
         val manager = repository.downloads ?: return
         val ids = state.value.downloads.keys.toList()
-        viewModelScope.launch { manager.delete(ids) }
+        val wasAuto = state.value.autoDownload
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId)
+            if (workId == null) manager.delete(ids) else manager.deleteWork(workId, ids, disableAuto)
+            if (disableAuto && wasAuto) {
+                remote.update { it.copy(autoNotice = "Descargas borradas y descarga automática desactivada.") }
+            }
+        }
     }
 
     /**

@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -167,7 +170,13 @@ fun DetailScreen(
         }
     }
     state.autoConfirm?.let { confirm ->
-        AutoDownloadConfirmDialog(confirm, onConfirm = viewModel::confirmAutoDownload, onDismiss = viewModel::dismissAutoConfirm)
+        AutoDownloadConfirmDialog(
+            confirm,
+            onMode = viewModel::setAutoConfirmMode,
+            onRecover = viewModel::setAutoConfirmRecover,
+            onConfirm = viewModel::confirmAutoDownload,
+            onDismiss = viewModel::dismissAutoConfirm,
+        )
     }
 
     Scaffold(
@@ -462,14 +471,16 @@ fun DetailScreen(
     }
 
     if (confirmDeleteAll) {
-        AlertDialog(
-            onDismissRequest = { confirmDeleteAll = false },
-            title = { Text("¿Borrar las descargas?") },
-            text = { Text("Se borrarán los capítulos descargados de esta obra (y los que están en cola).") },
-            confirmButton = {
-                TextButton(onClick = { confirmDeleteAll = false; viewModel.deleteAllDownloads() }) { Text("Borrar") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("Cancelar") } },
+        val rows = state.downloads.values
+        val done = rows.filter { it.downloadState == com.mangamanhwa.app.data.download.DownloadState.DONE }
+        com.mangamanhwa.app.ui.downloads.DeleteWorkDownloadsDialog(
+            title = state.manga?.title ?: "esta obra",
+            downloaded = done.size,
+            queued = rows.size - done.size,
+            bytes = done.sumOf { it.bytes },
+            autoOn = state.autoDownload,
+            onConfirm = { disable -> confirmDeleteAll = false; viewModel.deleteAllDownloads(disable) },
+            onDismiss = { confirmDeleteAll = false },
         )
     }
 
@@ -740,39 +751,81 @@ internal fun AutoDownloadButton(on: Boolean, enabled: Boolean, onClick: () -> Un
 
 /** Antes de activar la descarga automática: la modalidad, la conexión y cuánto se pondría en cola. */
 @Composable
-internal fun AutoDownloadConfirmDialog(confirm: AutoConfirm, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun AutoDownloadConfirmDialog(
+    confirm: AutoConfirm,
+    onMode: (com.mangamanhwa.app.data.download.AutoDownloadMode) -> Unit = {},
+    onRecover: (Boolean) -> Unit = {},
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val small = MaterialTheme.typography.bodySmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Descarga automática") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Modalidad: ${confirm.mode.label}. ${confirm.mode.description}")
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag(AUTO_CONFIRM_TAG),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // Modalidad de esta obra (la general de Ajustes no cambia).
+                Text("Modalidad para esta obra", style = MaterialTheme.typography.labelLarge)
+                com.mangamanhwa.app.data.download.AutoDownloadMode.entries.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .selectable(selected = confirm.mode == m, role = androidx.compose.ui.semantics.Role.RadioButton) { onMode(m) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = confirm.mode == m, onClick = null)
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(m.label + if (m == confirm.generalMode) " (la general)" else "")
+                            Text(m.description, style = small, color = muted)
+                        }
+                    }
+                }
                 Text(
-                    when (confirm.count) {
-                        null -> "Los capítulos que toquen se pondrán en cola en cuanto se cargue la lista."
-                        0 -> "Ahora no hay capítulos que descargar; se descargarán los que se publiquen."
-                        1 -> "Se pondrá en cola 1 capítulo ahora, y después los que se publiquen."
-                        else -> "Se pondrán en cola ${confirm.count} capítulos ahora, y después los que se publiquen."
-                    },
-                    fontWeight = if ((confirm.count ?: 0) >= LARGE_AUTO_DOWNLOAD) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                    if (confirm.mode == confirm.generalMode) "Sigue la modalidad general de Ajustes."
+                    else "Solo para esta obra: la modalidad general («${confirm.generalMode.label}») y las demás obras no cambian.",
+                    style = small, color = muted,
                 )
+                if (confirm.excludedCount > 0) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(confirm.recover, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onRecover).testTag(AUTO_RECOVER_TAG),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = confirm.recover, onCheckedChange = null)
+                        Text("Permitir volver a descargar capítulos eliminados", Modifier.padding(start = 8.dp))
+                    }
+                    Text(
+                        if (confirm.recover) {
+                            "Borraste ${chaptersText(confirm.excludedCount)} de esta obra: se podrán volver a descargar según la modalidad."
+                        } else {
+                            "Borraste ${chaptersText(confirm.excludedCount)} de esta obra: no se volverán a bajar solos."
+                        },
+                        style = small, color = muted,
+                    )
+                }
+                HorizontalDivider()
+                val p = confirm.preview
+                if (p == null) {
+                    Text("Los capítulos que toquen se pondrán en cola en cuanto se cargue la lista.")
+                } else {
+                    AutoPreviewLines(p, confirm.mode)
+                }
                 Text(
                     if (confirm.wifiOnly) "Solo con Wi-Fi: sin Wi-Fi se pausa y sigue al volver."
                     else "También con datos móviles (puedes cambiarlo en Ajustes).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = small, color = muted,
                 )
                 if (!confirm.inLibrary) {
                     Text(
                         "No está en tu biblioteca: no recibirás avisos de esta obra, pero sus capítulos nuevos se descargarán en la revisión periódica o al abrir esta ficha.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = small, color = muted,
                     )
                 }
                 Text(
-                    "La modalidad y la conexión se cambian en Ajustes › Descargas automáticas.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "La modalidad general y la conexión se cambian en Ajustes › Descargas automáticas.",
+                    style = small, color = muted,
                 )
             }
         },
@@ -781,9 +834,37 @@ internal fun AutoDownloadConfirmDialog(confirm: AutoConfirm, onConfirm: () -> Un
     )
 }
 
+/** De dónde sale el número: cada capítulo cuenta en un solo apartado. */
+@Composable
+internal fun AutoPreviewLines(p: com.mangamanhwa.app.data.download.AutoDownloadPreview, mode: com.mangamanhwa.app.data.download.AutoDownloadMode) {
+    val small = MaterialTheme.typography.bodySmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text("Capítulos de la historia en la fuente: ${p.story}", style = small)
+    if (p.downloaded > 0) Text("· Ya descargados: ${p.downloaded}", style = small, color = muted)
+    if (p.queued > 0) Text("· Ya en la cola: ${p.queued}", style = small, color = muted)
+    if (p.read > 0) Text("· Ya leídos (no se descargan con «Capítulos pendientes»): ${p.read}", style = small, color = muted)
+    if (p.deleted > 0) Text("· Borrados por ti (no se vuelven a bajar): ${p.deleted}", style = small, color = muted)
+    if (p.incompatible > 0) Text("Además, ${p.incompatible} avisos, anuncios o capítulos de novela que nunca se descargan solos.", style = small, color = muted)
+    if (mode == com.mangamanhwa.app.data.download.AutoDownloadMode.WHOLE) {
+        Text("Con «Obra completa» también se descargan los ya leídos.", style = small, color = muted)
+    }
+    Text(
+        when (p.count) {
+            0 -> "Ahora no hay capítulos que descargar; se descargarán los que se publiquen."
+            1 -> "Se pondrá en cola 1 capítulo ahora, y después los que se publiquen."
+            else -> "Se pondrán en cola ${p.count} capítulos ahora, y después los que se publiquen."
+        } + if (p.recovered > 0) " (${p.recovered} de ellos los habías borrado)." else "",
+        fontWeight = if (p.count >= LARGE_AUTO_DOWNLOAD) androidx.compose.ui.text.font.FontWeight.Bold else null,
+    )
+}
+
+private fun chaptersText(n: Int) = if (n == 1) "1 capítulo" else "$n capítulos"
+
 /** A partir de cuántos capítulos se resalta que es una descarga grande. */
 internal const val LARGE_AUTO_DOWNLOAD = 20
 internal const val AUTO_DOWNLOAD_TAG = "chapters-auto-download"
+internal const val AUTO_CONFIRM_TAG = "auto-confirm"
+internal const val AUTO_RECOVER_TAG = "auto-recover"
 internal const val SORT_TAG = "chapters-sort"
 internal const val LOCATE_TAG = "chapters-locate"
 internal const val ENDED_UNMARKED_TAG = "ended-unmarked"

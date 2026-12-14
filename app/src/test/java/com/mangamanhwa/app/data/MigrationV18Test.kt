@@ -25,6 +25,10 @@ class MigrationV18Test {
         // Base de datos v18 de Room, devuelta a como era en la v17 (sin lo que añade la migración).
         Room.databaseBuilder(context, AppDatabase::class.java, name).build().apply {
             openHelper.writableDatabase.apply {
+                // auto_downloads como antes de la v21 (sin la modalidad de cada obra).
+                execSQL("DROP TABLE auto_downloads")
+                execSQL("CREATE TABLE IF NOT EXISTS `auto_downloads` (`workId` TEXT NOT NULL, `sourceId` TEXT, `enabledAt` INTEGER NOT NULL, PRIMARY KEY(`workId`))")
+                execSQL("INSERT INTO auto_downloads VALUES ('w:1', NULL, 7)")
                 execSQL("DROP TABLE work_tracking")
                 execSQL("DROP TABLE release_history")
                 execSQL("DROP TABLE publication_events")
@@ -45,10 +49,12 @@ class MigrationV18Test {
             close()
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21)
             .build()
         try {
-            assertEquals(20, db.openHelper.readableDatabase.version)
+            assertEquals(21, db.openHelper.readableDatabase.version)
+            // v21: la obra sigue con descarga automática y sigue la modalidad general.
+            assertNull(db.autoDownloadDao().get("w:1")!!.mode)
             val event = db.publicationEventDao().all().single()
             assertEquals("PENDING", event.state)
             assertNull(event.note)

@@ -36,6 +36,11 @@ data class AutoDownloadEntity(
     @PrimaryKey val workId: String,
     val sourceId: String? = null,
     val enabledAt: Long,
+    /**
+     * Modalidad elegida para esta obra al activarla ([AutoDownloadMode.name]); null = la general de
+     * Ajustes (cierre de M1.2 §6: cambiarla en una obra no cambia las demás).
+     */
+    val mode: String? = null,
 )
 
 /**
@@ -81,6 +86,14 @@ interface AutoDownloadDao {
 
     @Query("DELETE FROM download_exclusions WHERE chapterId IN (:ids)")
     suspend fun unexclude(ids: List<String>)
+
+    /** Capítulos borrados a mano de la obra [workId] (su identidad permanente). */
+    @Query("SELECT COUNT(*) FROM download_exclusions WHERE workId = :workId")
+    suspend fun excludedCount(workId: String): Int
+
+    /** Recuperar los capítulos borrados de la obra [workId] (solo esa obra): decisión explícita del usuario. */
+    @Query("DELETE FROM download_exclusions WHERE workId = :workId")
+    suspend fun unexcludeWork(workId: String): Int
 }
 
 /** Qué baja la descarga automática (solo dos modalidades: sin «solo nuevos» ni «próximos N»). */
@@ -98,6 +111,31 @@ enum class AutoDownloadMode(val label: String, val description: String) {
     companion object {
         fun from(raw: String?) = entries.firstOrNull { it.name == raw } ?: PENDING
     }
+}
+
+/**
+ * De dónde sale el número de capítulos que pondría en cola la descarga automática (cierre de M1.2 §6).
+ * Cada capítulo de la historia cuenta en un único apartado, el primero que le corresponda en este orden:
+ * descargado, en la cola, leído (solo con «Capítulos pendientes»), borrado por el usuario (si no se
+ * recuperan) y, si no, se pone en cola.
+ */
+data class AutoDownloadPreview(
+    /** Capítulos de la historia en la fuente (sin repetidos de otros grupos). */
+    val story: Int,
+    /** Avisos, anuncios, reseñas, publicidad y capítulos de novela: nunca se descargan solos. */
+    val incompatible: Int,
+    val downloaded: Int,
+    val queued: Int,
+    /** Ya terminados: no se descargan con «Capítulos pendientes». */
+    val read: Int,
+    /** Borrados por el usuario que siguen excluidos. */
+    val deleted: Int,
+    /** De los que se ponen en cola, cuántos se habían borrado (se recuperan). */
+    val recovered: Int,
+    /** Lo que se pondrá en cola, en orden de lectura. */
+    val toQueue: List<Chapter>,
+) {
+    val count: Int get() = toQueue.size
 }
 
 /** Qué capítulos tocan, sin Android (para las pruebas). */
@@ -120,9 +158,26 @@ object AutoDownloadPlan {
         completedNumbers: Set<Double> = emptySet(),
         present: List<Chapter> = emptyList(),
         excluded: Set<String> = emptySet(),
-    ): List<Chapter> {
-        val story = ChapterClassifier.classify(chapters)
-            .filter { !it.kind.excluded && it.kind != ChapterKind.DUPLICATE }
+    ): List<Chapter> = breakdown(chapters, mode, completedIds, completedNumbers, present, excluded = excluded).toQueue
+
+    /**
+     * Lo mismo que [select], con el desglose para la vista previa. [presentDone]: de [present], los ya
+     * descargados (el resto está en la cola). [recoverExcluded]: el usuario recupera los borrados (no
+     * cuentan como excluidos). La vista previa y la activación usan esta misma función.
+     */
+    fun breakdown(
+        chapters: List<Chapter>,
+        mode: AutoDownloadMode,
+        completedIds: Set<String> = emptySet(),
+        completedNumbers: Set<Double> = emptySet(),
+        present: List<Chapter> = emptyList(),
+        presentDone: Set<String> = emptySet(),
+        excluded: Set<String> = emptySet(),
+        recoverExcluded: Boolean = false,
+    ): AutoDownloadPreview {
+        val classified = ChapterClassifier.classify(chapters)
+        val incompatible = classified.count { it.kind.excluded }
+        val story = classified.filter { !it.kind.excluded && it.kind != ChapterKind.DUPLICATE }
         // El grupo que más capítulos tiene manda cuando dos traducen el mismo número.
         val groupWeight = chapters.groupingBy { it.groups.sorted().joinToString(",") }.eachCount()
         val unique = story
@@ -130,15 +185,41 @@ object AutoDownloadPlan {
             .values
             .map { same -> same.maxBy { groupWeight[it.chapter.groups.sorted().joinToString(",")] ?: 0 } }
         val presentIds = present.mapTo(HashSet()) { it.id }
-        val presentKeys = ChapterClassifier.classify(present).mapNotNullTo(HashSet()) { keyOf(it.chapter, it.kind) }
-        return unique.filter { (c, kind) ->
+        val presentClassified = ChapterClassifier.classify(present)
+        val doneKeys = presentClassified.filter { it.chapter.id in presentDone }.mapNotNullTo(HashSet()) { keyOf(it.chapter, it.kind) }
+        val presentKeys = presentClassified.mapNotNullTo(HashSet()) { keyOf(it.chapter, it.kind) }
+        var downloaded = 0
+        var queued = 0
+        var read = 0
+        var deleted = 0
+        var recovered = 0
+        val toQueue = ArrayList<Chapter>()
+        for ((c, kind) in unique) {
             val key = keyOf(c, kind)
-            c.id !in presentIds && c.id !in excluded && (key == null || key !in presentKeys) &&
-                (
-                    mode == AutoDownloadMode.WHOLE ||
-                        (c.id !in completedIds && (kind == ChapterKind.SPLIT || c.numberValue == null || c.numberValue !in completedNumbers))
-                    )
-        }.map { it.chapter }.sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending).asReversed()
+            val isDone = c.id in presentDone || (c.id !in presentIds && key != null && key in doneKeys)
+            val isPresent = c.id in presentIds || (key != null && key in presentKeys)
+            val isRead = c.id in completedIds || (kind != ChapterKind.SPLIT && c.numberValue != null && c.numberValue in completedNumbers)
+            when {
+                isDone -> downloaded++
+                isPresent -> queued++
+                mode == AutoDownloadMode.PENDING && isRead -> read++
+                c.id in excluded && !recoverExcluded -> deleted++
+                else -> {
+                    if (c.id in excluded) recovered++
+                    toQueue += c
+                }
+            }
+        }
+        return AutoDownloadPreview(
+            story = unique.size,
+            incompatible = incompatible,
+            downloaded = downloaded,
+            queued = queued,
+            read = read,
+            deleted = deleted,
+            recovered = recovered,
+            toQueue = toQueue.sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending).asReversed(),
+        )
     }
 
     /** Qué capítulo de la historia es (número y, si es una parte, cuál): null si no tiene número. */
@@ -167,7 +248,12 @@ class AutoDownloads(
     private val isOnline: () -> Boolean = { true },
 ) {
     private val dao get() = db.autoDownloadDao()
-    private val lock = Mutex()
+
+    /**
+     * El mismo cerrojo que las colas y los borrados de [DownloadManager] (cierre de M1.2 §8): mientras se
+     * borra, nadie vuelve a poner en cola lo borrado. Nunca se tiene mientras se pide algo a la red.
+     */
+    private val lock: Mutex get() = downloads.ops
 
     fun observe(workId: String): Flow<AutoDownloadEntity?> = dao.observe(workId)
 
@@ -179,15 +265,50 @@ class AutoDownloads(
     private suspend fun sourceOf(workId: String): String? =
         db.libraryDao().get(workId)?.sourceId ?: dao.get(workId)?.sourceId
 
-    /**
-     * Cuántos capítulos se pondrían en cola si se activa ahora (para confirmar antes de una descarga
-     * grande), con la lista que ya tiene la ficha.
-     */
-    suspend fun preview(workId: String, chapters: List<Chapter>): Int = plan(workId, chapters).size
+    /** La modalidad general (Ajustes). */
+    suspend fun generalMode(): AutoDownloadMode = settings.current().autoDownloadMode
 
-    /** Activa la descarga automática de [workId] y pone en cola lo que toque según la modalidad. */
-    suspend fun enable(workId: String, sourceId: String?, chapters: List<Chapter>? = null): Int {
-        dao.upsert(listOf(AutoDownloadEntity(workId, sourceId.takeIf { db.libraryDao().get(workId) == null }, System.currentTimeMillis())))
+    /** La modalidad que se aplica a [workId]: la elegida para ella o, si no, la general. */
+    suspend fun modeOf(workId: String): AutoDownloadMode =
+        dao.get(workId)?.mode?.let { AutoDownloadMode.from(it) } ?: generalMode()
+
+    /** Capítulos de [workId] que el usuario borró a mano y siguen sin volver a bajarse solos. */
+    suspend fun excludedCount(workId: String): Int = dao.excludedCount(workId)
+
+    /**
+     * Cuántos capítulos se pondrían en cola si se activa ahora y de dónde sale el número, con la lista
+     * que ya tiene la ficha. Es el mismo cálculo que hace [enable] con las mismas opciones.
+     */
+    suspend fun preview(
+        workId: String,
+        chapters: List<Chapter>,
+        mode: AutoDownloadMode? = null,
+        recoverDeleted: Boolean = false,
+    ): AutoDownloadPreview = plan(workId, chapters, mode ?: modeOf(workId), recoverDeleted)
+
+    /** Las cuatro vistas previas (las dos modalidades, recuperando o no lo borrado), con una sola lectura. */
+    suspend fun previews(workId: String, chapters: List<Chapter>): Map<Pair<AutoDownloadMode, Boolean>, AutoDownloadPreview> {
+        val inputs = inputs(workId)
+        return AutoDownloadMode.entries.flatMap { m -> listOf(false, true).map { r -> (m to r) to inputs.plan(chapters, m, r) } }.toMap()
+    }
+
+    /**
+     * Activa la descarga automática de [workId] y pone en cola lo que toque. [mode]: la modalidad elegida
+     * para esta obra (null o la general = sigue a la general). [recoverDeleted]: el usuario pidió volver a
+     * descargar los capítulos que había borrado de esta obra (solo esta obra; nunca sin pedirlo).
+     */
+    suspend fun enable(
+        workId: String,
+        sourceId: String?,
+        chapters: List<Chapter>? = null,
+        mode: AutoDownloadMode? = null,
+        recoverDeleted: Boolean = false,
+    ): Int {
+        val own = mode?.takeIf { it != generalMode() }?.name
+        lock.withLock {
+            dao.upsert(listOf(AutoDownloadEntity(workId, sourceId.takeIf { db.libraryDao().get(workId) == null }, System.currentTimeMillis(), own)))
+            if (recoverDeleted) dao.unexcludeWork(workId)
+        }
         val queued = reconcile(workId, chapters)
         // Sin conexión ahora: se reconcilia cuando la haya.
         if (chapters == null && !isOnline()) scheduleResumeFor(context, db, settings.current().autoDownloadWifiOnly)
@@ -198,53 +319,82 @@ class AutoDownloads(
      * Desactiva la de [workId]: se quitan sus descargas automáticas que aún no han terminado (la que
      * está en marcha se detiene y no deja nada a medias). Lo ya descargado y lo manual no se toca.
      */
-    suspend fun disable(workId: String) = lock.withLock {
+    suspend fun disable(workId: String) = lock.withLock { disableLocked(workId) }
+
+    /** [disable] con el cerrojo ya tomado (también desde los borrados de [DownloadManager]). */
+    internal suspend fun disableLocked(workId: String) {
         dao.delete(workId)
         val unfinished = db.downloadDao().forManga(workId).filter { it.auto && it.downloadState != DownloadState.DONE }
-        downloads.delete(unfinished.map { it.chapterId }, byUser = false)
+        downloads.deleteLocked(unfinished.map { it.chapterId }, byUser = false)
     }
 
     /**
      * Pone en cola lo que falte de [workId] según la modalidad ([chapters]: la lista ya conocida de su
      * fuente activa, para no repetir la petición; null = se pide). Lo que quedó de otra fuente (el
      * usuario cambió de fuente) y no ha empezado se quita: nunca se mezclan traducciones.
+     *
+     * La lista se pide sin el cerrojo; después, con él, se vuelve a comprobar que la obra sigue activada
+     * y con la misma fuente, y se decide y pone en cola de una vez (un borrado no se cuela en medio).
      */
-    suspend fun reconcile(workId: String, chapters: List<Chapter>? = null): Int = lock.withLock {
+    suspend fun reconcile(workId: String, chapters: List<Chapter>? = null): Int {
         if (dao.get(workId) == null) return 0
         if (settings.current().autoDownloadsAwaitConfirm) return 0
         val source = sourceOf(workId) ?: return 0
-        val stale = db.downloadDao().forManga(workId).filter {
-            it.auto && it.sourceId != null && it.sourceId != source && it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.RUNNING
-        }
-        if (stale.isNotEmpty()) downloads.delete(stale.map { it.chapterId }, byUser = false)
         val list = chapters ?: run {
             if (!isOnline()) return 0
             runCatching { chaptersOf(source) }.getOrNull() ?: return 0
         }
         // Solo capítulos de esa fuente (una lista de otra fuente no sirve).
         val own = list.filter { it.mangaId == source }
-        val selected = plan(workId, own)
-        if (selected.isEmpty()) return 0
-        val manga = mangaOf(workId, source) ?: return 0
-        downloads.enqueue(manga, selected, auto = true)
-        selected.size
+        // Los datos de la obra (con la fuente, una petición si no está en la biblioteca) solo si hay algo que
+        // poner en cola; se piden sin el cerrojo.
+        val manga = if (plan(workId, own, modeOf(workId), recoverDeleted = false).toQueue.isEmpty()) null else mangaOf(workId, source)
+        return lock.withLock {
+            if (dao.get(workId) == null || settings.current().autoDownloadsAwaitConfirm || sourceOf(workId) != source) return@withLock 0
+            val stale = db.downloadDao().forManga(workId).filter {
+                it.auto && it.sourceId != null && it.sourceId != source && it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.RUNNING
+            }
+            if (stale.isNotEmpty()) downloads.deleteLocked(stale.map { it.chapterId }, byUser = false)
+            val selected = plan(workId, own, modeOf(workId), recoverDeleted = false).toQueue
+            if (selected.isEmpty() || manga == null) return@withLock 0
+            downloads.enqueueLocked(manga, selected, auto = true)
+            selected.size
+        }
     }
 
-    private suspend fun plan(workId: String, chapters: List<Chapter>): List<Chapter> {
-        val mode = settings.current().autoDownloadMode
+    /** Lo que se mira de la base de datos para decidir (una sola lectura por obra). */
+    private class Inputs(
+        val completedIds: Set<String>,
+        val completedNumbers: Set<Double>,
+        val present: List<DownloadEntity>,
+        val excluded: Set<String>,
+    ) {
+        fun plan(chapters: List<Chapter>, mode: AutoDownloadMode, recover: Boolean) = AutoDownloadPlan.breakdown(
+            chapters = chapters,
+            mode = mode,
+            completedIds = completedIds,
+            completedNumbers = completedNumbers,
+            present = present.map { it.toChapter() },
+            presentDone = present.filter { it.downloadState == DownloadState.DONE }.mapTo(HashSet()) { it.chapterId },
+            excluded = excluded,
+            recoverExcluded = recover,
+        )
+    }
+
+    private suspend fun inputs(workId: String): Inputs {
         val completed = db.progressDao().completedFor(workId)
         // Lo que falló por un error de la fuente no se reintenta solo en cada revisión (reintentos
         // acotados): se queda en Descargas con «Reintentar fallidas». Sin conexión no falla: se pausa.
-        val present = db.downloadDao().forManga(workId)
-        return AutoDownloadPlan.select(
-            chapters = chapters,
-            mode = mode,
+        return Inputs(
             completedIds = completed.mapTo(HashSet()) { it.chapterId },
             completedNumbers = completed.mapNotNullTo(HashSet()) { it.chapterNumber?.toDoubleOrNull() },
-            present = present.map { it.toChapter() },
+            present = db.downloadDao().forManga(workId),
             excluded = dao.excluded(workId).toSet(),
         )
     }
+
+    private suspend fun plan(workId: String, chapters: List<Chapter>, mode: AutoDownloadMode, recoverDeleted: Boolean): AutoDownloadPreview =
+        inputs(workId).plan(chapters, mode, recoverDeleted)
 
     /** Todas las obras con descarga automática (al abrir la app y en la revisión periódica). */
     suspend fun reconcileAll(): Int {
@@ -254,13 +404,14 @@ class AutoDownloads(
     }
 
     /**
-     * Cambió la modalidad general: con «Capítulos pendientes» se quitan de la cola las automáticas que
-     * aún no han empezado de capítulos ya terminados; después se pone en cola lo que falte.
+     * Cambió la modalidad general: en las obras que siguen la general (no las que tienen la suya), con
+     * «Capítulos pendientes» se quitan de la cola las automáticas que aún no han empezado de capítulos ya
+     * terminados; después se pone en cola lo que falte.
      */
     suspend fun modeChanged(): Int {
         if (settings.current().autoDownloadMode == AutoDownloadMode.PENDING) {
             lock.withLock {
-                dao.all().forEach { work ->
+                dao.all().filter { it.mode == null }.forEach { work ->
                     val completed = db.progressDao().completedFor(work.workId)
                     val ids = completed.mapTo(HashSet()) { it.chapterId }
                     val numbers = completed.mapNotNullTo(HashSet()) { it.chapterNumber?.toDoubleOrNull() }
@@ -268,7 +419,7 @@ class AutoDownloads(
                         it.auto && it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.RUNNING &&
                             (it.chapterId in ids || it.chapterNumber?.toDoubleOrNull()?.let { n -> n in numbers } == true)
                     }
-                    if (done.isNotEmpty()) downloads.delete(done.map { it.chapterId }, byUser = false)
+                    if (done.isNotEmpty()) downloads.deleteLocked(done.map { it.chapterId }, byUser = false)
                 }
             }
         }
@@ -309,7 +460,7 @@ class AutoDownloads(
     }
 
     /** Tras restaurar, se deja todo desactivado hasta que el usuario confirme (sin avalancha de descargas). */
-    suspend fun declineRestored() {
+    suspend fun declineRestored() = lock.withLock {
         dao.all().forEach { dao.delete(it.workId) }
         settings.setAutoDownloadsAwaitConfirm(false)
     }

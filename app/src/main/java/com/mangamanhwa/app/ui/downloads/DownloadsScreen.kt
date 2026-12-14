@@ -156,12 +156,22 @@ class DownloadsViewModel(
         viewModelScope.launch { settings?.setDownloadsLayout(layout) }
     }
 
+    /** Obras con descarga automática activada (para ofrecer desactivarla al borrar). */
+    val autoWorks: StateFlow<Set<String>> = (auto?.observeAll()?.map { list -> list.mapTo(HashSet()) { it.workId } as Set<String> }
+        ?: kotlinx.coroutines.flow.flowOf(emptySet()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     fun delete(ids: List<String>) {
         viewModelScope.launch { manager.delete(ids) }
     }
 
-    fun deleteAll() {
-        viewModelScope.launch { manager.deleteAll() }
+    /** Borrar las descargas de una obra; [disableAuto]: desactivar también su descarga automática. */
+    fun deleteWork(work: DownloadedWork, disableAuto: Boolean) {
+        viewModelScope.launch { manager.deleteWork(work.mangaId, work.chapters.map { it.chapterId }, disableAuto) }
+    }
+
+    fun deleteAll(disableAuto: Boolean) {
+        viewModelScope.launch { manager.deleteAll(disableAuto) }
     }
 
     fun retryFailed() {
@@ -359,23 +369,29 @@ fun DownloadsContent(
         )
     }
     if (confirmAll) {
-        AlertDialog(
-            onDismissRequest = { confirmAll = false },
-            title = { Text("¿Borrar todas las descargas?") },
-            text = { Text("Se liberarán ${formatSize(state.totalBytes)}. Las obras, tu progreso y el historial se conservan.") },
-            confirmButton = { TextButton(onClick = { confirmAll = false; viewModel.deleteAll() }) { Text("Borrar todo") } },
-            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancelar") } },
+        val autoWorks by viewModel.autoWorks.collectAsStateWithLifecycle()
+        val affected = (state.works.map { it.mangaId } + state.queue.map { it.mangaId }).toSet()
+        DeleteAllDownloadsDialog(
+            downloaded = state.totalChapters,
+            queued = state.queue.size,
+            works = affected.size,
+            bytes = state.totalBytes,
+            autoWorks = affected.count { it in autoWorks },
+            onConfirm = { disable -> confirmAll = false; viewModel.deleteAll(disable) },
+            onDismiss = { confirmAll = false },
         )
     }
     confirmWork?.let { work ->
-        AlertDialog(
-            onDismissRequest = { confirmWork = null },
-            title = { Text("¿Borrar las descargas de ${work.title}?") },
-            text = { Text("Se liberarán ${formatSize(work.bytes)}. La obra, tu progreso y el historial se conservan.") },
-            confirmButton = {
-                TextButton(onClick = { confirmWork = null; viewModel.delete(work.chapters.map { it.chapterId }) }) { Text("Borrar") }
-            },
-            dismissButton = { TextButton(onClick = { confirmWork = null }) { Text("Cancelar") } },
+        val autoWorks by viewModel.autoWorks.collectAsStateWithLifecycle()
+        DeleteWorkDownloadsDialog(
+            title = work.title,
+            downloaded = work.chapters.size,
+            queued = 0,
+            bytes = work.bytes,
+            autoOn = work.mangaId in autoWorks,
+            onConfirm = { disable -> confirmWork = null; viewModel.deleteWork(work, disable) },
+            onDismiss = { confirmWork = null },
+            autoQueued = state.queue.count { it.mangaId == work.mangaId && it.auto },
         )
     }
 }

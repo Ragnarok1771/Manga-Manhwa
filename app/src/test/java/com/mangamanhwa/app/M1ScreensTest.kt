@@ -94,15 +94,23 @@ class M1ScreensTest {
         var confirmed = false
         rule.setContent {
             MaterialTheme {
+                val preview = com.mangamanhwa.app.data.download.AutoDownloadPreview(
+                    story = 50, incompatible = 0, downloaded = 3, queued = 0, read = 10, deleted = 0, recovered = 0,
+                    toQueue = List(37) { i -> com.mangamanhwa.app.data.Chapter(id = "c$i", mangaId = "m", number = "${i + 14}", volume = null, title = null, language = "es", groups = emptyList(), pages = 10, publishedAt = null) },
+                )
                 AutoDownloadConfirmDialog(
-                    AutoConfirm(count = 37, mode = AutoDownloadMode.PENDING, wifiOnly = true, inLibrary = true, title = "Obra de prueba"),
+                    AutoConfirm(
+                        previews = mapOf((AutoDownloadMode.PENDING to false) to preview, (AutoDownloadMode.PENDING to true) to preview),
+                        generalMode = AutoDownloadMode.PENDING, mode = AutoDownloadMode.PENDING, excludedCount = 0, recover = true,
+                        wifiOnly = true, inLibrary = true, title = "Obra de prueba",
+                    ),
                     onConfirm = { confirmed = true },
                     onDismiss = {},
                 )
             }
         }
         rule.onNodeWithText("Se pondrán en cola 37 capítulos", substring = true).assertExists()
-        rule.onNodeWithText("Modalidad: Capítulos pendientes", substring = true).assertExists()
+        rule.onNodeWithText("Capítulos pendientes (la general)", substring = true).assertExists()
         shot("m1-2-confirmacion-al-activar")
         rule.onNodeWithText("Activar").performClick()
         assertEquals(true, confirmed)

@@ -36,6 +36,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okio.Buffer
@@ -202,6 +203,12 @@ interface DownloadDao {
     suspend fun resume(state: String): Int
 }
 
+/** Lo que hizo un borrado: capítulos descargados quitados, espacio liberado y suscripciones desactivadas. */
+data class DeleteResult(val chapters: Int, val bytes: Long, val disabledAuto: Int)
+
+/** Lo que borraría «Borrar todas las descargas» (para confirmarlo). */
+data class DeleteAllSummary(val downloaded: Int, val queued: Int, val works: Int, val bytes: Long, val autoWorks: Int)
+
 /**
  * Descargas de capítulos para leer sin conexión. Se guardan en la carpeta privada de la app
  * (nadie más las ve y se borran al desinstalarla), un archivo comprimido por capítulo.
@@ -218,6 +225,13 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     /** El lote en curso y la pausa del usuario (M1.2: aviso de progreso y acciones). */
     val batch = DownloadBatch(context)
 
+    /**
+     * Cerrojo de las operaciones sobre la cola, las exclusiones y las suscripciones automáticas (cierre de
+     * M1.2 §8): poner en cola, borrar y reconciliar no se mezclan. Solo dura lo que tardan la base de datos
+     * y los archivos: nunca se tiene mientras se pide algo a la red.
+     */
+    internal val ops = kotlinx.coroutines.sync.Mutex()
+
     /** Páginas que se están reintentando ahora (para mostrar «Reintentando»). */
     private val retryingNow = java.util.concurrent.atomic.AtomicInteger()
     val retrying: Boolean get() = retryingNow.get() > 0
@@ -226,10 +240,14 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     private suspend fun batchActive(): Boolean {
         val members = batch.members()
         if (members.isEmpty()) return false
-        return dao.get(members.toList()).any { it.downloadState in DownloadBatch.ACTIVE }
+        return rowsFor(members).any { it.downloadState in DownloadBatch.ACTIVE }
     }
 
     fun observeAll(): Flow<List<DownloadEntity>> = dao.observeAll()
+
+    /** Las filas de [ids], por tandas (SQLite limita cuántos valores caben en una consulta). */
+    private suspend fun rowsFor(ids: Collection<String>): List<DownloadEntity> =
+        if (ids.size <= DELETE_CHUNK) dao.get(ids.toList()) else ids.toList().chunked(DELETE_CHUNK).flatMap { dao.get(it) }
 
     /** Descargas de la obra [id] (identidad o referencia), de cualquiera de sus fuentes. */
     fun observeManga(id: String): Flow<List<DownloadEntity>> = works.observeWorkId(id).flatMapLatest { workId ->
@@ -242,9 +260,15 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
      */
     suspend fun enqueue(manga: Manga, chapters: List<Chapter>, auto: Boolean = false) {
         if (chapters.isEmpty()) return
+        ops.withLock { enqueueLocked(manga, chapters, auto) }
+    }
+
+    /** [enqueue] con [ops] ya tomado. */
+    internal suspend fun enqueueLocked(manga: Manga, chapters: List<Chapter>, auto: Boolean = false) {
+        if (chapters.isEmpty()) return
         val workId = works.ensure(manga.id, manga.title, manga.coverUrl, manga.originalLanguage)
-        if (!auto) db.autoDownloadDao().unexclude(chapters.map { it.id })
-        val existing = dao.get(chapters.map { it.id }).associateBy { it.chapterId }
+        if (!auto) chapters.map { it.id }.chunked(DELETE_CHUNK).forEach { db.autoDownloadDao().unexclude(it) }
+        val existing = rowsFor(chapters.map { it.id }).associateBy { it.chapterId }
         val now = System.currentTimeMillis()
         // Se descargan en orden de lectura (del primero al último).
         val ordered = chapters.sortedWith(Chapters.descending).asReversed()
@@ -308,10 +332,12 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
      * lo cancelado no lo vuelve a bajar la descarga automática hasta que se pida otra vez.
      */
     suspend fun cancelBatch(): Int {
-        val ids = dao.get(batch.members().toList()).filter { it.downloadState != DownloadState.DONE }.map { it.chapterId }
-        delete(ids, byUser = true)
-        if (dao.all().none { it.downloadState == DownloadState.PAUSED_USER }) batch.setPaused(false)
-        return ids.size
+        return ops.withLock {
+            val ids = rowsFor(batch.members()).filter { it.downloadState != DownloadState.DONE }.map { it.chapterId }
+            deleteLocked(ids, byUser = true)
+            if (dao.all().none { it.downloadState == DownloadState.PAUSED_USER }) batch.setPaused(false)
+            ids.size
+        }
     }
 
     /**
@@ -321,6 +347,37 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
      */
     suspend fun delete(chapterIds: List<String>, byUser: Boolean = true) {
         if (chapterIds.isEmpty()) return
+        ops.withLock { deleteLocked(chapterIds, byUser) }
+    }
+
+    /**
+     * Borrar todo lo de una obra (cierre de M1.2 §4): [chapterIds] son sus capítulos descargados o en cola
+     * que se borran. Quedan excluidos de la descarga automática (no se vuelven a bajar solos). Con
+     * [disableAuto], además se desactiva su descarga automática y se quitan sus automáticas pendientes.
+     * El progreso, el historial, la Biblioteca y lo demás de la obra no se tocan.
+     */
+    suspend fun deleteWork(workId: String, chapterIds: List<String>, disableAuto: Boolean): DeleteResult = ops.withLock {
+        val rows = dao.get(chapterIds)
+        val wasAuto = db.autoDownloadDao().get(workId) != null
+        // Primero, con la suscripción aún activa: todo lo borrado queda excluido (si un día se vuelve a
+        // activar, el usuario elige si lo recupera).
+        deleteLocked(chapterIds, byUser = true)
+        if (disableAuto && wasAuto) {
+            db.autoDownloadDao().delete(workId)
+            val unfinished = dao.forManga(workId).filter { it.auto && it.downloadState != DownloadState.DONE }
+            deleteLocked(unfinished.map { it.chapterId }, byUser = false)
+        }
+        DeleteResult(rows.size, rows.sumOf { it.bytes }, if (disableAuto && wasAuto) 1 else 0)
+    }
+
+    /** [delete] con [ops] ya tomado. */
+    internal suspend fun deleteLocked(chapterIds: List<String>, byUser: Boolean = true) {
+        if (chapterIds.isEmpty()) return
+        // Por tandas: SQLite limita cuántos valores caben en una consulta (999 en Android 8-11).
+        if (chapterIds.size > DELETE_CHUNK) {
+            chapterIds.distinct().chunked(DELETE_CHUNK).forEach { deleteLocked(it, byUser) }
+            return
+        }
         val rows = dao.get(chapterIds)
         // La descarga en curso lo ve enseguida, sin preguntar a la base de datos en cada página.
         cancelled.addAll(chapterIds)
@@ -392,11 +449,36 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     /** Capítulos quitados mientras se descargaban (la descarga en curso para enseguida). */
     private val cancelled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    suspend fun deleteAll() {
-        val ids = dao.all().map { it.chapterId }
-        cancelled.addAll(ids)
-        dao.delete(ids)
-        withContext(Dispatchers.IO) { root.deleteRecursively() }
+    /**
+     * Qué toca borrar todas las descargas (para la confirmación): capítulos, obras, espacio y obras con
+     * descarga automática que tienen algo descargado o en cola (las demás no cambian).
+     */
+    suspend fun deleteAllSummary(): DeleteAllSummary {
+        val rows = dao.all()
+        val works = rows.mapTo(HashSet()) { it.mangaId }
+        val auto = db.autoDownloadDao().all().count { it.workId in works }
+        val done = rows.filter { it.downloadState == DownloadState.DONE }
+        return DeleteAllSummary(done.size, rows.size - done.size, works.size, done.sumOf { it.bytes }, auto)
+    }
+
+    /**
+     * Borrar todas las descargas de Shiori (cierre de M1.2 §7): la misma política que al borrar una obra.
+     * Lo borrado queda excluido de la descarga automática; con [disableAuto] se desactiva además la de las
+     * obras que tenían algo descargado o en cola (las demás obras con descarga automática no cambian).
+     * No toca el progreso, el historial, la Biblioteca, las preferencias ni la caché temporal de imágenes.
+     */
+    suspend fun deleteAll(disableAuto: Boolean = true): DeleteResult = ops.withLock {
+        val rows = dao.all()
+        val works = rows.mapTo(HashSet()) { it.mangaId }
+        val autoWorks = db.autoDownloadDao().all().map { it.workId }.filter { it in works }
+        deleteLocked(rows.map { it.chapterId }, byUser = true)
+        if (disableAuto) autoWorks.forEach { db.autoDownloadDao().delete(it) }
+        // Lo que pudiera quedar en la carpeta sin fila (p. ej. de una versión anterior): fuera también.
+        withContext(Dispatchers.IO) { root.listFiles()?.forEach { it.deleteRecursively() } }
+        // No queda nada: ni pausa pendiente ni un resumen de capítulos que ya no existen.
+        batch.setPaused(false)
+        runCatching { androidx.core.app.NotificationManagerCompat.from(context).cancel(DownloadNotifier.SUMMARY_ID) }
+        DeleteResult(rows.count { it.downloadState == DownloadState.DONE }, rows.sumOf { it.bytes }, if (disableAuto) autoWorks.size else 0)
     }
 
     /** Filas de la obra [id]: de una fuente si es una referencia, de todas si es una identidad de Shiori. */
@@ -622,6 +704,11 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         }
         target.delete()
         if (!partial.renameTo(target)) throw IOException("No se pudo guardar el capítulo.")
+        // Se borró justo mientras se guardaba: no queda un archivo sin fila (el borrado ya pasó por aquí).
+        if (row.chapterId in cancelled || dao.get(row.chapterId) == null) {
+            target.delete()
+            return false
+        }
         dao.setDone(row.chapterId, target.length())
         return true
     }
@@ -713,6 +800,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         const val PROGRESS_EVERY_MS = 750L
         const val SPACE_CHECK_BYTES = 8L * 1024 * 1024
         const val LIST_AHEAD_MAX_AGE_MS = 5 * 60_000L
+        /** Capítulos por tanda al borrar (límite de valores de SQLite en Android 8-11). */
+        const val DELETE_CHUNK = 400
 
         fun hash(text: String): String =
             MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
