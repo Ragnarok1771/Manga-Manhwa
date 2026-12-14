@@ -203,6 +203,14 @@ se carga en segundo plano y, al aparecer, desplazaba lo de debajo. Esto sí afec
 un tema podía moverse justo al tocarlo. Ahora el hueco de la captura se reserva desde el principio, y la
 prueba espera a que la captura esté cargada.
 
+En la primera compilación de publicación, la prueba del lector `slowPersistenceAndImmediateCloseLoseNothing`
+se quedó colgada hasta el límite de 30 minutos. Antes había pasado en la rama y en local, y no se
+reprodujo al repetirla 60 veces seguidas. La causa más probable está en las pruebas: al terminar cada
+una se cerraba la base de datos mientras quedaban guardados lentos (retraso artificial de 400 ms)
+encolados. En la app la base de datos no se cierra nunca, así que ese choque no puede darse. Ahora las
+pruebas del lector esperan a que acaben todos los guardados antes de cerrarla. **Como no se reprodujo,
+esta causa no está demostrada**; si vuelve a pasar, la integración continua lo mostrará.
+
 ## 10. Comprobaciones para el teléfono
 
 1. **Calendario.** Una obra que se publica en domingo debe salir en domingo y no en sábado. Una de jueves

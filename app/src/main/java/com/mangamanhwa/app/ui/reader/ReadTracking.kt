@@ -165,6 +165,7 @@ class ProgressWriter(scope: CoroutineScope) {
                 } catch (e: Exception) {
                     lastError = "$label: ${e.javaClass.simpleName}"
                 } finally {
+                    inFlight.decrementAndGet()
                     if (waiting.decrementAndGet() == 0) idle.value = true
                 }
             }
@@ -174,7 +175,11 @@ class ProgressWriter(scope: CoroutineScope) {
     fun submit(label: String, write: suspend () -> Unit) {
         idle.value = false
         waiting.incrementAndGet()
-        if (queue.trySend(label to write).isFailure && waiting.decrementAndGet() == 0) idle.value = true
+        inFlight.incrementAndGet()
+        if (queue.trySend(label to write).isFailure) {
+            inFlight.decrementAndGet()
+            if (waiting.decrementAndGet() == 0) idle.value = true
+        }
     }
 
     /** Espera a que se haya escrito todo lo encolado (como mucho [timeoutMs]). */
@@ -190,5 +195,8 @@ class ProgressWriter(scope: CoroutineScope) {
     companion object {
         /** Solo pruebas: retraso artificial de cada escritura (persistencia lenta). */
         @Volatile internal var testDelayMs = 0L
+
+        /** Escrituras pendientes de todos los lectores (las pruebas esperan a que acaben antes de cerrar la base de datos). */
+        internal val inFlight = AtomicInteger()
     }
 }

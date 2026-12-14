@@ -92,6 +92,14 @@ class ReaderProgressTest {
 
     @After fun tearDown() {
         opened.forEach { it.viewModelStore() }
+        // Antes de cerrar la base de datos, que acaben los guardados encolados (también los de un lector
+        // ya cerrado): cerrarla con una escritura lenta a medias podía dejar la prueba colgada.
+        val until = System.currentTimeMillis() + 15_000
+        while (ProgressWriter.inFlight.get() > 0 && System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        ProgressWriter.testDelayMs = 0
         db.close()
     }
 

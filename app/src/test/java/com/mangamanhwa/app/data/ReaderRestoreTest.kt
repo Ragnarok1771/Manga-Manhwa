@@ -85,6 +85,12 @@ class ReaderRestoreTest {
 
     @After fun tearDown() {
         opened.forEach { it.viewModelStore() }
+        // Que acaben los guardados encolados antes de cerrar la base de datos (ver ReaderProgressTest).
+        val until = System.currentTimeMillis() + 15_000
+        while (com.mangamanhwa.app.ui.reader.ProgressWriter.inFlight.get() > 0 && System.currentTimeMillis() < until) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
         db.close()
     }
 
