@@ -120,6 +120,8 @@ object DownloadNotifier {
             .setSubText(p.percentText)
             .setStyle(
                 NotificationCompat.InboxStyle().also { style ->
+                    // Una obra: su título arriba (desplegado, Android no muestra el texto corto).
+                    if (p.works.size == 1) style.addLine(p.workLine)
                     style.addLine(p.countLine)
                     p.currentLine?.let(style::addLine)
                     // Varias obras: cada una en una línea (las primeras), sin repetir avisos.
@@ -160,9 +162,10 @@ object DownloadNotifier {
             .setContentText(p.summaryLine)
             .setStyle(
                 NotificationCompat.InboxStyle().also { style ->
+                    if (p.works.size == 1) style.addLine(p.workLine)
                     style.addLine(p.summaryLine)
                     if (p.works.size > 1) p.works.take(6).forEach { style.addLine("${it.title}: ${it.done} de ${it.total}") }
-                    if (errors) style.addLine("En Descargas puedes reintentar las que fallaron.")
+                    if (errors) style.addLine("Se pueden reintentar en Descargas")
                 },
             )
             .setGroup(GROUP)

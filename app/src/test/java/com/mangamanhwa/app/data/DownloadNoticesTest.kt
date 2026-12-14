@@ -247,7 +247,7 @@ class DownloadNoticesTest {
         runQueue()
         val p = progress()!!
         assertEquals(BatchState.FINISHED_WITH_ERRORS, p.state)
-        assertEquals("1 de 2 capítulos descargados; 1 no se pudieron descargar", p.summaryLine)
+        assertEquals("1 de 2 descargados · 1 con error", p.summaryLine)
         show()
         assertEquals(DownloadNotifier.CHANNEL_ERRORS, summaryNotice()!!.notification.channelId)
     }

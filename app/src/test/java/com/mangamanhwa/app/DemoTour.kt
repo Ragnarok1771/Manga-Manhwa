@@ -67,6 +67,7 @@ class DemoTour {
         // Las tareas de fondo no corren solas: las descargas se procesan a mano en seed().
         runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().setExecutor { }.setTaskExecutor { }.build()) }
         WelcomeGate.testInstallTimes = 1L to 2L
+        org.robolectric.Shadows.shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         // Robolectric no declara internet en la red activa: sin esto la app cree que no hay conexión.
         val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
         val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
@@ -213,6 +214,10 @@ class DemoTour {
         rule.onAllNodesWithText("Descargas").onFirst().performClick()
         settle(2000)
         shot("descargas")
+        // Ajustes de los avisos de las descargas (M1.2 §13).
+        rule.onNodeWithText("Ajustar").performClick()
+        settle(800)
+        shot("descargas-avisos")
         back(); settle(800)
 
         // Centro de tutoriales.

@@ -124,14 +124,19 @@ data class BatchProgress(
     /** El capítulo en curso: «Ahora: Cap. 38 (12 de 40 páginas)». */
     val currentLine: String? get() = current?.let { row ->
         val number = row.chapterNumber?.let { "Cap. $it" } ?: row.chapterTitle ?: "Capítulo"
-        val pages = if (row.pageCount > 0) " (${row.pagesDone} de ${row.pageCount} páginas)" else ""
+        // Con varias obras, más corto (las líneas del aviso no pasan de una).
+        val pages = when {
+            row.pageCount <= 0 -> ""
+            works.size > 1 -> " · ${row.pagesDone}/${row.pageCount} págs."
+            else -> " (${row.pagesDone} de ${row.pageCount} páginas)"
+        }
         "Ahora: ${if (works.size > 1) "${row.mangaTitle} · " else ""}$number$pages"
     }
 
     /** Resumen final: completo o parcial. */
     val summaryLine: String get() = when {
         state == BatchState.CANCELLED -> "Se cancelaron las descargas pendientes" + if (done > 0) " ($done ya descargados se conservan)" else ""
-        failed > 0 -> "$done de $total capítulos descargados; $failed no se pudieron descargar"
+        failed > 0 -> "$done de $total descargados · $failed con error"
         else -> "$done capítulo${if (done == 1) "" else "s"} descargado${if (done == 1) "" else "s"}" + if (works.size > 1) " de ${works.size} obras" else ""
     }
 
