@@ -11,3 +11,7 @@
   [extensiones y repositorios](extensiones-y-repositorios.md#seguridad-permisos-y-compatibilidad)).
 - **Permisos de Shiori**: internet, notificaciones (opcional), instalar sus propias actualizaciones y
   tareas en segundo plano (revisión de capítulos, copias, descargas).
+- **Actualizaciones de Shiori**: solo desde las publicaciones de GitHub, por conexión cifrada. Antes de
+  instalar se comprueba que el archivo coincide con la huella que publica GitHub, que es de Shiori, más
+  nuevo y firmado con la misma clave que la instalada. Si Google Play Protect pide analizar una versión
+  nueva, es porque aún no la conoce: enviarla a analizar es decisión tuya.

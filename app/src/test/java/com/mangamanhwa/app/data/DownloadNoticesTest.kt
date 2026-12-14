@@ -330,6 +330,28 @@ class DownloadNoticesTest {
         assertTrue(DownloadBatch(context).paused)
     }
 
+    // 9. Cantidades desconocidas: mientras la fuente no dice cuántas páginas tiene el capítulo, no se
+    // inventan («Preparando» y el capítulo sin «a de b páginas»); el porcentaje es de capítulos, no de bytes.
+    @Test fun unknownQuantitiesAreNotInvented() {
+        val members = setOf("c1", "c2", "c3")
+        val waiting = listOf(row("c1", "w", "Obra", DownloadState.QUEUED), row("c2", "w", "Obra", DownloadState.QUEUED), row("c3", "w", "Obra", DownloadState.QUEUED))
+        val preparing = BatchProgress.of(waiting, members, paused = false, online = true, unmetered = true, wifiOnly = false)!!
+        assertEquals(com.mangamanhwa.app.data.download.BatchState.PREPARING, preparing.state)
+        assertEquals("0 de 3 capítulos · 0 %", preparing.countLine)
+        assertNull(preparing.currentLine)
+        val started = BatchProgress.of(
+            listOf(row("c1", "w", "Obra", DownloadState.RUNNING)) + waiting.drop(1), members,
+            paused = false, online = true, unmetered = true, wifiOnly = false,
+        )!!
+        assertEquals("Ahora: Cap. 1", started.currentLine)
+        val known = BatchProgress.of(
+            listOf(row("c1", "w", "Obra", DownloadState.RUNNING).copy(pagesDone = 4, pageCount = 12)) + waiting.drop(1), members,
+            paused = false, online = true, unmetered = true, wifiOnly = false,
+        )!!
+        assertEquals("Ahora: Cap. 1 (4 de 12 páginas)", known.currentLine)
+        assertEquals("0 %", known.percentText)
+    }
+
     private fun row(id: String, work: String, title: String, state: DownloadState) = DownloadEntity(
         chapterId = id, mangaId = work, mangaTitle = title, coverUrl = null, originalLanguage = null,
         chapterNumber = id.removePrefix("c"), chapterVolume = null, chapterTitle = null, language = "es", groups = "g",

@@ -224,10 +224,29 @@ la solución vale para todas las obras.
   aviso pendiente tras reiniciar, con descargas automáticas, con lectura larga, sin conexión, cambio de
   día y de zona horaria.
 
+## M1.2 — Revisión de la v1.0.97: descargas, avisos de descarga y lector (implementado)
+
+Autorizado como corrección antes de M2, con dos anexos en la misma compilación: Play Protect y la
+auditoría integral del lector (P0, que sustituye al anexo de las páginas negras). Detalle, matriz de
+requisitos B.1 → M1.2, pruebas y comprobaciones para el móvil: `docs/m1-2-descargas-y-lector.md`;
+Play Protect: `docs/play-protect.md`.
+
+- Descargas: hasta 3 imágenes a la vez (1 con el lector abierto), CBZ sin comprimir con CRC, menos
+  escrituras, lista del siguiente capítulo por adelantado. Simulado: 46 → 97 capítulos/min.
+- Un aviso por lote (silencioso, id fijo) con Pausar/Reanudar/Cancelar y resumen final; ajustes de avisos
+  en Descargas (copias incluidas, canales propios). Sin servicio en primer plano ni permisos nuevos.
+- Lector: páginas troceadas que se guardan ya troceadas, aviso de carga siempre visible, límite de 45 s
+  con acciones; precarga que prepara las imágenes desde la primera imagen del capítulo y reaprovecha las
+  ya guardadas cuando la lista caduca; diagnóstico integral.
+- Actualizador: huella SHA-256 de GitHub, solo HTTPS, firma ilegible rechazada.
+- Base de datos v20 (sin cambios). Implementado y probado automáticamente; **pendiente de verificar en
+  el dispositivo**. Las páginas negras siguen abiertas hasta comprobarlo en el teléfono. Play Protect: no
+  resuelto (no depende solo de la app). **M2 no empieza sin autorización.**
+
 ## M10 — Bienvenida y centro de tutoriales (adelantado en la revisión de la v1.0.89)
 
 **Estado:** hecho para todas las funciones actuales (detalle en `docs/revision-v1.0.89.md` §6):
-bienvenida de primera instalación, acceso desde Inicio y Ajustes, 107 temas en 12 categorías,
+bienvenida de primera instalación, acceso desde Inicio y Ajustes, 110 temas en 12 categorías (107 en la v1.0.89; 3 de Descargas en M1.2),
 búsqueda, progreso, capturas reales y funcionamiento sin conexión. **Tarea futura:** mantener y
 ampliar los tutoriales a la vez que cada función nueva (AniList, Descubrir, valoraciones, colecciones,
 estadísticas… cuando se aprueben e implementen), sin describir nada que no exista.

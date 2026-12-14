@@ -67,6 +67,16 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
    - La prueba de fluidez de 50 capítulos queda pendiente durante el uso normal.
    - M10 y M11 quedan adelantados para las funciones actuales; en adelante, mantener tutoriales y
      documentación al día. Trabajo detenido aquí: **M2 no empieza sin autorización.**
+10. **M1.2** (revisión de la v1.0.97, con los anexos de Play Protect y de auditoría integral del lector):
+    descargas más rápidas (simulado: 46 → 97 capítulos/min), un aviso por lote con
+    Pausar/Reanudar/Cancelar y ajustes de avisos, páginas negras y precarga del lector, diagnóstico
+    integral, actualizador con huella SHA-256, insignia del README y tutoriales (110 temas). Detalle:
+    `docs/m1-2-descargas-y-lector.md` y `docs/play-protect.md`.
+    - Implementado y probado automáticamente (26 pruebas de aceptación, 30 del lector, precarga).
+    - **Pendiente de verificar en el teléfono:** todo lo de M1.2 (lista en §11 de su informe) y lo que
+      seguía pendiente de M1.1 y de la v1.0.89.
+    - Play Protect: no resuelto; se comprueba en la próxima actualización real.
+    - Trabajo detenido aquí: **M2 no empieza sin autorización.**
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
@@ -205,7 +215,15 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
   móvil**: sigue abierto hasta que se compruebe; si persiste, el diagnóstico del lector ya mide la
   fluidez en el teléfono y pasa a M2. Detalle en `docs/fase-previa-m1.md`.
 - Capítulos que no quedaban leídos al terminarlos (Anexo I): corregido en la fase previa a M1,
-  pendiente de comprobar en el móvil.
+  pendiente de comprobar en el móvil. Revisado otra vez en M1.2 (sin regresión nueva encontrada).
+- **Páginas negras al volver a una página ya vista** (anexo de M1.2, P0): causa probable corregida
+  (páginas troceadas sin guardar en memoria y aviso de carga fuera de la vista), con pruebas que miran lo
+  que se dibuja. **Sigue abierto** hasta comprobarlo en el teléfono; si pasa, *Diagnóstico* → *Copiar*.
+- **Precarga menos eficaz** (anexo de M1.2): regresiones confirmadas en simulación (listas caducadas,
+  inicio tardío, parada al primer fallo) y corregidas; sin medir en el teléfono.
+- Una página que quedó en error a la vista no se reintenta sola al volver la conexión (se pulsa
+  *Reintentar página* o se pasa por ella otra vez): a propósito, para no reintentar en bucle.
+- **Aviso de Play Protect en cada actualización:** ver `docs/play-protect.md`. No resuelto.
 - Carga lenta de algunos capítulos: la lentitud creciente entre capítulos se corrigió en la v1.0.62+
   (peticiones sin cancelar); si sigue lenta una fuente concreta, el diagnóstico del lector da las cifras.
 - Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).

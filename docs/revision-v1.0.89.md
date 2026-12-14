@@ -3,6 +3,10 @@
 Documento interno de la entrega que responde a la revisión de la v1.0.89. Base: `ae63cf7` (v1.0.89).
 Se mantienen todos los documentos y auditorías anteriores; este no sustituye a ninguno.
 
+> **Actualización (M1.2):** lo pendiente de este documento sobre el lector (páginas negras, precarga,
+> leídos y fluidez) se revisó en la auditoría integral del lector: `docs/m1-2-descargas-y-lector.md` §3–§5.
+> La errata «69 informes» de su entrega (eran 68 XML) se corrige allí, §9.
+
 Niveles de comprobación usados aquí (no se mezclan):
 
 - **Implementado**: el código está en la compilación.

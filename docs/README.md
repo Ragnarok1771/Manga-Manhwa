@@ -19,6 +19,8 @@
 - [Hoja de ruta interna](hoja-de-ruta.md) — estado de cada punto y lo pendiente de verificar en el móvil
 - [M1 — Descargas automáticas](m1-descargas-automaticas.md)
 - [M1.1 — Calendario y avisos (y su cierre correctivo)](m1-1-calendario.md)
+- [M1.2 — Descargas, avisos de descarga y auditoría del lector](m1-2-descargas-y-lector.md)
+- [Play Protect y seguridad de las actualizaciones](play-protect.md) (anexo a M1.2)
 - [Revisión de la v1.0.89](revision-v1.0.89.md) — fechas, lector, tutoriales y README (M10 y M11 adelantados)
 - [Fase previa a M1](fase-previa-m1.md)
 - [MyAnimeList](myanimelist.md) · [Clasificación de capítulos](capitulos.md)
