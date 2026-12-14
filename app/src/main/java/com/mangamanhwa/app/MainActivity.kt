@@ -155,12 +155,21 @@ class MainActivity : ComponentActivity() {
         }
         handleLink(intent)
         runProbeIfAsked(intent)
+        openDownloadsIfAsked(intent)
+    }
+
+    /** Se tocó el aviso de las descargas: se abre Descargas. */
+    private fun openDownloadsIfAsked(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_OPEN_DOWNLOADS, false) != true) return
+        intent.removeExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_OPEN_DOWNLOADS)
+        com.mangamanhwa.app.data.download.DownloadNotifier.openDownloads.value = true
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         handleLink(intent)
         runProbeIfAsked(intent)
+        openDownloadsIfAsked(intent)
     }
 
     /**
@@ -235,6 +244,13 @@ private fun App() {
     BackupStatusDialog(container.backupManager)
     CrashDialog()
     SafeModeDialog(onOpenExtensions = { navController.navigate(ExtensionsRoute) })
+    val openDownloads by com.mangamanhwa.app.data.download.DownloadNotifier.openDownloads.collectAsStateWithLifecycle()
+    LaunchedEffect(openDownloads) {
+        if (openDownloads) {
+            com.mangamanhwa.app.data.download.DownloadNotifier.openDownloads.value = false
+            if (navController.currentBackStackEntry?.destination?.hasRoute(DownloadsRoute::class) != true) navController.navigate(DownloadsRoute)
+        }
+    }
     if (showWelcome) {
         com.mangamanhwa.app.ui.tutorials.WelcomeScreen(
             onLearn = {

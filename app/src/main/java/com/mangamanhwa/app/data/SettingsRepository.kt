@@ -68,8 +68,22 @@ data class Settings(
     val autoDownloadWifiOnly: Boolean = true,
     /** Se restauró una copia con descargas automáticas: no se empieza hasta que el usuario lo confirme. */
     val autoDownloadsAwaitConfirm: Boolean = false,
+    /** Avisos de las descargas (M1.2): independientes de los de capítulos nuevos. */
+    val downloadNotices: DownloadNotices = DownloadNotices(),
     /** Calendario y avisos (M1.1): qué obras se siguen y cada cuánto se mira el día previsto. */
     val tracking: com.mangamanhwa.app.data.calendar.TrackingPrefs = com.mangamanhwa.app.data.calendar.TrackingPrefs(),
+)
+
+/**
+ * Avisos de las descargas (M1.2 §13): progreso mientras se descarga, aviso al terminar y aviso de
+ * errores (todos activados por defecto) y sonido al terminar (desactivado por defecto). Van en las
+ * copias. Desactivar los avisos de capítulos nuevos no los desactiva.
+ */
+data class DownloadNotices(
+    val progress: Boolean = true,
+    val finished: Boolean = true,
+    val errors: Boolean = true,
+    val sound: Boolean = false,
 )
 
 /**
@@ -264,6 +278,10 @@ class SettingsRepository(private val context: Context) {
         val autoDownloadMode = stringPreferencesKey("auto_download_mode")
         val autoDownloadWifiOnly = booleanPreferencesKey("auto_download_wifi_only")
         val autoDownloadsAwaitConfirm = booleanPreferencesKey("auto_downloads_await_confirm")
+        val downloadNotifyProgress = booleanPreferencesKey("download_notify_progress")
+        val downloadNotifyFinished = booleanPreferencesKey("download_notify_finished")
+        val downloadNotifyErrors = booleanPreferencesKey("download_notify_errors")
+        val downloadNotifySound = booleanPreferencesKey("download_notify_sound")
         val calendarPaused = booleanPreferencesKey("calendar_include_paused")
         val calendarPlanned = booleanPreferencesKey("calendar_include_planned")
         val calendarAltSources = booleanPreferencesKey("calendar_alt_sources")
@@ -338,6 +356,12 @@ class SettingsRepository(private val context: Context) {
         autoDownloadMode = com.mangamanhwa.app.data.download.AutoDownloadMode.from(this[Keys.autoDownloadMode]),
         autoDownloadWifiOnly = this[Keys.autoDownloadWifiOnly] ?: true,
         autoDownloadsAwaitConfirm = this[Keys.autoDownloadsAwaitConfirm] ?: false,
+        downloadNotices = DownloadNotices(
+            progress = this[Keys.downloadNotifyProgress] ?: true,
+            finished = this[Keys.downloadNotifyFinished] ?: true,
+            errors = this[Keys.downloadNotifyErrors] ?: true,
+            sound = this[Keys.downloadNotifySound] ?: false,
+        ),
         tracking = com.mangamanhwa.app.data.calendar.TrackingPrefs(
             includePaused = this[Keys.calendarPaused] ?: true,
             includePlanned = this[Keys.calendarPlanned] ?: false,
@@ -421,6 +445,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoDownloadMode(mode: com.mangamanhwa.app.data.download.AutoDownloadMode) = edit { it[Keys.autoDownloadMode] = mode.name }
     suspend fun setAutoDownloadWifiOnly(enabled: Boolean) = edit { it[Keys.autoDownloadWifiOnly] = enabled }
     suspend fun setAutoDownloadsAwaitConfirm(waiting: Boolean) = edit { it[Keys.autoDownloadsAwaitConfirm] = waiting }
+    suspend fun setDownloadNotifyProgress(on: Boolean) = edit { it[Keys.downloadNotifyProgress] = on }
+    suspend fun setDownloadNotifyFinished(on: Boolean) = edit { it[Keys.downloadNotifyFinished] = on }
+    suspend fun setDownloadNotifyErrors(on: Boolean) = edit { it[Keys.downloadNotifyErrors] = on }
+    suspend fun setDownloadNotifySound(on: Boolean) = edit { it[Keys.downloadNotifySound] = on }
     suspend fun setCalendarIncludePaused(on: Boolean) = edit { it[Keys.calendarPaused] = on }
     suspend fun setCalendarIncludePlanned(on: Boolean) = edit { it[Keys.calendarPlanned] = on }
     suspend fun setCalendarAltSources(on: Boolean) = edit { it[Keys.calendarAltSources] = on }

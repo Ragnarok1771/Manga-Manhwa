@@ -92,7 +92,7 @@ data class DownloadsState(
     val totalChapters: Int get() = works.sumOf { it.chapters.size }
     val totalBytes: Long get() = works.sumOf { it.bytes }
     val failed: Int get() = queue.count { it.downloadState == DownloadState.FAILED }
-    val paused: Int get() = queue.count { it.downloadState == DownloadState.PAUSED_NETWORK || it.downloadState == DownloadState.PAUSED_SPACE }
+    val paused: Int get() = queue.count { it.downloadState == DownloadState.PAUSED_NETWORK || it.downloadState == DownloadState.PAUSED_SPACE || it.downloadState == DownloadState.PAUSED_USER }
 }
 
 class DownloadsViewModel(
@@ -167,6 +167,45 @@ class DownloadsViewModel(
     fun retryFailed() {
         viewModelScope.launch { manager.retryFailed() }
     }
+
+    /** El lote en curso (lo mismo que dice el aviso), o null si no hay nada pendiente ni recién terminado. */
+    val batch: StateFlow<com.mangamanhwa.app.data.download.BatchProgress?> = kotlinx.coroutines.flow.combine(
+        manager.observeAll(),
+        settings?.settings?.map { it.autoDownloadWifiOnly } ?: kotlinx.coroutines.flow.flowOf(true),
+    ) { rows, wifiOnly ->
+        com.mangamanhwa.app.data.download.BatchProgress.of(
+            rows, manager.batch.members(), manager.batch.paused,
+            online = manager.online(), unmetered = manager.unmetered(), wifiOnly = wifiOnly, retrying = manager.retrying,
+        )?.takeIf { !it.finished }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val notices: StateFlow<com.mangamanhwa.app.data.DownloadNotices> = (settings?.settings?.map { it.downloadNotices }
+        ?: kotlinx.coroutines.flow.flowOf(com.mangamanhwa.app.data.DownloadNotices()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.mangamanhwa.app.data.DownloadNotices())
+
+    fun pause() {
+        viewModelScope.launch { manager.pauseAll() }
+    }
+
+    fun resume() {
+        viewModelScope.launch { manager.resumeAll() }
+    }
+
+    fun cancelBatch() {
+        viewModelScope.launch { manager.cancelBatch() }
+    }
+
+    fun setNotice(which: String, on: Boolean) {
+        val repo = settings ?: return
+        viewModelScope.launch {
+            when (which) {
+                "progress" -> repo.setDownloadNotifyProgress(on)
+                "finished" -> repo.setDownloadNotifyFinished(on)
+                "errors" -> repo.setDownloadNotifyErrors(on)
+                "sound" -> repo.setDownloadNotifySound(on)
+            }
+        }
+    }
 }
 
 /** Pantalla propia de Descargas (desde Ajustes), con barra superior. */
@@ -205,7 +244,10 @@ fun DownloadsContent(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val layout by viewModel.layout.collectAsStateWithLifecycle()
     val restorePending by viewModel.restorePending.collectAsStateWithLifecycle()
+    val batch by viewModel.batch.collectAsStateWithLifecycle()
+    val notices by viewModel.notices.collectAsStateWithLifecycle()
     var confirmAll by remember { mutableStateOf(false) }
+    var confirmCancel by remember { mutableStateOf(false) }
     var confirmWork by remember { mutableStateOf<DownloadedWork?>(null) }
 
     if (state.loaded && state.queue.isEmpty() && state.works.isEmpty() && restorePending == 0) {
@@ -254,6 +296,14 @@ fun DownloadsContent(
                     RestoredAutoCard(restorePending, onStart = viewModel::confirmRestored, onDecline = viewModel::declineRestored)
                 }
             }
+            batch?.let { b ->
+                item(key = "batch", span = full) {
+                    BatchCard(b, onPause = viewModel::pause, onResume = viewModel::resume, onCancel = { confirmCancel = true })
+                }
+            }
+            item(key = "notices", span = full) {
+                NoticesCard(notices, onChange = viewModel::setNotice)
+            }
             item(key = "delete-all", span = full) {
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                     TextButton(onClick = { confirmAll = true }, enabled = state.works.isNotEmpty() || state.queue.isNotEmpty()) {
@@ -292,6 +342,22 @@ fun DownloadsContent(
         }
     }
 
+    if (confirmCancel) {
+        val b = batch
+        AlertDialog(
+            onDismissRequest = { confirmCancel = false },
+            title = { Text("¿Cancelar las descargas pendientes?") },
+            text = {
+                Text(
+                    "Se quitan de la cola ${b?.let { it.pending + it.failed } ?: 0} capítulos de esta descarga. " +
+                        "Los ${b?.done ?: 0} ya descargados se conservan. Las descargas automáticas de las obras siguen " +
+                        "activadas, pero no volverán a bajar lo cancelado hasta que lo pidas.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmCancel = false; viewModel.cancelBatch() }) { Text("Cancelar pendientes") } },
+            dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("Volver") } },
+        )
+    }
     if (confirmAll) {
         AlertDialog(
             onDismissRequest = { confirmAll = false },
@@ -351,6 +417,11 @@ internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
                 )
                 DownloadState.PAUSED_SPACE -> Text(
                     "${item.downloadState.label} (sigue sola al liberar espacio)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                DownloadState.PAUSED_USER -> Text(
+                    "${item.downloadState.label} (sigue al tocar Reanudar)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
@@ -519,4 +590,89 @@ fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 20 -> "%.1f MB".format(bytes / (1L shl 20).toDouble())
     bytes > 0 -> "${(bytes / 1024).coerceAtLeast(1)} KB"
     else -> "0 MB"
+}
+
+/** El lote en curso: lo mismo que el aviso de Android (por si los avisos están desactivados). */
+@Composable
+internal fun BatchCard(
+    batch: com.mangamanhwa.app.data.download.BatchProgress,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val paused = batch.state == com.mangamanhwa.app.data.download.BatchState.PAUSED
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("download-batch"),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(batch.state.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(batch.workLine, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { batch.bar / com.mangamanhwa.app.data.download.BatchProgress.BAR_MAX.toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(batch.countLine, style = MaterialTheme.typography.labelMedium)
+            batch.currentLine?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                if (paused) TextButton(onClick = onResume) { Text("Reanudar") } else TextButton(onClick = onPause) { Text("Pausar") }
+                TextButton(onClick = onCancel) { Text("Cancelar") }
+            }
+        }
+    }
+}
+
+/** Avisos de las descargas (M1.2 §13): independientes de los de capítulos nuevos. */
+@Composable
+internal fun NoticesCard(notices: com.mangamanhwa.app.data.DownloadNotices, onChange: (String, Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            Text("Avisos de las descargas", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            Text(if (open) "Ocultar" else "Ajustar", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) {
+            NoticeSwitch("Mostrar el progreso", "Un solo aviso silencioso que se va actualizando, con Pausar y Cancelar.", notices.progress) { onChange("progress", it) }
+            NoticeSwitch("Avisar al terminar", "Un resumen cuando termina la descarga.", notices.finished) { onChange("finished", it) }
+            NoticeSwitch("Avisar de errores", "Si algún capítulo no se pudo descargar.", notices.errors) { onChange("errors", it) }
+            NoticeSwitch("Sonido al terminar", "Desactivado: el resumen llega sin sonido.", notices.sound, enabled = notices.finished) { onChange("sound", it) }
+            if (!com.mangamanhwa.app.data.download.DownloadNotifier.permitted(context)) {
+                Text(
+                    "Android no permite ahora los avisos de Shiori: las descargas siguen igual y su progreso se ve aquí.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                "Son aparte de los avisos de capítulos nuevos: desactivar uno no desactiva el otro. Se guardan en las copias de seguridad.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoticeSwitch(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 4.dp, vertical = 6.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
 }

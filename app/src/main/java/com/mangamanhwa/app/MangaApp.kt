@@ -149,6 +149,8 @@ class MangaApp : Application(), SingletonImageLoader.Factory {
                 manager.contain(null, ExtOp.BACKGROUND, error, pkg = pkg, sync = sync)
             }
         }
+        // Aviso de progreso de las descargas (M1.2): sigue la cola mientras la app esté en marcha.
+        com.mangamanhwa.app.data.download.DownloadNotifier.watch(this)
         // El filtro +18 se aplica en toda la app (búsquedas, extensiones, géneros).
         ProcessScope.launch { runCatching { container.repository.formats.load() } }
         ProcessScope.launch {

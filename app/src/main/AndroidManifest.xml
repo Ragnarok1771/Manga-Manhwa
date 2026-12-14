@@ -43,6 +43,11 @@
             android:name=".data.update.InstallResultReceiver"
             android:exported="false" />
 
+        <!-- Pausar, Reanudar y Cancelar desde el aviso de las descargas (solo la propia app). -->
+        <receiver
+            android:name=".data.download.DownloadActionReceiver"
+            android:exported="false" />
+
         <!-- Avisa con una notificación cuando Shiori termina de actualizarse. -->
         <receiver
             android:name=".data.update.AppUpdatedReceiver"

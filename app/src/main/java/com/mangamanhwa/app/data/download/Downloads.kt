@@ -57,6 +57,8 @@ enum class DownloadState(val label: String) {
     FAILED("Error"),
     PAUSED_NETWORK("Pausada: esperando conexión"),
     PAUSED_SPACE("Pausada: falta espacio"),
+    /** M1.2: la pausó el usuario (Pausar en el aviso o en Descargas). Sigue en cola hasta Reanudar. */
+    PAUSED_USER("En pausa"),
 }
 
 /**
@@ -176,6 +178,10 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads")
     suspend fun all(): List<DownloadEntity>
 
+    /** Pausa del usuario (M1.2): lo pendiente queda en pausa (lo descargado y lo fallido, igual). */
+    @Query("UPDATE downloads SET state = 'PAUSED_USER', pagesDone = 0 WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED_NETWORK', 'PAUSED_SPACE')")
+    suspend fun pauseQueue(): Int
+
     @Upsert
     suspend fun upsert(items: List<DownloadEntity>)
 
@@ -208,6 +214,20 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
 
     /** Contadores para medir (pruebas y diagnóstico). */
     val stats = DownloadStats()
+
+    /** El lote en curso y la pausa del usuario (M1.2: aviso de progreso y acciones). */
+    val batch = DownloadBatch(context)
+
+    /** Páginas que se están reintentando ahora (para mostrar «Reintentando»). */
+    private val retryingNow = java.util.concurrent.atomic.AtomicInteger()
+    val retrying: Boolean get() = retryingNow.get() > 0
+
+    /** ¿Queda algo pendiente del lote actual? (si no, lo siguiente que se pida empieza otro lote). */
+    private suspend fun batchActive(): Boolean {
+        val members = batch.members()
+        if (members.isEmpty()) return false
+        return dao.get(members.toList()).any { it.downloadState in DownloadBatch.ACTIVE }
+    }
 
     fun observeAll(): Flow<List<DownloadEntity>> = dao.observeAll()
 
@@ -244,21 +264,54 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 language = c.language,
                 groups = c.groups.joinToString("|"),
                 publishedAt = c.publishedAt,
-                state = DownloadState.QUEUED.name,
+                // En pausa por el usuario: lo nuevo espera también (no empieza solo).
+                state = if (batch.paused) DownloadState.PAUSED_USER.name else DownloadState.QUEUED.name,
                 createdAt = now + index,
                 auto = auto,
             )
         }
         if (rows.isEmpty()) return
         cancelled.removeAll(rows.map { it.chapterId }.toSet())
+        batch.add(rows.map { it.chapterId }, batchActive())
         dao.upsert(rows)
         DownloadWorker.start(context)
     }
 
-    /** Vuelve a intentar las que fallaron. */
+    /** Vuelve a intentar las que fallaron (vuelven al lote; si estaba en pausa, se reanuda). */
     suspend fun retryFailed() {
+        val ids = dao.all().filter { it.downloadState == DownloadState.FAILED }.map { it.chapterId }
+        if (ids.isNotEmpty()) batch.add(ids, batchActive())
+        if (batch.paused) resumeAll()
         dao.requeueUnfinished()
         DownloadWorker.start(context)
+    }
+
+    /**
+     * Pausar (M1.2 §11): la cola real queda en pausa, también lo que se añada después, hasta Reanudar.
+     * El capítulo a medias se deja sin guardar (vuelve a empezar al reanudar); los completados no se
+     * tocan. No cambia las descargas automáticas de ninguna obra (siguen activadas).
+     */
+    suspend fun pauseAll() {
+        batch.setPaused(true) // Primero: la descarga en curso lo ve enseguida.
+        dao.pauseQueue()
+    }
+
+    /** Reanudar: lo pausado vuelve a la cola y sigue (lo que espere red o espacio, vuelve a esperar). */
+    suspend fun resumeAll() {
+        batch.setPaused(false)
+        if (dao.resume(DownloadState.PAUSED_USER.name) > 0) DownloadWorker.start(context)
+    }
+
+    /**
+     * Cancelar el lote (M1.2 §11): quita de la cola lo pendiente del lote (y lo que falló). Lo ya
+     * descargado se conserva y lo de otros lotes no se toca. Como cualquier capítulo quitado a mano,
+     * lo cancelado no lo vuelve a bajar la descarga automática hasta que se pida otra vez.
+     */
+    suspend fun cancelBatch(): Int {
+        val ids = dao.get(batch.members().toList()).filter { it.downloadState != DownloadState.DONE }.map { it.chapterId }
+        delete(ids, byUser = true)
+        if (dao.all().none { it.downloadState == DownloadState.PAUSED_USER }) batch.setPaused(false)
+        return ids.size
     }
 
     /**
@@ -390,7 +443,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         var waitNetwork = false
         var ahead: ListAhead? = null
         try {
-            while (!isStopped()) {
+            while (!isStopped() && !batch.paused) {
                 val row = dao.nextQueued() ?: break
                 val prepared = ahead?.takeIf { it.chapterId == row.chapterId && it.fresh() }
                 if (ahead != null && ahead !== prepared) ahead.job.cancel()
@@ -399,13 +452,17 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                     // Automática con «solo Wi-Fi» sin Wi-Fi: espera, sin gastar datos móviles (ni pedir la lista).
                     if (row.auto && wifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
                     if (!hasSpace()) throw DownloadPaused(DownloadState.PAUSED_SPACE)
-                    download(row, isStopped, prepared?.let { p -> { p.job.await() } }) { current ->
+                    val finished = download(row, isStopped, prepared?.let { p -> { p.job.await() } }) { current ->
                         // La lista del siguiente se pide mientras se baja este (solo si se podría bajar ya).
                         val next = dao.nextQueuedAfter(current.chapterId)
                         if (next != null && !(next.auto && wifiOnly && !unmetered()) && online()) {
                             ahead = ListAhead(next.chapterId, System.currentTimeMillis(), async { runCatching { pageList(next) }.getOrNull() })
                             stats.listsAhead.incrementAndGet()
                         }
+                    }
+                    // Se paró por la pausa del usuario: el capítulo queda en pausa (sin nada a medias).
+                    if (!finished && batch.paused && dao.get(row.chapterId) != null) {
+                        dao.setState(row.chapterId, DownloadState.PAUSED_USER.name, 0, row.pageCount, null)
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -535,7 +592,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                 if (index < urls.lastIndex && now - lastProgress >= PROGRESS_EVERY_MS * 1_000_000) {
                                     lastProgress = now
                                     // Ya no está en la cola (se quitó por otro camino): se para.
-                                    if (dao.get(row.chapterId) == null) return@coroutineScope
+                                    if (dao.get(row.chapterId) == null || stopRequested(row, isStopped)) return@coroutineScope
                                     stats.progressWrites.incrementAndGet()
                                     dao.setState(row.chapterId, DownloadState.RUNNING.name, index + 1, urls.size, null)
                                 }
@@ -567,7 +624,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         return true
     }
 
-    private fun stopRequested(row: DownloadEntity, isStopped: () -> Boolean) = isStopped() || row.chapterId in cancelled
+    private fun stopRequested(row: DownloadEntity, isStopped: () -> Boolean) = isStopped() || row.chapterId in cancelled || batch.paused
 
     private suspend fun fetchWithRetry(url: String): ByteArray {
         cached(url)?.let {
@@ -578,7 +635,12 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         for (attempt in 0 until FETCH_ATTEMPTS) {
             if (attempt > 0) {
                 stats.retries.incrementAndGet()
-                delay(1_000L * attempt) // 1 s y 2 s; tras el último intento no se espera.
+                retryingNow.incrementAndGet()
+                try {
+                    delay(1_000L * attempt) // 1 s y 2 s; tras el último intento no se espera.
+                } finally {
+                    retryingNow.decrementAndGet()
+                }
             }
             try {
                 stats.requests.incrementAndGet()
@@ -678,6 +740,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Lo que quedó "descargando" de una vez anterior vuelve a la cola.
             dao.all().filter { it.downloadState == DownloadState.RUNNING }
                 .forEach { dao.setState(it.chapterId, DownloadState.QUEUED.name, 0, it.pageCount, null) }
+            // En pausa por el usuario (también tras reiniciar): no se baja nada hasta Reanudar.
+            if (manager.batch.paused) {
+                dao.pauseQueue()
+                return Result.success()
+            }
             while (true) {
                 val wifiOnly = container.settings.current().autoDownloadWifiOnly
                 val waitNetwork = manager.processQueue(wifiOnly) { isStopped }

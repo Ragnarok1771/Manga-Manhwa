@@ -997,8 +997,9 @@ private fun DownloadButton(
                 Icons.Outlined.ErrorOutline,
                 contentDescription = "Falló la descarga, reintentar",
                 tint = MaterialTheme.colorScheme.error,
-            )            // Pausada (sin red permitida o sin espacio): se reanuda sola; tocar la cancela.
-            DownloadState.PAUSED_NETWORK, DownloadState.PAUSED_SPACE -> Icon(
+            )
+            // Pausada (sin red permitida, sin espacio o por el usuario); tocar la cancela.
+            DownloadState.PAUSED_NETWORK, DownloadState.PAUSED_SPACE, DownloadState.PAUSED_USER -> Icon(
                 Icons.Outlined.Schedule,
                 contentDescription = "${state.label}, tocar para cancelar",
                 tint = MaterialTheme.colorScheme.tertiary,
