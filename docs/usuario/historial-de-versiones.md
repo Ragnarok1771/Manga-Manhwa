@@ -5,7 +5,8 @@ más importantes:
 
 | Versión | Qué trajo |
 |---|---|
-| Siguiente (cierre de M1.1) | Calendario que no se vacía al actualizar (día anterior como provisional), importación de fechas históricas, niveles de confianza, estado de MangaUpdates, revisión inmediata al pasar a Leyendo, gestor de repositorios con validación y primeros pasos, documentación nueva |
+| Siguiente (revisión de v1.0.89) | Fechas del Calendario en el día correcto (también con extensiones), historiales corregidos, publicaciones reales frente a previstas, sin «No se siguen», búsqueda ampliada de fechas, capítulos leídos registrados de forma fiable, **bienvenida** y **centro de tutoriales**, README y capturas nuevos |
+| v1.0.89 (cierre de M1.1) | Calendario que no se vacía al actualizar (día anterior como provisional), importación de fechas históricas, niveles de confianza, estado de MangaUpdates, revisión inmediata al pasar a Leyendo, gestor de repositorios con validación y primeros pasos, documentación nueva |
 | v1.0.87 | M1.1: Calendario, publicaciones y avisos |
 | v1.0.85 | M1: descargas automáticas por obra |
 | v1.0.83 | Fase previa a M1: capítulos leídos y lector vertical |

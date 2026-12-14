@@ -10,7 +10,7 @@
 **Shiori no trae, no recomienda ni revisa ningún repositorio.** Que una dirección sea válida no
 significa que el repositorio sea seguro ni que esté autorizado. Añade solo los que conozcas.
 
-![Primeros pasos en Extensiones](../img/repositorios-primeros-pasos.png)
+<p align="center"><img src="../img/capturas/extensiones.webp" width="300" alt="Extensiones › Primeros pasos"></p>
 
 ## Añadir un repositorio a mano
 
@@ -25,7 +25,7 @@ significa que el repositorio sea seguro ni que esté autorizado. Añade solo los
 5. Añadir un repositorio **no instala nada**: tú eliges qué extensiones instalar, una a una o «Instalar
    todas» con confirmación.
 
-![Repositorios añadidos](../img/repositorios-lista.png)
+<p align="center"><img src="../img/capturas/repositorios.webp" width="300" alt="Repositorios añadidos (repositorio de ejemplo)"></p>
 
 Cada repositorio se puede renombrar (lápiz), marcar como favorito (estrella: si dos ofrecen la misma
 extensión, gana el favorito) o quitar (papelera; lo ya instalado sigue funcionando).
@@ -40,7 +40,7 @@ comprueba su firma.
 
 ## Seguridad, permisos y compatibilidad
 
-![Seguridad y compatibilidad](../img/repositorios-seguridad.png)
+<p align="center"><img src="../img/capturas/repositorios-seguridad.webp" width="300" alt="Seguridad y compatibilidad"></p>
 
 - Cada extensión se instala solo si está firmada con la llave que publica su repositorio; las
   actualizaciones, con la misma llave que la versión instalada.

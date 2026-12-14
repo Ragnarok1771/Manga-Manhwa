@@ -14,6 +14,11 @@ llave, así que se instalan encima sin perder nada.
 
 ## Primera configuración
 
+La primera vez que se abre Shiori aparece una **bienvenida** con dos botones: «Aprender a usar Shiori»
+abre el centro de tutoriales y «Omitir por ahora» va directamente a Inicio. No vuelve a salir (ni al
+actualizar), pero se puede ver de nuevo desde el centro de tutoriales: el birrete de Inicio o Ajustes ›
+Tutoriales y ayuda. Lista de temas: [tutoriales](tutoriales.md).
+
 1. **Extensiones** (botón **+** en Inicio, o Ajustes → Extensiones). Shiori no trae ningún repositorio:
    añade el que tú elijas (ver [extensiones y repositorios](extensiones-y-repositorios.md)) e instala las
    extensiones en español que quieras usar. MangaDex funciona sin extensiones.

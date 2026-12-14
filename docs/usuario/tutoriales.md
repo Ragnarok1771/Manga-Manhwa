@@ -1,0 +1,182 @@
+# Tutoriales de Shiori
+
+Shiori incluye un **centro de tutoriales** con 107 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
+
+- En **Inicio**, el botón del birrete (🎓) de arriba.
+- En **Ajustes › Tutoriales y ayuda** (la primera opción).
+- La pantalla de bienvenida sale solo la primera vez que se instala Shiori; se puede volver a ver desde el centro de tutoriales con «Ver la bienvenida».
+
+Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que Shiori hace hoy: pasos numerados, consejos, avisos y, en algunos, una captura con datos de ejemplo y un botón que abre la pantalla o el ajuste del que habla. Se puede buscar por palabras (sin importar las tildes) y marcar cada tema como completado; el progreso se puede reiniciar y viaja en las copias de seguridad.
+
+<p align="center"><img src="../img/capturas/tutoriales.webp" width="300" alt="Centro de tutoriales"></p>
+
+## Temas
+
+### Primeros pasos
+
+*Qué es Shiori y cómo empezar*
+
+1. **Qué es Shiori** — Un lector y una biblioteca de manga, manhwa y manhua
+2. **Qué tipos de obras admite** — Manga, manhwa y manhua en español
+3. **Instalación y actualización** — Descargar el APK y recibir versiones nuevas
+4. **Configuración inicial** — Lo primero que conviene hacer
+5. **Permisos** — Qué pide Shiori y para qué
+6. **Navegación principal** — Las cinco pestañas y los accesos rápidos
+7. **Inicio y su personalización** — Secciones de Inicio y cómo ordenarlas
+
+### Extensiones y repositorios
+
+*Añadir, instalar y gestionar fuentes*
+
+1. **Fuente, extensión y repositorio** — Las tres piezas y en qué se diferencian
+2. **Encontrar y evaluar un repositorio** — Cómo elegir uno con criterio
+3. **Añadir un repositorio por su URL** — Pegar la dirección y comprobarla
+4. **Comprobar la compatibilidad** — Qué significa cada estado
+5. **Instalar una extensión** — Una a una o todas a la vez
+6. **Selección de idiomas** — Español de España y de Latinoamérica
+7. **Habilitar y deshabilitar extensiones** — Sin perder biblioteca ni progreso
+8. **Prioridades de las fuentes** — Principal, secundaria, normal o excluida
+9. **Seguridad y firmas** — Cómo protege Shiori lo que instalas
+10. **Repositorios favoritos** — Qué hace la estrella
+11. **Importar y exportar la configuración** — Llevar tus fuentes a otro móvil
+12. **Eliminar extensiones** — Desinstalar sin perder tus obras
+13. **Qué hacer si una extensión falla** — Pasos ordenados
+
+### Explorar y búsqueda
+
+*Encontrar obras y filtrarlas*
+
+1. **Búsqueda rápida** — La más ligera
+2. **Búsqueda ampliada** — La de serie
+3. **Búsqueda exhaustiva** — Todas las fuentes activadas
+4. **Diferencias entre modalidades** — Límites y cómo leer los resultados
+5. **Géneros y formatos** — Filtrar por tipo, género y estado
+6. **Filtro +18** — Excluir, Todos o Solo +18
+7. **Modos Equilibrado y Estricto** — Qué pasa con las obras sin clasificar
+8. **Resultados desconocidos** — «Sin comprobar», «Sin clasificar» y errores
+9. **Agrupación de obras** — La misma obra en varias fuentes
+
+### Biblioteca
+
+*Tus obras, estados e historial*
+
+1. **Añadir y quitar obras** — Guardar una obra con su estado
+2. **Estados de lectura** — Leyendo, Pausado, Plan para leer, Completado y Abandonado
+3. **Cuadrículas y listas** — 2, 3 o 4 columnas, o lista
+4. **Filtros** — Por estado y por formato
+5. **Ordenamiento** — Cómo ordenar tus obras
+6. **Historial y Resumen** — Lo que has leído
+7. **Progreso** — Capítulos leídos y por dónde vas
+8. **Actualización de capítulos** — Buscar capítulos nuevos
+
+### Fuentes y comparaciones
+
+*De dónde lees cada obra*
+
+1. **Obras sin fuente** — Qué significa y cómo solucionarlo
+2. **Buscar proveedores** — Encontrar la obra en otras fuentes
+3. **Comparar capítulos** — Ver qué fuente tiene más
+4. **Recomendada y Mejor comprobada** — Cómo se elige la mejor fuente
+5. **Novelas y adaptaciones** — Por qué una novela nunca se recomienda
+6. **Confirmar o rechazar referencias** — «Sí es esta obra» / «No es»
+7. **Cambiar de proveedor** — Pasar la obra a otra fuente
+8. **Conservar progreso e identidad** — Qué se mantiene al cambiar de fuente
+9. **Clasificar capítulos y avisos** — Qué cuenta como capítulo
+10. **Diagnóstico de capítulos** — Comparar lo que da cada fuente
+
+### Lector
+
+*Leer cómodo y sin perder el sitio*
+
+1. **Lectura horizontal y vertical** — Páginas o scroll continuo
+2. **Gestos** — Tocar, deslizar y ampliar
+3. **Controles** — La barra superior y la inferior
+4. **Ordenar y localizar capítulos** — En la ficha
+5. **Selector de capítulos** — Saltar de capítulo sin salir del lector
+6. **Modos de finalización** — Cuándo un capítulo cuenta como leído
+7. **Restauración de la posición** — Volver exactamente donde estabas
+8. **Precarga** — El siguiente capítulo, listo antes de llegar
+9. **Caché** — Espacio temporal de imágenes
+10. **Recuperación de errores** — Una página que no carga
+11. **Buscar alternativa** — Leer ese capítulo en otra fuente
+12. **Ampliar búsqueda** — Cuando no hay alternativa en tus fuentes
+
+### Descargas
+
+*Leer sin conexión*
+
+1. **Descargar capítulos individuales** — Uno a uno desde la ficha
+2. **Descargar varios capítulos** — Los siguientes, los no leídos o todos
+3. **Descarga automática por obra** — Que se descarguen solos
+4. **Obra completa y Capítulos pendientes** — Qué se descarga
+5. **Wi-Fi y datos móviles** — Cuándo se descarga
+6. **Cola de descargas** — Estados y acciones
+7. **Lectura sin conexión** — Leer lo descargado
+8. **Eliminar archivos sin perder progreso** — Liberar espacio
+9. **Descarga frente a precarga** — Permanente o temporal
+
+### MyAnimeList y metadatos
+
+*Sincronizar tu lista y completar datos*
+
+1. **Consultas públicas sin cuenta** — Datos de MyAnimeList sin conectar nada
+2. **Conectar y desconectar la cuenta** — Opcional
+3. **Importar la Biblioteca** — Traer tu lista entera
+4. **Vincular obras** — Unir una obra con su ficha de MyAnimeList
+5. **Sincronización** — Qué se envía y cuándo
+6. **Lectura sin conexión** — Lo pendiente se envía después
+7. **MangaUpdates y procedencia de los datos** — Datos complementarios
+8. **Resolver discrepancias** — Cuando los catálogos no coinciden
+9. **Limitaciones conocidas** — Lo que aún no hace
+
+### Calendario y notificaciones
+
+*Cuándo sale cada obra*
+
+1. **Estado personal y de publicación** — Dos cosas distintas
+2. **Publicación original y traducción** — Qué fechas usa Shiori
+3. **Fechas confirmadas, habituales, estimadas y provisionales** — Qué significa cada marca
+4. **Obras sin día fijo** — Cuando no hay patrón
+5. **Programación manual** — Fijar tú el día
+6. **Frecuencias de revisión** — Cada cuánto se comprueba
+7. **Preferencias** — Qué se sigue y cómo
+8. **Etiqueta Nuevo** — Hasta la medianoche
+9. **Diagnóstico de publicaciones** — Por qué una obra sale (o no) en un día
+
+### Copias de seguridad
+
+*Guardar y recuperar tus datos*
+
+1. **Copia manual** — Crear una copia ahora
+2. **Copias automáticas** — Cada día, semana o mes
+3. **Retención** — Cuántas se conservan
+4. **Copias protegidas** — Las previas a una actualización
+5. **Restaurar** — Volver a una copia
+6. **Recuperar datos** — Juntar lo que falta sin borrar
+7. **Cambiar de dispositivo** — Llevar todo a otro móvil
+8. **Qué incluye y qué no** — Lo que va en una copia
+
+### Personalización
+
+*Colores, vista y consumo*
+
+1. **Tema claro y oscuro** — Temas listos
+2. **Colores disponibles** — La rueda de color
+3. **Cuadrículas** — Biblioteca y Descargas
+4. **Preferencias del lector** — Modo, leídos y datos
+5. **Almacenamiento** — Caché y descargas
+6. **Red** — Wi-Fi, datos y ahorro
+
+### Solución de problemas
+
+*Qué hacer cuando algo falla*
+
+1. **Extensiones incompatibles** — Por qué una extensión no funciona
+2. **Obras que no aparecen** — Revisa estos puntos
+3. **Capítulos que no cargan** — En orden
+4. **Diagnósticos** — Dónde ver qué pasa
+5. **Modo seguro** — Si Shiori se cierra varias veces
+6. **Actualizaciones** — Si no llega o no se instala
+7. **Cómo informar de un error** — Qué enviar
+
+Los tutoriales se actualizan con cada versión: si una función cambia, cambia su tema (las pruebas automáticas comprueban que cada categoría tenga contenido real, que las capturas existan y que los accesos a Ajustes lleven a páginas que existen).

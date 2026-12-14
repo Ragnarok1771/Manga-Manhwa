@@ -1,7 +1,7 @@
 # Limitaciones conocidas
 
 - Las fechas previstas son estimaciones a partir de lo publicado; ningún calendario oficial se
-  consulta todavía (la marca «Oficial» queda para cuando lo haya).
+  consulta todavía (la marca «Confirmada» queda para cuando lo haya).
 - Si una fuente no da la fecha de sus capítulos y ninguna fuente vinculada en español la da, la obra
   queda en «Sin día fijo» hasta tener publicaciones nuevas.
 - AniList no se consulta (sus condiciones exigen autorización para apps de listas o seguimiento).
@@ -9,5 +9,8 @@
   autor); si hay varias obras con el mismo título, no se elige ninguna.
 - Las extensiones dependen de webs de terceros que pueden cambiar o caer sin aviso.
 - Android puede retrasar las revisiones en segundo plano (ahorro de batería).
-- Algunas comprobaciones (tirones del lector vertical, avisos en el móvil real) están pendientes de
-  verificar en dispositivo: ver la [hoja de ruta](../hoja-de-ruta.md).
+- Algunas comprobaciones (fluidez del lector vertical en sesiones largas, registro de capítulos leídos
+  y avisos en el móvil real) están pendientes de verificar en dispositivo: ver la
+  [hoja de ruta interna](../hoja-de-ruta.md).
+- Los tutoriales describen la versión con la que se instalan; las capturas que incluyen usan obras
+  ficticias de demostración.

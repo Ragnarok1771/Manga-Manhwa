@@ -1,57 +1,166 @@
-<p align="center"><img src="docs/img/logo.png" width="96" alt="Logo de Shiori"></p>
+<div align="center">
+
+<img src="docs/img/logo.png" width="132" alt="Icono de Shiori">
 
 # Shiori
 
-*Shiori (栞) significa «marcapáginas» en japonés.*
+### Tu próxima historia comienza aquí
 
-App de Android para leer manga, manhwa y manhua **en español**, con biblioteca, calendario de
-publicaciones, avisos de capítulos nuevos y descargas. Sin cuentas obligatorias ni anuncios.
+Lector y biblioteca de manga, manhwa y manhua para Android
 
-**[Descargar la última versión](https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest)** (archivo `.apk`, Android 8.0 o posterior)
+<img src="https://img.shields.io/badge/Android-8.0%2B-1f1f26?style=flat-square&logo=android&logoColor=FF5C8A" alt="Android 8.0 o posterior">
+<img src="https://img.shields.io/badge/idioma-espa%C3%B1ol-1f1f26?style=flat-square" alt="En español">
+<img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-1f1f26?style=flat-square&logo=kotlin&logoColor=FF5C8A" alt="Kotlin y Jetpack Compose">
+<a href="https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest"><img src="https://img.shields.io/github/v/release/Ragnarok1771/Manga-Manhwa?style=flat-square&label=versi%C3%B3n&color=FF5C8A" alt="Última versión"></a>
 
-<p>
-<img src="docs/img/calendario.png" width="220" alt="Calendario">
-<img src="docs/img/ficha-publicacion.png" width="220" alt="Ficha: publicación">
-<img src="docs/img/repositorios-lista.png" width="220" alt="Repositorios">
-</p>
+<br>
 
-*Capturas con datos de ejemplo.*
+<a href="https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest"><img src="https://img.shields.io/badge/Descargar%20Shiori-%C3%BAltima%20versi%C3%B3n%20(.apk)-FF5C8A?style=for-the-badge&logo=android&logoColor=white" alt="Descargar Shiori (última versión, archivo .apk)"></a>
 
-## Qué hace
+**[Instalación](docs/usuario/instalacion.md)** · **[Tutoriales](docs/usuario/tutoriales.md)** · **[Novedades](docs/usuario/historial-de-versiones.md)**
 
-- **Explorar y buscar** en MangaDex y en las extensiones que instales (compatibles con Mihon), solo con
-  capítulos en español, juntando la misma obra de varias fuentes.
-- **Biblioteca** con estados (Leyendo, Plan para leer, Pausado, Completado, Abandonado), historial y
-  estadísticas.
-- **Lector** de páginas o vertical continuo, que recuerda dónde te quedaste, con precarga y búsqueda de
-  alternativa si un capítulo falla.
-- **Calendario** con el día previsto de cada obra y de dónde sale (Manual, Habitual, Estimada,
-  Provisional), y **avisos** de capítulos nuevos, uno por capítulo.
-- **Descargas** manuales y **automáticas por obra**, para leer sin conexión.
-- **MyAnimeList** opcional, y estado de publicación de **MangaUpdates** (sin cuenta).
-- **Copias de seguridad** automáticas y restauración sin perder nada.
+<br>
 
-Lista completa: [todas las funciones](docs/usuario/funciones.md).
+<img src="docs/img/capturas/inicio.webp" width="23%" alt="Inicio">&nbsp;
+<img src="docs/img/capturas/biblioteca.webp" width="23%" alt="Biblioteca">&nbsp;
+<img src="docs/img/capturas/lector-menu.webp" width="23%" alt="Lector vertical">&nbsp;
+<img src="docs/img/capturas/calendario.webp" width="23%" alt="Calendario">
 
-## Empezar
+<sub>Capturas de la app real con obras ficticias de demostración.</sub>
 
-1. [Instala el APK](docs/usuario/instalacion.md).
-2. Añade un repositorio de extensiones si quieres leer de otras webs además de MangaDex: Shiori no
-   trae ninguno. [Guía para añadirlo a mano](docs/usuario/extensiones-y-repositorios.md#añadir-un-repositorio-a-mano).
-3. Busca obras en Explorar, añádelas a la Biblioteca y elige su estado.
+</div>
 
-## Guías
+---
 
-- [Extensiones y repositorios](docs/usuario/extensiones-y-repositorios.md) — seguridad, proveedores autorizados y criterios
-- [Calendario y avisos](docs/usuario/calendario-y-avisos.md)
-- [Preguntas frecuentes](docs/usuario/preguntas-frecuentes.md)
-- [Privacidad y seguridad](docs/usuario/privacidad-y-seguridad.md)
-- [Limitaciones conocidas](docs/usuario/limitaciones.md)
-- [Historial de versiones](docs/usuario/historial-de-versiones.md)
+## Qué ofrece
 
-## Documentación técnica
+<table>
+<tr>
+<td width="50%" valign="top">
 
-Informes, auditorías y planificación: [docs](docs/README.md). Compilar: [docs/desarrollo.md](docs/desarrollo.md).
+**📚 Biblioteca personal**<br>
+Cinco estados (Leyendo, Pausado, Plan para leer, Completado, Abandonado), historial por días, búsqueda, filtros y vista en cuadrícula o lista.
+
+</td>
+<td width="50%" valign="top">
+
+**🧩 Múltiples fuentes de lectura**<br>
+MangaDex y las extensiones compatibles con Mihon de los repositorios que tú añadas. Solo capítulos en español.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**⚖️ Comparación de proveedores**<br>
+Compara cuántos capítulos tiene cada fuente, sus huecos y el último capítulo antes de cambiar. Nunca cambia de fuente sola.
+
+</td>
+<td valign="top">
+
+**📖 Lector personalizable**<br>
+Páginas (manga) o scroll vertical continuo (manhwa y manhua), zoom, precarga y regreso exacto a donde lo dejaste.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**📴 Lectura sin conexión**<br>
+Descarga capítulos dentro de la app (no salen en la galería) y léelos sin internet; el progreso se guarda igual.
+
+</td>
+<td valign="top">
+
+**⬇️ Descargas automáticas**<br>
+Actívalas en cada obra: se bajan sus capítulos pendientes (o la obra completa) y los que se publiquen, si quieres solo con Wi-Fi.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**📅 Calendario y avisos**<br>
+Qué se publicó cada día y cuándo se espera lo siguiente, con el origen de cada fecha, y un aviso por capítulo nuevo.
+
+</td>
+<td valign="top">
+
+**🔗 MyAnimeList**<br>
+Opcional: importa tu lista y sincroniza estados y capítulos leídos. La sesión se guarda cifrada.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🏷️ Metadatos complementarios**<br>
+Tipo, géneros y estado de publicación desde MyAnimeList y MangaUpdates (sin cuenta), con su procedencia.
+
+</td>
+<td valign="top">
+
+**💾 Copias de seguridad**<br>
+Automáticas en la carpeta que elijas y restauración que junta datos sin borrar nada. Nunca incluyen la sesión.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🎓 Tutoriales completos**<br>
+107 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
+
+</td>
+<td valign="top">
+
+**🔒 Sin cuentas ni anuncios**<br>
+Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: decides tú qué añadir.
+
+</td>
+</tr>
+</table>
+
+## Comienza a utilizar Shiori
+
+| | Paso | Cómo |
+|:---:|---|---|
+| **1** | **Descarga e instala la aplicación** | Descarga el `.apk` de la [última versión](https://github.com/Ragnarok1771/Manga-Manhwa/releases/latest) y ábrelo. [Instalación paso a paso](docs/usuario/instalacion.md) |
+| **2** | **Configura fuentes y extensiones** | MangaDex funciona desde el principio. Para otras webs, añade el repositorio que conozcas con el botón **+** de Inicio. [Extensiones y repositorios](docs/usuario/extensiones-y-repositorios.md) |
+| **3** | **Busca y añade obras** | En **Explorar**, abre una obra y elige su estado (Leyendo, Plan para leer…) para guardarla en la Biblioteca. |
+| **4** | **Comienza a leer** | Pulsa **Empezar a leer** o **Continuar** en la ficha. Shiori recuerda la página y avisa de los capítulos nuevos. |
+
+¿Dudas? El **centro de tutoriales** está dentro de la app: el birrete 🎓 de Inicio o **Ajustes › Tutoriales y ayuda**. También puedes leer el [manual de usuario](docs/usuario/tutoriales.md).
+
+## Galería
+
+<div align="center">
+
+<img src="docs/img/capturas/explorar.webp" width="23%" alt="Explorar">&nbsp;
+<img src="docs/img/capturas/ficha.webp" width="23%" alt="Ficha de una obra">&nbsp;
+<img src="docs/img/capturas/descargas.webp" width="23%" alt="Descargas con una obra automática">&nbsp;
+<img src="docs/img/capturas/tutoriales.webp" width="23%" alt="Centro de tutoriales">
+
+<sub>Explorar · Ficha de una obra · Descargas (con descarga automática) · Centro de tutoriales</sub>
+
+</div>
+
+## Documentación
+
+| Para usar Shiori | |
+|---|---|
+| [Instalación](docs/usuario/instalacion.md) | Instalar, actualizar y primera configuración |
+| [Tutoriales](docs/usuario/tutoriales.md) | Todos los temas del centro de tutoriales |
+| [Extensiones y repositorios](docs/usuario/extensiones-y-repositorios.md) | Añadir un repositorio, seguridad y criterios |
+| [Calendario y avisos](docs/usuario/calendario-y-avisos.md) | De dónde sale cada fecha y cuándo avisa |
+| [Preguntas frecuentes](docs/usuario/preguntas-frecuentes.md) | Problemas habituales y soluciones |
+| [Privacidad y seguridad](docs/usuario/privacidad-y-seguridad.md) | Qué datos se guardan y dónde |
+| [Historial de versiones](docs/usuario/historial-de-versiones.md) | Novedades de cada versión |
+| [Limitaciones](docs/usuario/limitaciones.md) | Lo que aún no hace o no puede hacer |
+| [Hoja de ruta](docs/usuario/hoja-de-ruta.md) | Lo que viene después |
+| [Todas las funciones](docs/usuario/funciones.md) | Lista detallada |
+
+Los informes técnicos, auditorías y la planificación interna están en [docs](docs/README.md). Para compilar: [docs/desarrollo.md](docs/desarrollo.md).
 
 ## Créditos
 

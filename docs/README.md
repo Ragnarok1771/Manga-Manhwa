@@ -3,6 +3,7 @@
 ## Para usuarios
 
 - [Instalar y configurar](usuario/instalacion.md)
+- [Tutoriales](usuario/tutoriales.md) (todos los temas del centro de tutoriales de la app)
 - [Extensiones y repositorios](usuario/extensiones-y-repositorios.md) (guía para añadir un repositorio a mano, seguridad, proveedores autorizados)
 - [Calendario y avisos](usuario/calendario-y-avisos.md)
 - [Preguntas frecuentes](usuario/preguntas-frecuentes.md)
@@ -10,11 +11,12 @@
 - [Limitaciones conocidas](usuario/limitaciones.md)
 - [Historial de versiones](usuario/historial-de-versiones.md)
 - [Todas las funciones](usuario/funciones.md)
+- [Hoja de ruta](usuario/hoja-de-ruta.md) (versión pública)
 
 ## Informes técnicos y planificación (internos)
 
 - [Documento maestro](documento-maestro.md) — bloques autorizados y registrados (M1–M11)
-- [Hoja de ruta](hoja-de-ruta.md) — estado de cada punto y lo pendiente de verificar en el móvil
+- [Hoja de ruta interna](hoja-de-ruta.md) — estado de cada punto y lo pendiente de verificar en el móvil
 - [M1 — Descargas automáticas](m1-descargas-automaticas.md)
 - [M1.1 — Calendario y avisos (y su cierre correctivo)](m1-1-calendario.md)
 - [Fase previa a M1](fase-previa-m1.md)
