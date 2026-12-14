@@ -1,6 +1,6 @@
 # Tutoriales de Shiori
 
-Shiori incluye un **centro de tutoriales** con 110 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
+Shiori incluye un **centro de tutoriales** con 114 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
 
 - En **Inicio**, el botón del birrete (🎓) de arriba.
 - En **Ajustes › Tutoriales y ayuda** (la primera opción).
@@ -117,6 +117,23 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 10. **Lectura sin conexión** — Leer lo descargado
 11. **Eliminar archivos sin perder progreso** — Liberar espacio
 12. **Descarga frente a precarga** — Permanente o temporal
+13. **Leer la vista previa al activar** — Qué significa cada número
+14. **Borrar todas las descargas de una obra** — Y qué pasa con su descarga automática
+15. **Recuperar capítulos borrados** — Al volver a activar la descarga automática
+16. **Borrar todas las descargas de Shiori** — Liberar todo el espacio
+
+**Borrar descargas y descarga automática (cierre de M1.2).** Borrar un capítulo de una obra con descarga
+automática lo deja como «borrado por ti»: no se vuelve a bajar solo y la obra sigue activada. Al borrar
+**todo** lo de una obra (papelera en Descargas, o menú de descargas de la ficha) la confirmación ofrece
+**«Desactivar también la descarga automática»**, marcada de serie; desmarcada, sigue activada y solo se
+descargan los capítulos que se publiquen después. Al volver a activarla, **«Permitir volver a descargar
+capítulos eliminados»** (marcada de serie) recupera lo borrado de esa obra según la modalidad. La
+confirmación dice cuántos capítulos hay en la fuente, cuántos ya están descargados o en cola, cuántos ya
+leíste (solo con «Capítulos pendientes»; con «Obra completa» también se descargan), cuántos borraste y
+cuántos se pondrán en cola: cada capítulo cuenta una sola vez y el número es el que se pone en cola. La
+modalidad elegida ahí vale solo para esa obra. **Borrar todas las descargas** dice cuántas obras con
+descarga automática se ven afectadas y ofrece desactivarlas (marcado de serie); las demás no cambian.
+Nada de esto toca el progreso, los capítulos leídos, el historial ni la Biblioteca.
 
 **Avisos de las descargas (M1.2).** Mientras se descarga, un único aviso silencioso dice la obra
 (o cuántas obras), «37 de 200 capítulos · 18,5 %» (capítulos terminados del total pedido, no megas), una

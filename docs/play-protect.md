@@ -69,7 +69,8 @@ Ninguna está confirmada: Google no publica los criterios.
 | Punto | Estado | Cambio en M1.2 |
 |---|---|---|
 | Permisos | Solo los necesarios. `REQUEST_INSTALL_PACKAGES` y `UPDATE_PACKAGES_WITHOUT_USER_ACTION` son para el actualizador. `POST_NOTIFICATIONS` es para los avisos. `WAKE_LOCK` y `RECEIVE_BOOT_COMPLETED` los usa WorkManager (reprogramar al reiniciar). | Se quita `FOREGROUND_SERVICE`: lo añadía WorkManager y no se usa. |
-| Actualizador de Shiori | Solo por HTTPS desde la API de GitHub. Comprueba el tamaño, el paquete, que la versión sea más nueva y la firma igual a la instalada. Android vuelve a comprobar la firma al instalar. | Coincidencia con la **huella SHA-256** que GitHub publica del APK. **Solo HTTPS.** Una firma ilegible ya no se da por buena. Busca en el nombre actual del repositorio. Pruebas: `UpdateIntegrityTest` (4). |
+| Actualizador de Shiori (cierre de M1.2) | Huella SHA-256 válida/ausente/mal formada, redirecciones solo HTTPS en cada salto y firma comparada también en Android 8/8.1 (`docs/m1-2-cierre.md` §3). Pruebas: `UpdateIntegrityTest` (10). No es una solución al aviso de Play Protect. | — |
+| Actualizador de Shiori (M1.2) | Solo por HTTPS desde la API de GitHub. Comprueba el tamaño, el paquete, que la versión sea más nueva y la firma igual a la instalada. Android vuelve a comprobar la firma al instalar. | Coincidencia con la **huella SHA-256** que GitHub publica del APK. **Solo HTTPS.** Una firma ilegible ya no se da por buena. Busca en el nombre actual del repositorio. Pruebas: `UpdateIntegrityTest` (4). |
 | Extensiones | Solo de repositorios que el usuario añade, sin repositorios predeterminados. Cada APK tiene que estar firmado con la llave del repositorio, y al actualizar con la misma. Si la llave cambió desde una copia de seguridad, no se añade. Siguen el modo seguro, la contención y el control de ABI. | Sin cambios. |
 | Ejecución de extensiones | Se cargan solo las activadas, en su cargador propio. Una incompatibilidad confirmada las desactiva. | Sin cambios. |
 | Integridad del APK publicado | La CI firma con el certificado de siempre. La entrega comprueba el certificado, el versionCode y la etiqueta. | Sin cambios. |
@@ -115,6 +116,18 @@ Para el usuario habrá un **flujo avanzado**: se configura una vez, con una espe
 - No se ha desactivado R8, el modo seguro, las protecciones de ABI ni la validación de firmas.
 - No se ha añadido nada para esquivar, ocultar o manipular Play Protect.
 - No se ha quitado ningún permiso necesario.
+
+## 7b. Decisión del usuario (cierre de M1.2)
+
+El usuario ha decidido **no** hacer ahora la verificación de desarrollador. Por eso:
+
+- no se ha creado ninguna cuenta de desarrollador ni iniciado ninguna verificación de identidad;
+- no se ha pagado nada ni registrado ningún dispositivo;
+- no se ha publicado Shiori en Google Play.
+
+El aviso queda documentado como **limitación externa**, no como requisito de M2. Las hipótesis del §2
+siguen sin confirmar: no se puede afirmar que Repisa evite el aviso por tener más usuarios ni por ningún
+otro motivo concreto, porque Google no publica sus criterios.
 
 ## 8. Comprobación en el teléfono (al instalar la versión de M1.2)
 

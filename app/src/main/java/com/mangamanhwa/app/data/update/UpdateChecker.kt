@@ -244,12 +244,16 @@ class UpdateChecker(
                 "sin hacer antes una copia de seguridad en Ajustes: desinstalar borra tu biblioteca y tu progreso."
 
         /** Qué pedir a Android para leer las firmas: certificados desde Android 9, firmas antes. */
+        // [sdk] es Build.VERSION.SDK_INT (un parámetro para poder probar cada versión): la API de Android 9
+        // solo se usa cuando sdk >= 28, que Lint no puede deducir de un parámetro.
         @Suppress("DEPRECATION")
+        @android.annotation.SuppressLint("InlinedApi")
         fun signatureFlags(sdk: Int): Int =
             if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
         /** Las firmas de [info] (vacío si no se pudieron leer, que no se da por bueno en un APK descargado). */
         @Suppress("DEPRECATION")
+        @android.annotation.SuppressLint("NewApi")
         fun signersOf(info: android.content.pm.PackageInfo, sdk: Int): Set<String> =
             if (sdk >= 28) {
                 info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()

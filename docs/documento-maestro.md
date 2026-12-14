@@ -246,7 +246,7 @@ Play Protect: `docs/play-protect.md`.
 ## M10 — Bienvenida y centro de tutoriales (adelantado en la revisión de la v1.0.89)
 
 **Estado:** hecho para todas las funciones actuales (detalle en `docs/revision-v1.0.89.md` §6):
-bienvenida de primera instalación, acceso desde Inicio y Ajustes, 110 temas en 12 categorías (107 en la v1.0.89; 3 de Descargas en M1.2),
+bienvenida de primera instalación, acceso desde Inicio y Ajustes, 114 temas en 12 categorías (107 en la v1.0.89; 3 de Descargas en M1.2; 4 de borrado y recuperación en su cierre),
 búsqueda, progreso, capturas reales y funcionamiento sin conexión. **Tarea futura:** mantener y
 ampliar los tutoriales a la vez que cada función nueva (AniList, Descubrir, valoraciones, colecciones,
 estadísticas… cuando se aprueben e implementen), sin describir nada que no exista.

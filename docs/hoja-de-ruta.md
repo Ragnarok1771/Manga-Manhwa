@@ -77,6 +77,17 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
       seguía pendiente de M1.1 y de la v1.0.89.
     - Play Protect: no resuelto; se comprueba en la próxima actualización real.
     - Trabajo detenido aquí: **M2 no empieza sin autorización.**
+11. **Cierre correctivo de M1.2** (revisión de la v1.0.111): borrar todo de una obra o de Shiori ofrece
+    desactivar la descarga automática; reactivar permite recuperar lo borrado (solo de esa obra) con un
+    desglose que coincide con lo que se pone en cola y modalidad por obra (base de datos v21, sin
+    migraciones destructivas); concurrencia de borrado y reconciliación bajo un cerrojo; fichas que se ven
+    al momento con datos y lista guardados (marcados como tales); actualizador con huella SHA-256 en tres
+    estados, redirecciones solo HTTPS y firma desde Android 8; tutoriales (114 temas). Detalle:
+    `docs/m1-2-cierre.md`.
+    - Implementado y probado automáticamente (30 pruebas de aceptación y pruebas de diálogos).
+    - **Pendiente de verificar en el teléfono:** lista en §7 de su informe.
+    - Play Protect: limitación externa; el usuario decidió no registrarse como desarrollador por ahora.
+    - Trabajo detenido aquí: **M2 no empieza sin autorización.**
 
 ### Comprobaciones pendientes de la etapa C (no se borran)
 

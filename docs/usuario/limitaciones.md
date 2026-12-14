@@ -20,3 +20,12 @@
 - Al pausar, el capítulo que estaba a medias vuelve a empezar al reanudar (los terminados se conservan).
 - La velocidad de descarga depende de cada fuente y de la red; las mejoras se midieron con una fuente
   simulada, no en el teléfono.
+- La lista de capítulos guardada para abrir las fichas al momento está en la caché de la app: Android
+  puede borrarla si necesita espacio (entonces la ficha espera a la fuente, como antes). Solo se guarda la
+  última lista de cada fuente vista desde esta versión; las mejoras de apertura se midieron con una fuente
+  simulada, no en el teléfono.
+- Si GitHub no publica la huella SHA-256 de una versión, esa comprobación no se puede hacer: Shiori lo dice
+  y comprueba igualmente el paquete, la versión y la firma.
+- **Google Play Protect** puede pedir analizar cada versión nueva de Shiori. Es una limitación externa: no
+  depende del código de la app, no se ha registrado Shiori como desarrollador (decisión del usuario) y no
+  hay nada que lo esquive. Detalle en [play-protect.md](../play-protect.md).

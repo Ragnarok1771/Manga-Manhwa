@@ -462,10 +462,22 @@ object Tutorials {
         }
         topic("modalidades", "Obra completa y Capítulos pendientes", "Qué se descarga") {
             steps(
-                "Obra completa: todos los capítulos de la historia.",
-                "Capítulos pendientes: solo los que aún no has terminado.",
+                "Obra completa: todos los capítulos de la historia, también los que ya leíste.",
+                "Capítulos pendientes: solo los que aún no has terminado. Los leídos no se descargan.",
             )
-            p("Nunca se descargan avisos, anuncios, reseñas, capítulos de novela ni repetidos, ni lo que quitaste a mano.")
+            p("La modalidad general se elige en Ajustes › Descargas automáticas. Al activar la descarga automática de una obra puedes elegir otra solo para esa obra: la general y las demás obras no cambian.")
+            p("Nunca se descargan avisos, anuncios, reseñas, capítulos de novela ni repetidos, ni lo que borraste a mano (salvo que al activarla pidas recuperarlo).")
+        }
+        topic("vista-previa", "Leer la vista previa al activar", "Qué significa cada número") {
+            p("Antes de activar la descarga automática, Shiori dice cuántos capítulos pondrá en cola y de dónde sale el número. Cada capítulo cuenta una sola vez, en el primer apartado que le toca:")
+            steps(
+                "Capítulos de la historia en la fuente: el total, sin avisos ni repetidos.",
+                "Ya descargados y Ya en la cola: no se piden otra vez.",
+                "Ya leídos: solo con «Capítulos pendientes»; con «Obra completa» se descargan.",
+                "Borrados por ti: los que borraste y no se vuelven a bajar solos.",
+                "Se pondrán en cola: lo que queda. Es exactamente lo que se pondrá en cola al pulsar Activar.",
+            )
+            p("Si cambias la modalidad o la casilla de recuperar lo borrado, los números se recalculan al momento.")
         }
         topic("red", "Wi-Fi y datos móviles", "Cuándo se descarga") {
             p("Con «Solo Wi-Fi» (Ajustes › Descargas automáticas), una descarga automática nunca usa datos móviles: espera al Wi-Fi y, si se pierde a mitad, se pausa sin dejar nada a medias. Las descargas manuales sí usan datos, porque las pides tú.")
@@ -499,7 +511,31 @@ object Tutorials {
             p("Lo descargado se guarda comprimido dentro de Shiori (no sale en la galería) y se lee sin internet. Al tocar una obra en Descargas se abre su ficha con «Solo descargados». El progreso es el mismo con o sin conexión.")
         }
         topic("borrar", "Eliminar archivos sin perder progreso", "Liberar espacio") {
-            p("Borra un capítulo, una obra o todo desde Descargas o la ficha (con confirmación). Nunca se quita el progreso, el historial ni la obra de la Biblioteca. Un capítulo automático que borras a mano no se vuelve a descargar solo.")
+            p("Borra un capítulo, una obra o todo desde Descargas o la ficha (con confirmación). Nunca se quita el progreso, los capítulos leídos, el historial, la obra de la Biblioteca ni MyAnimeList: solo los archivos descargados.")
+            p("Un capítulo que borras de una obra con descarga automática queda apuntado como «borrado por ti» y no se vuelve a descargar solo. Borrar un capítulo nunca desactiva la descarga automática de la obra.")
+        }
+        topic("borrar-obra", "Borrar todas las descargas de una obra", "Y qué pasa con su descarga automática") {
+            steps(
+                "En Descargas, toca la papelera de la obra; o en la ficha, el menú de descargas › «Borrar las descargas de esta obra».",
+                "La confirmación dice cuántos capítulos se borran, cuántos se quitan de la cola y cuánto espacio se libera.",
+                "Si la obra tiene descarga automática, verás «Desactivar también la descarga automática», marcada de serie.",
+            )
+            p("Marcada: se desactiva la descarga automática de esa obra y se quita de la cola lo que había pedido. No se descarga nada más hasta que la vuelvas a activar.")
+            p("Desmarcada: sigue activada. Lo borrado no vuelve a bajarse solo, pero sí los capítulos que se publiquen después.")
+        }
+        topic("recuperar", "Recuperar capítulos borrados", "Al volver a activar la descarga automática") {
+            steps(
+                "En la ficha, pulsa el botón de descarga automática.",
+                "Si borraste capítulos de esa obra, verás «Permitir volver a descargar capítulos eliminados», marcada de serie.",
+                "Marcada: lo borrado vuelve a ponerse en cola según la modalidad. Desmarcada: sigue sin bajarse.",
+            )
+            p("Solo afecta a esa obra y solo cuando lo eliges al activarla. Abrir la ficha, reiniciar el móvil, la revisión periódica, actualizar Shiori o restaurar una copia nunca recuperan lo borrado por su cuenta.")
+            p("Con «Capítulos pendientes», un capítulo borrado que ya leíste tampoco vuelve: se cuenta en «Ya leídos».")
+        }
+        topic("borrar-todo", "Borrar todas las descargas de Shiori", "Liberar todo el espacio") {
+            p("En Descargas, toca «Borrar todas las descargas» (encima de la cola). La confirmación dice cuántos capítulos y obras se borran, cuánto se libera y cuántas obras con descarga automática tenían algo descargado o en cola.")
+            p("«Desactivar también la descarga automática de N obras» viene marcada: se desactiva solo en esas obras; las demás obras con descarga automática no cambian. Desmarcada, siguen activadas y lo borrado no vuelve solo.")
+            p("No se borran el progreso, los capítulos leídos, la Biblioteca, el historial, tus preferencias ni la caché temporal de imágenes (esa se vacía aparte en Ajustes › Almacenamiento).")
         }
         topic("precarga", "Descarga frente a precarga", "Permanente o temporal") {
             p("Una descarga es permanente hasta que la borres y sirve para leer sin conexión. La precarga del lector es temporal (caché): adelanta el siguiente capítulo mientras lees y Android puede borrarla.")
