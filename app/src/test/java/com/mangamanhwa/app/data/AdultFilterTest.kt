@@ -76,17 +76,25 @@ class AdultFilterTest {
         }
     }
 
-    @Test fun searchAsksMangaDexOnlyForWhatWillBeShown() {
-        ContentPrefs.adult.value = true
-        ContentPrefs.showAdult.value = true
-        ContentPrefs.onlyAdult.value = true
-        assertEquals(ContentPrefs.ADULT_RATINGS, ContentPrefs.searchRatings())
+    @Test fun searchAsksMangaDexOnlyForWhatWillBeShown() = runBlocking {
+        // Con los ajustes guardados (no solo los valores en memoria): la app los vuelve a leer de ahí
+        // en segundo plano, y antes la prueba podía ver un valor anterior según el orden de ejecución.
+        settings.setAdultContent(true)
+        settings.setAdultFilter(AdultFilter.ONLY)
+        assertEquals(ContentPrefs.ADULT_RATINGS, settled(ContentPrefs.ADULT_RATINGS))
         // La biblioteca y las fichas siguen pidiendo todo (no se pierde ninguna obra guardada).
         assertEquals(ContentPrefs.ALL_RATINGS, ContentPrefs.ratings())
-        ContentPrefs.onlyAdult.value = false
-        assertEquals(ContentPrefs.ALL_RATINGS, ContentPrefs.searchRatings())
-        ContentPrefs.showAdult.value = false
-        assertEquals(ContentPrefs.SAFE_RATINGS, ContentPrefs.searchRatings())
+        settings.setAdultFilter(AdultFilter.ALL)
+        assertEquals(ContentPrefs.ALL_RATINGS, settled(ContentPrefs.ALL_RATINGS))
+        settings.setAdultFilter(AdultFilter.EXCLUDE)
+        assertEquals(ContentPrefs.SAFE_RATINGS, settled(ContentPrefs.SAFE_RATINGS))
+    }
+
+    /** Lo que pide la búsqueda una vez que la app ha aplicado los ajustes guardados (como mucho 2 s). */
+    private fun settled(expected: Any): Any {
+        val until = System.currentTimeMillis() + 2_000
+        while (ContentPrefs.searchRatings() != expected && System.currentTimeMillis() < until) Thread.sleep(10)
+        return ContentPrefs.searchRatings()
     }
 
     @Test fun selectorIsRememberedAndNeedsConfirmedAge() = runBlocking {

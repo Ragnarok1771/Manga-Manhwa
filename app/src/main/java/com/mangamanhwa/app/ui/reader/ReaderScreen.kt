@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -134,6 +135,7 @@ fun ReaderScreen(
                     runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
                     now = runtimeSnapshot(loader, LocalContext.current),
                 ) + "\n\n" + viewModel.metrics.trace.describe(page) + "\n" + viewModel.metrics.trace.summary() +
+                    "\n\n" + viewModel.metrics.prefetch.describe() +
                     "\n\n" + viewModel.progressDiagnosis()
             }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -204,10 +206,12 @@ fun ReaderScreen(
         }
     }
 
-    // Capítulos siguientes (§4): de una en una, solo al disco y solo cuando ya están pedidas todas las
-    // páginas que quedan del actual. Se cancela al cambiar de capítulo o de modo; nada se repite.
+    // Capítulos siguientes (§4; M1.2, anexo del lector §6): de una en una, solo al disco, y siempre
+    // después de lo que se lee. Empieza en cuanto se ve la primera imagen del actual (sus primeras
+    // páginas) y sigue con el resto desde la mitad del capítulo: así, con «Siguiente», la primera imagen
+    // ya está. Un solo bucle por capítulo: los cambios no cancelan la imagen que se está pidiendo.
     val upcoming by viewModel.prefetch.collectAsStateWithLifecycle()
-    val imagesAllowed = ready && PrefetchPlan.imagesAllowed(state.currentPage, state.pages.size, PREFETCH_AHEAD)
+    val firstImageShown by viewModel.firstImageShown.collectAsStateWithLifecycle()
     // Con el lector abierto, las descargas piden menos imágenes a la vez (lo que se lee va primero, M1.2).
     DisposableEffect(Unit) {
         com.mangamanhwa.app.data.ReaderPriority.readerOpened()
@@ -221,51 +225,52 @@ fun ReaderScreen(
                     ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
             }.getOrDefault(false)
         }
-        onDispose { viewModel.unmetered = { false } }
-    }
-    LaunchedEffect(chapterId, state.mode, imagesAllowed, upcoming) {
-        if (!imagesAllowed) return@LaunchedEffect
         val loader = SingletonImageLoader.get(context)
-        for (target in upcoming.filter { it.forChapter == chapterId }) {
-            for (url in target.pages) {
-                // Ya pedida: solo se salta si sigue en la caché (la caché pudo descartarla por su límite).
-                if (!viewModel.prefetched.claim(url)) {
-                    if (inDiskCache(loader, url)) continue
-                }
-                // Se perdió el Wi-Fi con «solo Wi-Fi»: no se gastan datos móviles.
-                if (!viewModel.prefetchAllowedNow()) {
-                    viewModel.prefetched.release(url)
-                    return@LaunchedEffect
-                }
-                // Lo que se ve va antes (Anexo I §9): si una página visible se está cargando, se espera a
-                // que termine (como mucho unos segundos) y luego se sigue.
-                com.mangamanhwa.app.data.ReaderPriority.awaitReader()
-                val started = System.currentTimeMillis()
+        viewModel.imageCached = { url -> inDiskCache(loader, url) }
+        onDispose {
+            viewModel.unmetered = { false }
+            viewModel.imageCached = { false }
+        }
+    }
+    LaunchedEffect(chapterId, state.mode) {
+        if (chapterId == null) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        val prefetcher = ImagePrefetcher(
+            memory = viewModel.prefetched,
+            status = viewModel.metrics.prefetch,
+            fetch = { url ->
                 com.mangamanhwa.app.data.ReaderPriority.prefetching = true
-                val result = try {
+                try {
                     loader.execute(
                         ImageRequest.Builder(context)
                             .data(url)
                             .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                             .decoderFactory(DiskOnlyDecoder)
                             .build(),
-                    )
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    viewModel.prefetched.release(url) // A medias: se podrá pedir otra vez.
-                    throw e
+                    ) is coil3.request.SuccessResult
                 } finally {
                     com.mangamanhwa.app.data.ReaderPriority.prefetching = false
                 }
-                if (result is coil3.request.SuccessResult) {
-                    viewModel.metrics.prefetchedPage()
-                    viewModel.metrics.imageLoaded(System.currentTimeMillis() - started)
-                } else {
-                    // Falló (la fuente limita o no responde): se deja para cuando se abra; no se insiste.
-                    viewModel.prefetched.release(url)
-                    return@LaunchedEffect
+            },
+            inCache = { url -> inDiskCache(loader, url) },
+            allowedNow = viewModel::prefetchAllowedNow,
+            awaitTurn = {
+                // Lo que se ve va antes (Anexo I §9) y luego la ventana de páginas del actual.
+                com.mangamanhwa.app.data.ReaderPriority.awaitReader()
+                kotlinx.coroutines.withTimeoutOrNull(WINDOW_WAIT_MS) {
+                    requests.values.toList().forEach { it.job.join() }
                 }
-            }
-        }
+            },
+            metrics = viewModel.metrics,
+        )
+        prefetcher.run(
+            snapshotFlow {
+                ImagePrefetcher.Input(
+                    PrefetchPlan.stage(firstImageShown, state.currentPage, state.pages.size, PREFETCH_AHEAD),
+                    upcoming.filter { it.forChapter == chapterId },
+                )
+            },
+        )
     }
 
     Box(
@@ -746,6 +751,9 @@ private const val RESTORE_WAIT_MS = 15_000L
 
 /** Páginas que se descargan por adelantado mientras se lee. */
 private const val PREFETCH_AHEAD = 6
+
+/** Lo más que la precarga de los siguientes espera a la ventana de páginas del actual. */
+private const val WINDOW_WAIT_MS = 15_000L
 
 /** Aviso discreto al final de un capítulo que no se ha dado por leído solo. */
 @Composable

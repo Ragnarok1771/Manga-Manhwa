@@ -39,7 +39,41 @@ object PrefetchPlan {
 
     /** ¿Sirve aún una lista de páginas pedida en [fetchedAt]? */
     fun fresh(fetchedAt: Long, now: Long = System.currentTimeMillis()): Boolean = now - fetchedAt < PAGE_LIST_TTL_MS
+
+    /** Primeras páginas de cada capítulo siguiente que se preparan pronto (M1.2, anexo del lector §6). */
+    const val HEAD_PAGES = 8
+
+    /** Fallos seguidos tras los que se para la precarga de imágenes (la fuente limita o no responde). */
+    const val MAX_FAILURES_IN_A_ROW = 3
+
+    /** Hasta dónde se pueden preparar ya las imágenes de los capítulos siguientes. */
+    enum class Stage { NONE, HEAD, ALL }
+
+    /**
+     * M1.2 (anexo definitivo del lector §6): antes solo empezaba en las últimas páginas, así que con
+     * «Siguiente» la primera imagen aún no estaba. Ahora, en cuanto se ve la primera imagen del actual,
+     * se preparan las [HEAD_PAGES] primeras del siguiente; el resto, desde la mitad del capítulo (o cuando
+     * ya están pedidas todas las que quedan del actual). Las del actual siempre van antes (la pantalla
+     * espera a que termine su ventana y a la página visible antes de cada imagen precargada).
+     */
+    fun stage(firstImageSeen: Boolean, currentPage: Int, total: Int, ahead: Int): Stage = when {
+        total <= 0 || !firstImageSeen -> Stage.NONE
+        imagesAllowed(currentPage, total, ahead) || currentPage * 2 >= total -> Stage.ALL
+        else -> Stage.HEAD
+    }
+
+    /**
+     * Lista para abrir un capítulo cuya lista precargada ya caducó ([stale]) y se volvió a pedir
+     * ([fresh]): las páginas cuya imagen ya está en el disco con la dirección antigua la conservan
+     * ([cached]), así se aprovecha lo precargado aunque la fuente dé direcciones nuevas (p. ej. otro
+     * servidor de MangaDex). Si no coinciden en número de páginas, la nueva sin más.
+     */
+    fun merge(stale: List<String>, fresh: List<String>, cached: (String) -> Boolean): List<String> =
+        if (stale.size != fresh.size) fresh else fresh.mapIndexed { i, url -> if (cached(stale[i])) stale[i] else url }
 }
+
+/** Una lista de páginas precargada y si sigue fresca. */
+data class PreparedList(val pages: List<String>, val fresh: Boolean)
 
 /**
  * Lo que el lector recuerda de la precarga (auditoría v1.0.74 §6), acotado a la ventana actual: las
@@ -58,6 +92,17 @@ class PrefetchMemory(private val now: () -> Long = System::currentTimeMillis) {
     /** Saca la lista de [chapterId] para abrirlo (si sigue fresca). */
     @Synchronized fun take(chapterId: String): List<String>? =
         lists.remove(chapterId)?.takeIf { (at, _) -> PrefetchPlan.fresh(at, now()) }?.second
+
+    /**
+     * Saca la lista de [chapterId] aunque haya caducado (dice si sigue fresca): sus imágenes pueden
+     * estar ya en el disco con esas direcciones (ver [PrefetchPlan.merge]).
+     */
+    @Synchronized fun takeAny(chapterId: String): PreparedList? =
+        lists.remove(chapterId)?.let { (at, pages) -> PreparedList(pages, PrefetchPlan.fresh(at, now())) }
+
+    /** La lista de [chapterId] aunque haya caducado (sin quitarla). */
+    @Synchronized fun anyList(chapterId: String): PreparedList? =
+        lists[chapterId]?.let { (at, pages) -> PreparedList(pages, PrefetchPlan.fresh(at, now())) }
 
     @Synchronized fun put(chapterId: String, pages: List<String>) {
         lists[chapterId] = now() to pages
@@ -113,6 +158,9 @@ class ReaderMetrics {
 
     /** Qué le pasa a cada página (M1.2, anexo «páginas negras» §7). */
     val trace = PageTrace()
+
+    /** Qué hace la precarga de imágenes de los capítulos siguientes (M1.2, anexo del lector §15). */
+    val prefetch = PrefetchStatus()
 
     /** Capítulos abiertos desde que se entró al lector (para relacionar los tirones con sesiones largas). */
     @Volatile var chaptersOpened: Int = 0
@@ -172,6 +220,7 @@ class ReaderMetrics {
         transitionMs = ms
         chaptersOpened++
         trace.reset()
+        prefetch.reset()
     }
 
     fun firstImage(ms: Long) {

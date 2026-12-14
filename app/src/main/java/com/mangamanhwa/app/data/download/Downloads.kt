@@ -516,6 +516,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                     next++
                                 }
                                 val bytes = pending.removeFirst().await()
+                                // También al recibir cada una: con varias a la vez, el Wi-Fi pudo perderse entretanto.
+                                if (autoWifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
                                 val writeStarted = System.nanoTime()
                                 // Guardadas tal cual (STORED): las imágenes ya vienen comprimidas.
                                 val entry = ZipEntry("%04d.%s".format(index + 1, extensionOf(bytes))).apply {

@@ -162,6 +162,13 @@ class ReaderViewModel(
     private var readyAt = 0L
     private var firstImageSeen = false
 
+    /** Ya se vio la primera imagen del capítulo abierto: la precarga de los siguientes puede empezar. */
+    private val _firstImageShown = MutableStateFlow(false)
+    val firstImageShown: StateFlow<Boolean> = _firstImageShown.asStateFlow()
+
+    /** Lo pone la pantalla: ¿está ya esta imagen en la caché de disco? (para aprovechar lo precargado). */
+    @Volatile var imageCached: suspend (String) -> Boolean = { false }
+
     /** Páginas que no cargaron y sus reintentos (por índice). Se vacía al cambiar de capítulo. */
     val pageRetry = androidx.compose.runtime.mutableStateMapOf<Int, PageRetry>()
 
@@ -291,10 +298,10 @@ class ReaderViewModel(
                 val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
                 val listStart = System.currentTimeMillis()
                 // Una lista precargada solo si no se ha descargado entretanto (lo descargado va primero).
-                val ready = prefetched.take(chapter.id)
+                val prepared = prefetched.takeAny(chapter.id)
                     ?.takeIf { repository.downloads?.localPages(chapter.id) == null }
-                val pages = ready ?: repository.pageUrls(chapter.id, userSettings.dataSaver)
-                metrics.pageList(System.currentTimeMillis() - listStart, fromPrefetch = ready != null)
+                val pages = openingPages(chapter, prepared, userSettings.dataSaver)
+                metrics.pageList(System.currentTimeMillis() - listStart, fromPrefetch = prepared != null)
                 if (pages.isEmpty()) error("Este capítulo no tiene páginas.")
                 val progress = repository.progress(chapter.id)
                 val resumeAt = restore?.takeIf { chapter.id == saved.get<String>(KEY_CHAPTER) }
@@ -340,6 +347,7 @@ class ReaderViewModel(
                 markActive()
                 readyAt = System.currentTimeMillis()
                 firstImageSeen = false
+                _firstImageShown.value = false
                 metrics.transition(readyAt - openedAt)
                 startPrefetch(chapter)
                 readLog.add("Abierto ${ReadLog.short(chapter.id)} en la página ${start + 1} de ${pages.size}${if (alreadyRead) " (ya leído)" else ""}")
@@ -355,6 +363,47 @@ class ReaderViewModel(
     }
 
     fun retry() = openChapter(requestedChapterId)
+
+    private suspend fun onDisk(url: String): Boolean = try {
+        imageCached(url)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * La lista con la que se abre [chapter] (M1.2, anexo del lector §6). Precargada y fresca: tal cual.
+     * Caducada (más de [PrefetchPlan.PAGE_LIST_TTL_MS]): si todas sus imágenes ya están en el disco, se
+     * usa (no hace falta la red); si no, se pide otra y se conservan las direcciones de las imágenes que
+     * ya están en el disco. Antes se tiraba y lo precargado no se aprovechaba si la fuente cambiaba las
+     * direcciones. Lo que se aprovechó queda en el diagnóstico.
+     */
+    private suspend fun openingPages(chapter: Chapter, prepared: PreparedList?, dataSaver: Boolean): List<String> {
+        if (prepared == null) {
+            metrics.prefetch.opened("sin precarga (lista pedida al abrirlo)")
+            return repository.pageUrls(chapter.id, dataSaver)
+        }
+        val cached = prepared.pages.filterTo(HashSet()) { onDisk(it) }
+        val ready = "${cached.size} de ${prepared.pages.size} imágenes ya en el disco"
+        if (prepared.fresh || cached.size == prepared.pages.size) {
+            metrics.prefetch.opened("lista precargada${if (prepared.fresh) "" else " (caducada, pero completa en el disco)"}, $ready")
+            return prepared.pages
+        }
+        val fresh = try {
+            repository.pageUrls(chapter.id, dataSaver)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cached.isEmpty()) throw e
+            metrics.prefetch.opened("lista precargada caducada y la fuente no respondió; $ready")
+            return prepared.pages
+        }
+        val merged = PrefetchPlan.merge(prepared.pages, fresh) { it in cached }
+        val kept = merged.indices.count { merged[it] != fresh[it] }
+        metrics.prefetch.opened("lista precargada caducada, pedida de nuevo; se aprovechan $kept imágenes ya en el disco")
+        return merged
+    }
 
     /**
      * Prepara los capítulos siguientes (§4): primero su lista de páginas, de uno en uno y con pausa
@@ -376,16 +425,24 @@ class ReaderViewModel(
             for (target in targets) {
                 if (!prefetchNetworkOk(options)) break
                 if (repository.downloads?.localPages(target.id) != null) continue
-                val cached = prefetched.list(target.id)
-                val pages = cached ?: try {
-                    repository.remotePageUrls(target.id, userSettings.dataSaver).also {
+                val known = prefetched.anyList(target.id)
+                val pages = known?.takeIf { it.fresh }?.pages ?: try {
+                    val fresh = repository.remotePageUrls(target.id, userSettings.dataSaver)
+                    // Caducada: las imágenes ya guardadas con la dirección antigua se conservan (no se repiten).
+                    val merged = known?.let { old ->
+                        val saved = old.pages.filterTo(HashSet()) { onDisk(it) }
+                        PrefetchPlan.merge(old.pages, fresh) { it in saved }
+                    } ?: fresh
+                    merged.also {
                         prefetched.put(target.id, it)
                         metrics.prefetchedList()
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    break // La fuente no responde: no se insiste (se pedirá al abrirlo).
+                    // La fuente no responde: no se insiste (se pedirá al abrirlo). Lo ya guardado se aprovecha.
+                    known?.pages?.let { out += PrefetchTarget(current.id, target.id, it); _prefetch.value = out.toList() }
+                    break
                 }
                 if (pages.isEmpty()) continue
                 out += PrefetchTarget(current.id, target.id, pages)
@@ -524,6 +581,7 @@ class ReaderViewModel(
         if (index in pageRetry) pageRetry.remove(index)
         if (!firstImageSeen && readyAt > 0) {
             firstImageSeen = true
+            _firstImageShown.value = true
             metrics.firstImage(System.currentTimeMillis() - readyAt)
         }
     }
