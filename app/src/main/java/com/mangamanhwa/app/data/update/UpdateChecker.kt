@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -36,6 +37,18 @@ private data class GhAsset(
     val digest: String? = null,
 )
 
+/** Lo que dice GitHub de la huella SHA-256 del APK publicado. */
+enum class DigestState {
+    /** Hay una huella SHA-256 válida: la descarga tiene que coincidir con ella. */
+    VALID,
+
+    /** GitHub no da huella (versiones antiguas): no se puede comprobar, y no se dice que se comprobó. */
+    ABSENT,
+
+    /** Hay algo, pero no es una huella SHA-256 válida: no se descarga (no se sabe con qué comparar). */
+    MALFORMED,
+}
+
 data class AppUpdate(
     val tag: String,
     val versionCode: Int,
@@ -44,7 +57,14 @@ data class AppUpdate(
     val sizeBytes: Long,
     /** SHA-256 del APK publicado (en hexadecimal), si GitHub la da: la descarga tiene que coincidir. */
     val sha256: String? = null,
+    val digest: DigestState = if (sha256 != null) DigestState.VALID else DigestState.ABSENT,
 )
+
+/**
+ * El APK descargado y comprobado. [sha256Verified]: coincidió con la huella de GitHub (false = GitHub no
+ * la daba; se comprobaron igualmente el paquete, la versión y la firma).
+ */
+data class DownloadedUpdate(val file: File, val sha256Verified: Boolean)
 
 /**
  * Busca nuevas versiones en las "Releases" del repositorio de GitHub.
@@ -54,13 +74,31 @@ class UpdateChecker(
     private val client: OkHttpClient,
     private val json: Json,
 ) {
+    /**
+     * Las redirecciones se siguen a mano (cierre de M1.2 §13): cada salto tiene que ser HTTPS. Así una
+     * redirección a una dirección sin cifrar nunca se sigue, ni siquiera a mitad de camino.
+     */
+    private val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+
+    /** Pide [url] siguiendo como mucho [MAX_REDIRECTS] redirecciones, todas por HTTPS. */
+    private fun secureCall(url: String, configure: Request.Builder.() -> Unit = {}): okhttp3.Response {
+        var current = url.toHttpUrlOrNull() ?: throw IOException("Dirección de descarga no válida.")
+        repeat(MAX_REDIRECTS + 1) {
+            if (!current.isHttps) throw IOException(INSECURE_REDIRECT)
+            val response = noRedirects.newCall(Request.Builder().url(current).apply(configure).build()).execute()
+            if (!response.isRedirect) return response
+            val location = response.header("Location")
+            response.close()
+            current = location?.let { current.resolve(it) } ?: throw IOException("Redirección sin destino.")
+        }
+        throw IOException("Demasiadas redirecciones.")
+    }
+
     /** Devuelve la actualización disponible, o null si ya se tiene la última versión. */
     suspend fun check(): AppUpdate? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")
-            .header("Accept", "application/vnd.github+json")
-            .build()
-        val release = client.newCall(request).execute().use { response ->
+        val release = secureCall("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest") {
+            header("Accept", "application/vnd.github+json")
+        }.use { response ->
             if (response.code == 404) return@withContext null // Aún no hay versiones publicadas.
             if (!response.isSuccessful) throw IOException("GitHub respondió ${response.code}")
             json.decodeFromString<GhRelease>(response.body.string())
@@ -81,6 +119,7 @@ class UpdateChecker(
             apkUrl = apk.downloadUrl,
             sizeBytes = apk.size,
             sha256 = sha256Of(apk.digest),
+            digest = digestState(apk.digest),
         )
     }
 
@@ -88,15 +127,17 @@ class UpdateChecker(
      * Descarga el APK a la caché privada de la app informando del progreso (0..1).
      * Comprueba que llegó completo y que es una versión válida de esta misma app antes de devolverlo.
      */
-    suspend fun download(context: Context, update: AppUpdate, onProgress: (Float) -> Unit): File =
+    suspend fun download(context: Context, update: AppUpdate, onProgress: (Float) -> Unit): DownloadedUpdate =
         withContext(Dispatchers.IO) {
+            if (update.digest == DigestState.MALFORMED || (update.digest == DigestState.VALID && update.sha256 == null)) {
+                throw IOException(MALFORMED_DIGEST)
+            }
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "shiori-${update.tag}.apk")
             // Se borran las descargas antiguas (nunca la que se va a instalar ahora).
             dir.listFiles()?.filter { it != target }?.forEach { it.delete() }
             val partial = File(dir, "${target.name}.part").apply { delete() }
-            val request = Request.Builder().url(update.apkUrl).build()
-            client.newCall(request).execute().use { response ->
+            secureCall(update.apkUrl).use { response ->
                 if (!response.isSuccessful) throw IOException("No se pudo descargar (${response.code})")
                 val body = response.body
                 val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
@@ -117,38 +158,40 @@ class UpdateChecker(
                 partial.delete()
                 throw IOException("La descarga llegó incompleta. Inténtalo de nuevo.")
             }
-            update.sha256?.let { expected ->
+            val checked = update.sha256?.let { expected ->
                 if (!expected.equals(fileSha256(partial), ignoreCase = true)) {
                     partial.delete()
                     throw IOException("La descarga no coincide con la publicada en GitHub. Inténtalo de nuevo.")
                 }
-            }
+                true
+            } ?: false
             target.delete()
             if (!partial.renameTo(target)) throw IOException("No se pudo guardar la descarga.")
-            verify(context, target)
-            target
+            try {
+                verify(context, target)
+            } catch (e: IOException) {
+                target.delete()
+                throw e
+            }
+            DownloadedUpdate(target, sha256Verified = checked)
         }
 
     /** Revisa que el APK sea de Shiori, más nuevo que el instalado y firmado con la misma clave. */
+    /**
+     * Revisa que el APK sea de Shiori, más nuevo que el instalado y firmado con la misma clave. La firma se
+     * compara en todas las versiones de Android que admite Shiori (8.0 en adelante): desde Android 9 con
+     * los certificados de firma; en Android 8 y 8.1, con las firmas del paquete (la API de entonces).
+     */
     private fun verify(context: Context, apk: File) {
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
-        val archive = pm.getPackageArchiveInfo(apk.path, flags)
+        val sdk = Build.VERSION.SDK_INT
+        val archive = pm.getPackageArchiveInfo(apk.path, signatureFlags(sdk))
             ?: throw IOException("El archivo descargado no es un APK válido. Inténtalo de nuevo.")
         if (archive.packageName != context.packageName) throw IOException("El APK descargado no es de Shiori.")
         val newCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archive)
         if (newCode <= BuildConfig.VERSION_CODE) throw IOException("La versión descargada no es más nueva.")
-        if (Build.VERSION.SDK_INT >= 28) {
-            val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val mine = installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-            val theirs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-            if (!sameSigners(mine, theirs)) {
-                throw IOException(
-                    "La actualización está firmada con otra clave. Desinstala esta versión de prueba " +
-                        "e instala la de GitHub una vez; desde ahí las actualizaciones funcionarán solas.",
-                )
-            }
-        }
+        val installed = pm.getPackageInfo(context.packageName, signatureFlags(sdk))
+        if (!sameSigners(signersOf(installed, sdk), signersOf(archive, sdk))) throw IOException(OTHER_KEY)
     }
 
     /**
@@ -184,9 +227,46 @@ class UpdateChecker(
     }
 
     companion object {
+        const val MAX_REDIRECTS = 5
+
+        const val INSECURE_REDIRECT =
+            "La descarga se redirigió a una dirección sin cifrar (no HTTPS) y se ha detenido. No se ha instalado nada."
+
+        const val MALFORMED_DIGEST =
+            "GitHub da una huella del archivo que no se puede leer, así que no se puede comprobar la descarga y no se " +
+                "descarga. No se ha instalado nada; inténtalo más tarde."
+
+        /** Firma distinta: nunca se propone desinstalar como primera solución (se perderían los datos). */
+        const val OTHER_KEY =
+            "La actualización no está firmada con la misma clave que la Shiori instalada, así que Android no la " +
+                "instalaría encima. No se ha instalado nada y tus datos siguen intactos. Suele pasar si la Shiori " +
+                "instalada no es la publicada en GitHub (por ejemplo, una compilación de prueba). No la desinstales " +
+                "sin hacer antes una copia de seguridad en Ajustes: desinstalar borra tu biblioteca y tu progreso."
+
+        /** Qué pedir a Android para leer las firmas: certificados desde Android 9, firmas antes. */
+        @Suppress("DEPRECATION")
+        fun signatureFlags(sdk: Int): Int =
+            if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+        /** Las firmas de [info] (vacío si no se pudieron leer, que no se da por bueno en un APK descargado). */
+        @Suppress("DEPRECATION")
+        fun signersOf(info: android.content.pm.PackageInfo, sdk: Int): Set<String> =
+            if (sdk >= 28) {
+                info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+            } else {
+                info.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+            }
+
+        /** VALID, ABSENT (no hay) o MALFORMED (hay algo que no es una huella SHA-256 válida). */
+        fun digestState(digest: String?): DigestState = when {
+            digest.isNullOrBlank() -> DigestState.ABSENT
+            sha256Of(digest) != null -> DigestState.VALID
+            else -> DigestState.MALFORMED
+        }
+
         /** "sha256:abc…" → "abc…" (null si no hay huella o es de otro tipo). */
         fun sha256Of(digest: String?): String? =
-            digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
+            digest?.trim()?.takeIf { it.startsWith("sha256:", ignoreCase = true) }?.substring(7)?.lowercase()
                 ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
 
         fun fileSha256(file: File): String {

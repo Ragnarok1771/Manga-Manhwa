@@ -43,6 +43,8 @@ data class UpdateState(
     val downloadProgress: Float? = null,
     /** Descargado: se está pasando a Android para que lo instale. */
     val installing: Boolean = false,
+    /** Lo comprobado de la descarga que se está instalando (null = aún nada). */
+    val checked: com.mangamanhwa.app.data.update.DownloadedUpdate? = null,
     val message: String? = null,
 )
 
@@ -115,16 +117,16 @@ class UpdateViewModel(
         viewModelScope.launch {
             _state.update { it.copy(downloadProgress = 0f, message = null) }
             runCatching {
-                val apk = checker.download(app, update) { p ->
+                val downloaded = checker.download(app, update) { p ->
                     // Solo cuando cambia el porcentaje (no en cada trozo descargado).
                     val pct = (p * 100).toInt()
                     if (pct != ((_state.value.downloadProgress ?: 0f) * 100).toInt()) {
                         _state.update { it.copy(downloadProgress = p) }
                     }
                 }
-                _state.update { it.copy(downloadProgress = null, installing = true) }
+                _state.update { it.copy(downloadProgress = null, installing = true, checked = downloaded) }
                 // Copiar el APK al instalador es lento: fuera del hilo de la pantalla.
-                withContext(Dispatchers.IO) { checker.install(app, apk) }
+                withContext(Dispatchers.IO) { checker.install(app, downloaded.file) }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update {
@@ -150,6 +152,25 @@ internal fun downloadText(progress: Float, sizeBytes: Long): String {
     return "$percent (${oneDecimal(p * mb)} de ${oneDecimal(mb)} MB)"
 }
 
+/** Qué se comprobó de la descarga (nunca se dice que se comprobó la huella si GitHub no la daba). */
+internal fun checkedText(sha256Verified: Boolean): String =
+    if (sha256Verified) {
+        "Comprobado: coincide con la huella SHA-256 publicada en GitHub, es Shiori, es más nueva y está firmada con la misma clave."
+    } else {
+        "Comprobado: es Shiori, es más nueva y está firmada con la misma clave. GitHub no publica la huella SHA-256 " +
+            "de esta versión, así que esa comprobación no se ha podido hacer."
+    }
+
+/** Aviso antes de descargar si GitHub no da la huella SHA-256 (o la da mal). null = la da bien. */
+internal fun digestText(digest: com.mangamanhwa.app.data.update.DigestState): String? = when (digest) {
+    com.mangamanhwa.app.data.update.DigestState.VALID -> null
+    com.mangamanhwa.app.data.update.DigestState.ABSENT ->
+        "GitHub no publica la huella SHA-256 de esta versión: Shiori comprobará igualmente que es Shiori, que es más " +
+            "nueva y que está firmada con la misma clave."
+    com.mangamanhwa.app.data.update.DigestState.MALFORMED ->
+        "La huella del archivo que da GitHub no se puede leer: por seguridad, esta versión no se descargará."
+}
+
 @Composable
 fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -170,6 +191,15 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                             "revisa la app (si te pregunta, elige \"Instalar de todas formas\").",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    state.checked?.let { checked ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            checkedText(checked.sha256Verified),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("update_checked"),
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Cuando termine, Shiori se cerrará sola y te llegará una notificación para volver a abrirla.",
@@ -191,6 +221,15 @@ fun UpdateDialog(viewModel: UpdateViewModel, context: Context) {
                         modifier = Modifier
                             .heightIn(max = 200.dp)
                             .verticalScroll(rememberScrollState()),
+                    )
+                }
+                digestText(update.digest)?.let { note ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("update_digest"),
                     )
                 }
                 state.message?.let { message ->
