@@ -119,7 +119,8 @@ pasar, el diagnóstico del lector ahora explica el motivo; conviene copiarlo.
   notificaciones, copias de seguridad, personalización y solución de problemas.
   - Hay búsqueda local y progreso por tema, que se puede reiniciar.
   - Cada tema tiene pasos y accesos directos a la pantalla correspondiente cuando existe.
-  - 11 capturas reales de la app, guardadas en la propia app.
+  - 11 capturas reales de la app, guardadas en la propia app. Mientras se carga una, su hueco ya
+    ocupa su tamaño, para que el texto y los botones de debajo no salten.
   - La relación completa está en `docs/usuario/tutoriales.md`, generada del mismo contenido de la app.
 - **Nada no implementado se presenta como disponible.** La prueba t02 comprueba que AniList
   solo aparece como pendiente y que no se mencionan Descubrir ni las colecciones (bloques futuros).
@@ -196,6 +197,11 @@ vista y progreso de tutoriales), pero ninguna preferencia existente cambia por s
 Dos pruebas del Calendario fallaban según la hora a la que se ejecutaban: de madrugada, «hoy a las 12»
 todavía no había llegado, y un lunes coincidía con el día manual de la prueba. Eran fallos de las
 pruebas, no de la app. Se corrigieron para que no dependan de la hora ni del día.
+
+Dos pruebas de los tutoriales fallaban a veces al ejecutar la suite entera. La causa era que una captura
+se carga en segundo plano y, al aparecer, desplazaba lo de debajo. Esto sí afectaba a la app: el botón de
+un tema podía moverse justo al tocarlo. Ahora el hueco de la captura se reserva desde el principio, y la
+prueba espera a que la captura esté cargada.
 
 ## 10. Comprobaciones para el teléfono
 

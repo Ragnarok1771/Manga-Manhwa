@@ -519,6 +519,9 @@ private fun Note(icon: ImageVector, text: String, accent: androidx.compose.ui.gr
     }
 }
 
+/** Proporción de las capturas de pantalla completa (ancho / alto), para reservar su hueco al cargar. */
+private const val PLACEHOLDER_RATIO = 540f / 1171f
+
 /** Ruta de una captura dentro del APK. */
 fun tutorialImagePath(name: String) = "tutorials/$name.webp"
 
@@ -526,27 +529,39 @@ fun tutorialImagePath(name: String) = "tutorials/$name.webp"
 @Composable
 private fun Screenshot(image: TutorialBlock.Image) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, image.name) {
+    // null: cargando; Result con null: no se pudo leer (no se muestra nada).
+    val loaded by produceState<Result<ImageBitmap?>?>(null, image.name) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 context.assets.open(tutorialImagePath(image.name)).use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
-            }.getOrNull()
+            }
         }
     }
     var zoom by remember { mutableStateOf(false) }
-    val bmp = bitmap ?: return
+    val state = loaded
+    // Que no se pudo leer: no se muestra nada.
+    if (state != null && state.getOrNull() == null) return
+    val bmp = state?.getOrNull()
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        Image(
-            bmp,
-            contentDescription = image.caption,
-            modifier = Modifier
-                .fillMaxWidth(0.72f)
-                .aspectRatio(bmp.width / bmp.height.toFloat())
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .clickable { zoom = true }
-                .testTag("tutorial_image_${image.name}"),
-        )
+        if (bmp == null) {
+            // Mientras se lee, el hueco ya ocupa lo que ocupará la captura: lo de debajo no salta al aparecer.
+            Box(
+                Modifier.fillMaxWidth(0.72f).aspectRatio(PLACEHOLDER_RATIO).clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+        } else {
+            Image(
+                bmp,
+                contentDescription = image.caption,
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .aspectRatio(bmp.width / bmp.height.toFloat())
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                    .clickable { zoom = true }
+                    .testTag("tutorial_image_${image.name}"),
+            )
+        }
         Text(
             image.caption,
             style = MaterialTheme.typography.bodySmall,
@@ -555,7 +570,7 @@ private fun Screenshot(image: TutorialBlock.Image) {
             modifier = Modifier.padding(top = 6.dp),
         )
     }
-    if (zoom) {
+    if (zoom && bmp != null) {
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { zoom = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
