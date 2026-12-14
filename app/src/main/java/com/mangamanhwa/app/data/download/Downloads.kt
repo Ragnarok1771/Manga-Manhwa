@@ -573,7 +573,9 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                     next++
                                 }
                                 val bytes = pending.removeFirst().await()
-                                // También al recibir cada una: con varias a la vez, el Wi-Fi pudo perderse entretanto.
+                                // También al recibir cada una: con varias a la vez, el Wi-Fi pudo perderse entretanto,
+                                // o el usuario pudo pausar o cancelar (se para ya, sin dejar nada a medias).
+                                if (stopRequested(row, isStopped)) return@coroutineScope
                                 if (autoWifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
                                 val writeStarted = System.nanoTime()
                                 // Guardadas tal cual (STORED): las imágenes ya vienen comprimidas.

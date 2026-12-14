@@ -113,6 +113,8 @@ class ReaderBlackPagesTest {
     private val visible = androidx.compose.runtime.mutableStateOf(true)
     /** Reintentos pedidos con «Reintentar página», como los lleva el lector. */
     private val retries = mutableStateMapOf<Int, PageRetry>()
+    /** El último error de cada página (para decir por qué falló, si una prueba falla). */
+    private val errors = ConcurrentHashMap<Int, String>()
 
     private fun show(urls: List<String>) {
         val infos = mutableStateMapOf<String, PageInfo>()
@@ -123,6 +125,7 @@ class ReaderBlackPagesTest {
                         VerticalPage(
                             url, index, WIDTH, infos[url], onInfo = { infos[url] = it },
                             retry = retries[index],
+                            onFailed = { errors[index] = it?.let { e -> "${e::class.simpleName}: ${e.message}" } ?: "sin detalle" },
                             onRetry = { retries[index] = PageRetry(token = (retries[index]?.token ?: 0) + 1) },
                         )
                     }
@@ -159,7 +162,7 @@ class ReaderBlackPagesTest {
         }
         rule.waitForIdle()
         val failed = rule.onAllNodes(androidx.compose.ui.test.hasTestTag("$PAGE_FAILED_TAG$i")).fetchSemanticsNodes().isNotEmpty()
-        assertTrue("$what: la página ${i + 1} quedó en error", !failed)
+        assertTrue("$what: la página ${i + 1} quedó en error (${errors[i]})", !failed)
         val shot = rule.onNodeWithTag("$PAGE_READY_TAG$i").captureToImage().asAndroidBitmap()
         val pixel = shot.getPixel(shot.width / 2, minOf(shot.height - 1, 20))
         assertEquals("$what: color de la página ${i + 1}", Integer.toHexString(palette[i % palette.size]), Integer.toHexString(pixel))
