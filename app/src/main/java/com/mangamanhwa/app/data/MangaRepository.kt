@@ -108,7 +108,11 @@ class MangaRepository(
     private val filesDir: java.io.File? = null,
     /** Capítulos descargados (se leen sin internet). */
     val downloads: com.mangamanhwa.app.data.download.DownloadManager? = null,
+    /** Carpeta de caché: últimas listas de capítulos, para abrir la ficha al momento (null = no se guardan). */
+    cacheDir: java.io.File? = null,
 ) {
+    private val chapterLists = cacheDir?.let { ChapterListStore(java.io.File(it, "chapter-lists")) }
+
     private val cacheJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     private val homeFile get() = filesDir?.let { java.io.File(it, "home_feed.json") }
 
@@ -538,8 +542,12 @@ class MangaRepository(
     /** Los capítulos de [ref] que la ficha tiene en memoria (para el diagnóstico), o null. */
     fun cachedChapters(ref: String): List<Chapter>? = chapterCache[ref]
 
-    /** Capítulos de la obra [id] en su fuente activa (o en la fuente [id], si es una referencia). */
-    suspend fun chapters(id: String, refresh: Boolean = false): List<Chapter> {
+    /**
+     * Capítulos de la obra [id] en su fuente activa (o en la fuente [id], si es una referencia).
+     * [offlineFallback]: sin internet, devolver los descargados (si no, se lanza el error: la ficha ya
+     * muestra la lista guardada y no debe cambiarla por una parte de ella).
+     */
+    suspend fun chapters(id: String, refresh: Boolean = false, offlineFallback: Boolean = true): List<Chapter> {
         val mangaId = readingRef(id) ?: return emptyList()
         if (!refresh) chapterCache[mangaId]?.let { return it }
         val list = try {
@@ -549,6 +557,7 @@ class MangaRepository(
                 api.getChapters(mangaId)
             }
         } catch (e: java.io.IOException) {
+            if (!offlineFallback) throw e
             // Sin internet se muestran los capítulos descargados (sin guardarlos en la caché): los de esta
             // fuente o, si no hay, los de cualquier fuente de la obra.
             return downloads?.downloadedChapters(mangaId)?.takeIf { it.isNotEmpty() }
@@ -556,8 +565,31 @@ class MangaRepository(
                 ?: throw e
         }
         // Una lista vacía de una extensión no se recuerda: la próxima vez se vuelve a preguntar.
-        return list.also { if (it.isNotEmpty() || !ExtIds.isExt(mangaId)) chapterCache[mangaId] = it }
+        if (list.isNotEmpty() || !ExtIds.isExt(mangaId)) chapterCache[mangaId] = list
+        // La última lista de la fuente queda en el móvil, para la próxima vez que se abra la ficha.
+        chapterLists?.let { store -> if (list.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.save(mangaId, list) } }
+        return list
     }
+
+    /**
+     * La última lista de capítulos guardada en el móvil de la fuente activa de [id] (sin red), o null si no
+     * hay o si ya está en memoria (entonces la de la fuente llega al momento).
+     */
+    suspend fun storedChapters(id: String): StoredChapters? {
+        val store = chapterLists ?: return null
+        val ref = readingRef(id) ?: return null
+        if (chapterCache[ref] != null) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.load(ref) }
+    }
+
+    /**
+     * Lo que se sabe de la obra [id] sin pedir nada a la red (lo de la biblioteca o sus descargas), para
+     * mostrar la ficha al momento mientras llegan los datos de la fuente. null = nada guardado.
+     */
+    suspend fun localManga(id: String): Manga? =
+        cachedManga(id)
+            ?: runCatching { libraryHint(id) }.getOrNull()
+            ?: runCatching { downloads?.downloadedManga(readingRef(id) ?: id) ?: downloads?.downloadedManga(id) }.getOrNull()
 
     /** Páginas de un capítulo: las descargadas si lo está; si no, de internet. */
     suspend fun pageUrls(chapterId: String, dataSaver: Boolean): List<String> =

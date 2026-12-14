@@ -51,6 +51,19 @@ data class DetailState(
     val chapters: List<Chapter> = emptyList(),
     val chaptersLoading: Boolean = true,
     val chaptersError: String? = null,
+    /**
+     * La lista que se ve es la guardada en el móvil (cuándo se pidió a la fuente), mientras llega la de la
+     * fuente o porque no se pudo pedir: null = es la que acaba de dar la fuente (cierre de M1.2 §10).
+     */
+    val chaptersSavedAt: Long? = null,
+    /** Se está pidiendo a la fuente la lista (con la guardada a la vista). */
+    val chaptersRefreshing: Boolean = false,
+    /** La lista guardada no se pudo comprobar (por qué). */
+    val chaptersRefreshError: String? = null,
+    /** Lo que se ve de la obra es lo guardado (biblioteca o descargas) mientras responde la fuente. */
+    val detailsRefreshing: Boolean = false,
+    /** No se pudieron actualizar los datos de la obra, pero se ven los guardados (por qué). */
+    val detailsError: String? = null,
     val status: ReadingStatus? = null,
     /** "Suele actualizarse los sábados (semanal)" si está en la biblioteca y se ha podido estimar. */
     val scheduleText: String? = null,
@@ -417,11 +430,29 @@ class DetailViewModel(
     }
 
     fun load(refresh: Boolean = true) {
+        // Lo guardado en el móvil (datos de la obra y última lista de capítulos) se ve al momento; lo de la
+        // fuente lo sustituye al llegar. Nada de lo guardado se presenta como recién comprobado.
+        var saved: Manga? = null
+        val details = viewModelScope.launch {
+            if (remote.value.manga != null) return@launch
+            val local = runCatching { repository.localManga(mangaId) }.getOrNull() ?: return@launch
+            // Lo de la biblioteca o las descargas (no lo que la fuente dio hace un momento, en memoria).
+            if (repository.cachedManga(mangaId) == null) saved = local
+            remote.update { if (it.manga == null) it.copy(manga = local, loading = false, detailsRefreshing = true) else it }
+        }
         viewModelScope.launch {
-            remote.update { it.copy(error = null, loading = it.manga == null) }
+            remote.update { it.copy(error = null, detailsError = null, loading = it.manga == null) }
             runCatching { repository.manga(mangaId, refresh) }
                 .onSuccess { manga ->
-                    remote.update { it.copy(manga = manga, loading = false) }
+                    details.join()
+                    // Sin internet, el repositorio devuelve lo guardado: no se presenta como recién actualizado.
+                    val stale = saved != null && manga == saved
+                    remote.update {
+                        it.copy(
+                            manga = manga, loading = false, detailsRefreshing = false,
+                            detailsError = if (stale) "sin conexión con la fuente" else null,
+                        )
+                    }
                     runCatching { repository.rememberGenres(manga) }
                     // Lo que dice la fuente activa del estado de publicación (M1.1 §13; MyAnimeList manda si lo hay).
                     runCatching {
@@ -444,13 +475,41 @@ class DetailViewModel(
                         }
                     }
                 }
-                .onFailure { e -> remote.update { it.copy(loading = false, error = e.toUserMessage()) } }
+                .onFailure { e ->
+                    details.join()
+                    remote.update {
+                        // Con lo guardado a la vista no se cambia la ficha por un error: se avisa aparte.
+                        if (it.manga != null) it.copy(loading = false, detailsRefreshing = false, detailsError = e.toUserMessage())
+                        else it.copy(loading = false, detailsRefreshing = false, error = e.toUserMessage())
+                    }
+                }
         }
         viewModelScope.launch {
-            remote.update { it.copy(chaptersLoading = true, chaptersError = null) }
-            runCatching { repository.chapters(mangaId, refresh) }
+            val shown = remote.value.chapters.isNotEmpty()
+            remote.update { it.copy(chaptersLoading = !shown, chaptersError = null, chaptersRefreshError = null, chaptersRefreshing = shown) }
+            // Primera vez que se abre la ficha (o tras reiniciar): la última lista guardada, si la hay.
+            if (!shown) {
+                val stored = runCatching { repository.storedChapters(mangaId) }.getOrNull()
+                if (stored != null) {
+                    remote.update {
+                        if (it.chaptersLoading) {
+                            it.copy(chapters = stored.chapters, chaptersSavedAt = stored.savedAt, chaptersLoading = false, chaptersRefreshing = true)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+            // Con una lista a la vista, sin internet no se cambia por la de los descargados (que es parte de ella).
+            val keep = remote.value.chapters.isNotEmpty()
+            runCatching { repository.chapters(mangaId, refresh, offlineFallback = !keep) }
                 .onSuccess { chapters ->
-                    remote.update { it.copy(chapters = chapters, chaptersLoading = false) }
+                    remote.update {
+                        it.copy(
+                            chapters = chapters, chaptersLoading = false, chaptersSavedAt = null,
+                            chaptersRefreshing = false, chaptersRefreshError = null,
+                        )
+                    }
                     // Al ver la lista, los capítulos dejan de estar "sin ver"; la etiqueta "NUEVO" sigue hasta medianoche.
                     repository.markSeen(mangaId, ChapterClassifier.narrativeNumbers(chapters).maxOrNull(), chapters)
                     // Lo leído en MyAnimeList se marca también aquí (solo avanza).
@@ -458,7 +517,15 @@ class DetailViewModel(
                     // Descarga automática: lo publicado que se ve al abrir la ficha también se pone en cola.
                     reconcileAuto(chapters)
                 }
-                .onFailure { e -> remote.update { it.copy(chaptersLoading = false, chaptersError = e.toUserMessage()) } }
+                .onFailure { e ->
+                    remote.update {
+                        if (keep && it.chapters.isNotEmpty()) {
+                            it.copy(chaptersLoading = false, chaptersRefreshing = false, chaptersRefreshError = e.toUserMessage())
+                        } else {
+                            it.copy(chaptersLoading = false, chaptersRefreshing = false, chaptersError = e.toUserMessage())
+                        }
+                    }
+                }
         }
     }
 

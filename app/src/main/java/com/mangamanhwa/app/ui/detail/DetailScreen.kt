@@ -254,6 +254,17 @@ fun DetailScreen(
                     val schedule = state.publication?.takeIf { it.inclusion.included }?.let(::publicationSummary) ?: state.scheduleText
                     Header(manga, schedule, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat)
                 }
+                if (state.detailsRefreshing || state.detailsError != null) {
+                    item {
+                        Text(
+                            if (state.detailsRefreshing) "Datos guardados en el móvil · actualizando la ficha…"
+                            else "No se pudieron actualizar los datos de la obra (se ven los guardados): ${state.detailsError}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.detailsRefreshing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).testTag(DETAILS_FRESHNESS_TAG),
+                        )
+                    }
+                }
                 item {
                     Actions(
                         status = state.status,
@@ -690,7 +701,7 @@ internal fun ChaptersHeader(
             Text(
                 text = when {
                     state.downloadedOnly -> "${state.downloadedChapters.size} capítulos descargados"
-                    state.chaptersLoading -> "Capítulos"
+                    state.chaptersLoading || (state.chapters.isEmpty() && state.chaptersRefreshing) -> "Capítulos"
                     state.downloadedCount > 0 -> "${state.chapters.size} capítulos · ${state.downloadedCount} descargados"
                     else -> "${state.chapters.size} capítulos en español"
                 },
@@ -709,6 +720,22 @@ internal fun ChaptersHeader(
             }
             AutoDownloadButton(on = state.autoDownload, enabled = state.manga != null, onClick = onAutoDownload)
         }
+        freshnessText(state)?.let { (text, failed) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 12.dp, bottom = 4.dp).testTag(CHAPTERS_FRESHNESS_TAG),
+            ) {
+                if (state.chaptersRefreshing) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (state.downloadedCount > 0 || state.downloadedOnly) {
             androidx.compose.material3.FilterChip(
                 selected = state.downloadedOnly,
@@ -721,6 +748,38 @@ internal fun ChaptersHeader(
                 },
             )
         }
+    }
+}
+
+internal const val CHAPTERS_FRESHNESS_TAG = "chapters-freshness"
+internal const val DETAILS_FRESHNESS_TAG = "details-freshness"
+
+/**
+ * De cuándo es la lista de capítulos que se ve, si no es la que acaba de dar la fuente (y si falló al
+ * pedirla): la guardada en el móvil nunca se presenta como recién comprobada. El booleano: es un fallo.
+ */
+internal fun freshnessText(state: DetailState): Pair<String, Boolean>? {
+    if (state.downloadedOnly) return null
+    val saved = state.chaptersSavedAt?.let { "Lista guardada " + savedWhen(it) }
+    return when {
+        state.chaptersRefreshing -> (saved?.let { "$it · comprobando novedades…" } ?: "Comprobando novedades…") to false
+        state.chaptersRefreshError != null ->
+            ((saved ?: "Lista anterior") + " · no se pudo comprobar si hay capítulos nuevos: " + state.chaptersRefreshError) to true
+        saved != null -> saved to false
+        else -> null
+    }
+}
+
+/** «hoy a las 18:05», «ayer a las 9:30» o «el 3/12 a las 22:10». */
+internal fun savedWhen(millis: Long, now: Long = System.currentTimeMillis()): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val at = java.time.Instant.ofEpochMilli(millis).atZone(zone)
+    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val time = "%d:%02d".format(at.hour, at.minute)
+    return when (at.toLocalDate()) {
+        today -> "hoy a las $time"
+        today.minusDays(1) -> "ayer a las $time"
+        else -> "el ${at.dayOfMonth}/${at.monthValue}" + (if (at.year != today.year) "/${at.year}" else "") + " a las $time"
     }
 }
 

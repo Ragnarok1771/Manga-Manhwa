@@ -144,7 +144,7 @@ tasks.withType<Test>().configureEach {
     System.getProperty("quick")?.let { systemProperty("quick", it) }
     // Medición de la velocidad de las descargas (solo bajo demanda: -Dperf=<archivo.md>).
     val perf = System.getProperty("perf")
-    if (perf != null) systemProperty("perf", perf) else exclude("**/DownloadBenchmark*")
+    if (perf != null) systemProperty("perf", perf) else exclude("**/*Benchmark*")
     maxHeapSize = "3g"
     // Cada prueba deja constancia de su inicio: si una se queda bloqueada, el registro de la compilación
     // dice cuál (la del 13/12/2026 se quedó 33 minutos sin salida y sin saber dónde).

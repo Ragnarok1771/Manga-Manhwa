@@ -81,7 +81,7 @@ class AppContainer(context: Context) {
     val extensionManager = ExtensionManager(context, ExtensionRepoClient(httpClient, json), httpClient)
     val extensionCatalog = ExtensionCatalog(extensionManager)
     val downloads = DownloadManager(context, database)
-    val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads).also { repo ->
+    val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads, context.cacheDir).also { repo ->
         repo.isOnline = { com.mangamanhwa.app.data.Network.isOnline(context) }
     }
     /** Descargas automáticas por obra (M1), sobre la misma cola que las manuales. */
