@@ -167,13 +167,15 @@ Si la decodificación tardaba o se cancelaba al seguir desplazando, el hueco seg
 
 - **Trozos en caché.** Las páginas troceadas se guardan ya troceadas en la caché de memoria, con su límite (`PreparedPages`): al volver se ven al momento. Si Android libera esa memoria, se recuperan del disco y, si hace falta, de la red.
 - **Aviso visible.** En las tiras altas el aviso de carga se repite arriba, en medio y abajo, y el lector nunca muestra un hueco negro sin aviso.
-- **Tiempo máximo.** Pasados 45 s, la página pasa a error con *Reintentar página*, *Buscar alternativa* y *Diagnóstico*.
+- **Tiempo máximo.** Pasados 45 s, la página pasa a error con *Reintentar página*, *Buscar alternativa* y *Diagnóstico* (`aPageThatNeverArrivesBecomesAnErrorAfterTheLimit`, con el reloj llevado a mano).
 - **Imagen vacía.** Una imagen sin píxeles se pide otra vez una sola vez y, si sigue vacía, es un error con acciones.
 - **Al reintentar** se ve «cargando», no el error anterior.
 - **Sin bucles.** No hay reintentos solos; cada vez que se vuelve a la página, se intenta una vez.
 - **Registro por página** (`PageTrace`): qué se pidió, de dónde salió, si se canceló y cuánto tardó. Va en el diagnóstico.
 
-Nivel: **probado automáticamente**. `ReaderBlackPagesTest`, 11 pruebas, **comprueba el color que se dibuja**, no solo que la petición terminó. `ReaderPagedPagesTest` hace lo mismo en el modo de páginas. **Pendiente de verificar en el teléfono:** el caso del usuario no se reprodujo aquí, así que **sigue abierto**.
+Nivel: **probado automáticamente**. `ReaderBlackPagesTest`, 12 pruebas, **comprueba el color que se dibuja**, no solo que la petición terminó. `ReaderPagedPagesTest` hace lo mismo en el modo de páginas. **Pendiente de verificar en el teléfono:** el caso del usuario no se reprodujo aquí, así que **sigue abierto**.
+
+**Nota sobre un fallo de las pruebas (no de la app).** En una ejecución completa, `prefetchOfTheSamePagesDoesNotBlankThem` falló una vez: la página 8 se dio por caducada en 0,3 s reales. Antes, `pagesComeBackAfterTheMemoryCacheIsCleared` había fallado una vez sin causa visible, quizá por lo mismo. La causa está en las pruebas: mientras gira el indicador de carga, el reloj simulado de Compose avanza fotograma a fotograma más deprisa que el real. Así «pasaban» 45 s mientras la imagen aún se decodificaba en otro hilo. En el teléfono el reloj es el real. Las pruebas de pantalla quitan ahora ese límite (una página que no llega sigue fallando, por la espera de 15 s de la prueba). El límite se comprueba aparte, con el reloj llevado a mano. La app no cambia de comportamiento: sigue siendo 45 s.
 
 ### 3.3 Precarga (regresiones confirmadas en simulación)
 
@@ -253,7 +255,7 @@ En la columna de pruebas, «Nueva» señala las pruebas añadidas en esta revisi
 
 | Requisito aprobado | Versión | Implementación actual | Pruebas | Regresión encontrada | Corrección | Limitación |
 |---|---|---|---|---|---|---|
-| Lectura vertical sin huecos negros al volver | B.1 (v1.0.60) | `VerticalPage` + `PreparedPages` | `ReaderBlackPagesTest` (11). Nueva | Sí (troceadas sin caché, aviso fuera de vista) | §3.2 | Sin verificar en el móvil |
+| Lectura vertical sin huecos negros al volver | B.1 (v1.0.60) | `VerticalPage` + `PreparedPages` | `ReaderBlackPagesTest` (12). Nueva | Sí (troceadas sin caché, aviso fuera de vista) | §3.2 | Sin verificar en el móvil |
 | Modo de páginas (manga), dirección D→I / I→D | B.1 | `PagedReader` (pager + zoom) | `ReaderPagedPagesTest`. Nueva | No | — | — |
 | Tiras largas sin borrosidad (por partes) | B.1 | `LongImage`, `PageLayout.slices` | `LongImageTest`, `StageBReaderTest`, `tallAndMixedPagesComeBack` | No | — | Páginas > 16 384 px × ancho se reducen |
 | Restaurar capítulo, página y posición (también tras segundo plano) | B.1 | `ReaderViewModel` + `SavedStateHandle` | `ReaderRestoreTest`, `pagesComeBackAfterReturningFromTheBackground` | No | — | — |

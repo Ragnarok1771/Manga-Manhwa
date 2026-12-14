@@ -93,9 +93,14 @@ class ReaderBlackPagesTest {
             .build()
         SingletonImageLoader.setUnsafe(loader)
         com.mangamanhwa.app.data.ReaderPriority.reset()
+        // El reloj de la prueba corre más que el real mientras gira el indicador de carga: con el límite
+        // de 45 s, una página que tarda unas décimas de segundo reales en decodificarse podía darse por
+        // caducada. Una página que de verdad no llegue sigue fallando (por la espera de 15 s de la prueba).
+        pageTimeoutMs = Long.MAX_VALUE
     }
 
     @After fun tearDown() {
+        pageTimeoutMs = PAGE_TIMEOUT_MS
         // El cargador de imágenes de Coil es de todo el proceso: no se deja a las pruebas siguientes.
         @OptIn(coil3.annotation.DelicateCoilApi::class) SingletonImageLoader.reset()
         cacheDir.deleteRecursively()
@@ -273,6 +278,24 @@ class ReaderBlackPagesTest {
     }
 
     // 24: una imagen dañada (no se puede decodificar) es un error con sus acciones, sin bucles de reintentos.
+    // Una página que no llega nunca no se queda en negro: a los 45 s es un error con sus acciones. El reloj
+    // se lleva a mano (sin avance automático), para que no dependa de lo rápido que vaya el equipo.
+    @Test fun aPageThatNeverArrivesBecomesAnErrorAfterTheLimit() {
+        pageTimeoutMs = PAGE_TIMEOUT_MS
+        val urls = listOf(page(0))
+        delayMs = 4_000
+        rule.mainClock.autoAdvance = false
+        show(urls)
+        rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2)
+        assertTrue("a mitad del límite sigue cargando", !exists("${PAGE_FAILED_TAG}0") && !exists("${PAGE_READY_TAG}0"))
+        rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2 + 1_000)
+        assertTrue("pasado el límite, en error", exists("${PAGE_FAILED_TAG}0"))
+        assertTrue(errors[0].orEmpty().contains(PageErrors.TIMEOUT_MESSAGE))
+        listOf("No cargó la página 1", "Reintentar página", "Buscar alternativa", "Diagnóstico").forEach {
+            inPage(0, it).assertExists()
+        }
+    }
+
     @Test fun aBrokenImageIsAnErrorNotABlankPage() {
         val urls = (0 until 4).map { page(it) }
         images[urls[2]] = ByteArray(2_000) { (it * 31).toByte() }

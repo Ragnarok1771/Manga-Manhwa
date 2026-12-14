@@ -201,6 +201,13 @@ internal object PreparedPages {
 internal const val PAGE_TIMEOUT_MS = 45_000L
 
 /**
+ * El límite que se aplica: siempre [PAGE_TIMEOUT_MS] en la app. Solo las pruebas de pantalla lo cambian,
+ * porque en ellas el reloj de Compose avanza fotograma a fotograma mientras gira el indicador de carga y
+ * puede «pasar» 45 s en menos de un segundo real, con la imagen todavía decodificándose en otro hilo.
+ */
+@Volatile internal var pageTimeoutMs = PAGE_TIMEOUT_MS
+
+/**
  * Una página del lector vertical. Su hueco tiene siempre el alto de la página (el que se midió al
  * cargarla, o uno típico mientras no se sabe), aunque su imagen se libere al salir de la pantalla: así
  * el scroll no salta ni aparecen zonas negras al volver rápido. La imagen se decodifica al ancho de la
@@ -232,7 +239,7 @@ fun VerticalPage(
         com.mangamanhwa.app.data.ReaderPriority.visibleLoadStarted()
         value = try {
             // Nunca un hueco negro sin fin: si tarda demasiado, error con «Reintentar página».
-            kotlinx.coroutines.withTimeoutOrNull(PAGE_TIMEOUT_MS) {
+            kotlinx.coroutines.withTimeoutOrNull(pageTimeoutMs) {
                 loadPage(context, url, widthPx, fresh = token > 0) { stage -> value = PageLoad.Loading(stage); metrics?.trace?.stage(index, stage) }
             } ?: PageLoad.Failed(java.io.InterruptedIOException(PageErrors.TIMEOUT_MESSAGE))
         } catch (e: CancellationException) {
