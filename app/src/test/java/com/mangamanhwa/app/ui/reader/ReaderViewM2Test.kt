@@ -28,6 +28,7 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
 import com.mangamanhwa.app.data.ReaderOrientation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,11 +119,11 @@ class ReaderViewM2Test {
         rule.setContent {
             val list = rememberLazyListState()
             state(list)
-            Box(Modifier.fillMaxSize()) {
+            // Como en el lector: los gestos en la caja (sin ampliar), la lista ampliada dentro.
+            Box(Modifier.fillMaxSize().clipToBounds().testTag("lista-vertical").verticalZoom(zoom, list) { moved[0]++ }) {
                 LazyColumn(
                     state = list,
-                    modifier = Modifier.fillMaxSize().verticalZoom(zoom, list) { moved[0]++ }.testTag("lista-vertical")
-                        .clickable { taps[0]++ },
+                    modifier = Modifier.fillMaxSize().verticalZoomLayer(zoom).clickable { taps[0]++ },
                 ) {
                     items(30) { i ->
                         Box(Modifier.fillMaxWidth().height(400.dp).background(if (i % 2 == 0) Color.Gray else Color.DarkGray))
@@ -165,9 +166,10 @@ class ReaderViewM2Test {
         assertEquals(0, moved[0])
         // Ampliada, un dedo mueve la vista y lo que sobra desplaza la lista, como movimiento del usuario
         // (cuenta para lo leído igual que arrastrar sin zoom).
+        val before = zoom.offsetY
         repeat(3) { node.performTouchInput { swipeUp() } }
         rule.waitForIdle()
-        assertTrue(zoom.offsetY < 0f)
+        assertTrue("la vista ampliada baja: $before → ${zoom.offsetY}", zoom.offsetY < before)
         assertTrue(zoom.zoomed)
         assertTrue("la lista avanza", (list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset) != scrolled)
         assertTrue(moved[0] > 0)

@@ -393,6 +393,10 @@ horizontal» se pasa de una a dos páginas sin saltar de página (§4.3).
     del zoom (9);
   - brillo propio y del sistema, y vuelta al salir (10);
   - pantalla completa (11).
+  La prueba del zoom encontró un fallo de la primera versión (subida a la rama en `56de259`, no publicada).
+  Los gestos y la capa ampliada estaban en la misma lista, y tras ampliar los toques ya no llegaban a los
+  gestos del zoom: un dedo movía la lista, no la vista ampliada. Ahora los gestos van en una caja que no se
+  amplía y la lista ampliada va dentro, recortada a la pantalla. Con este cambio la prueba pasa.
 - `BookmarksM2Test.t26_backupsKeepReaderSettings`: ajustes generales y por obra en la copia, traslado a
   otra identidad, se respeta lo del móvil y la caché no viaja (26).
 - `ReaderModesM2Test`: niveles y valores por defecto (6).

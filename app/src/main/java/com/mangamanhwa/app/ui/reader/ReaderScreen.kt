@@ -74,6 +74,7 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -829,13 +830,20 @@ private fun VerticalReader(
 
     val typicalRatio by remember { androidx.compose.runtime.derivedStateOf { PageLayout.typicalRatio(pageInfo.values) } }
 
+    // Zoom con dos dedos (M2 §16): los gestos en esta caja, que no se amplía; la lista se dibuja ampliada
+    // dentro de ella. Sin zoom, la lista va como siempre.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .testTag("lista-vertical")
+            .verticalZoom(zoom, listState) { dragged = true },
+    ) {
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            // Zoom con dos dedos (M2 §16); sin zoom, la lista va como siempre.
-            .verticalZoom(zoom, listState) { dragged = true }
-            .testTag("lista-vertical")
+            .verticalZoomLayer(zoom)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap() },
     ) {
         // Clave por posición: si una página recibe una dirección nueva al reintentar, la lista no se mueve.
@@ -860,6 +868,7 @@ private fun VerticalReader(
                 Spacer(Modifier.height(160.dp))
             }
         }
+    }
     }
 }
 

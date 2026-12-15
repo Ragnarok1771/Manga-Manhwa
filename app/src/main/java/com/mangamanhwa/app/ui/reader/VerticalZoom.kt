@@ -13,17 +13,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -96,28 +98,31 @@ class VerticalZoomState {
 }
 
 /**
- * Aplica [zoom] a la lista vertical [list] y le añade los gestos (ver [VerticalZoomState]). Cada vez que estos
- * gestos desplazan la lista se llama a [onUserScroll]: lo mueve el usuario, como al arrastrar (cuenta para
- * lo leído igual que sin zoom).
+ * Los gestos del zoom (ver [VerticalZoomState]) para la lista vertical [list]. Van en un contenedor de la
+ * lista que no se amplía (sus coordenadas son siempre las de la pantalla); la lista lleva [verticalZoomLayer].
+ * Cada vez que estos gestos desplazan la lista se llama a [onUserScroll]: lo mueve el usuario, como al
+ * arrastrar (cuenta para lo leído igual que sin zoom).
  */
 @Composable
 fun Modifier.verticalZoom(zoom: VerticalZoomState, list: LazyListState, onUserScroll: () -> Unit = {}): Modifier {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
-    val slop = LocalViewConfiguration.current.touchSlop
-    // La inercia en curso (se para al volver a tocar).
-    val fling = androidx.compose.runtime.remember { arrayOfNulls<Job>(1) }
-    val userScroll by androidx.compose.runtime.rememberUpdatedState(onUserScroll)
-    fun scroll(spill: Float) {
-        if (spill == 0f) return
-        userScroll()
-        list.dispatchRawDelta(spill)
-    }
-    return this
-        .pointerInput(zoom, list) {
+    val userScroll = rememberUpdatedState(onUserScroll)
+    // Un solo gestor por zoom y lista: si se creara otro en cada recomposición, Compose reiniciaría los gestos
+    // (y uno en curso se perdería).
+    val gestures: suspend PointerInputScope.() -> Unit = remember(zoom, list, scope, decay) {
+        {
+            // La inercia en curso (se para al volver a tocar).
+            var fling: Job? = null
+            fun scroll(spill: Float) {
+                if (spill == 0f) return
+                userScroll.value()
+                list.dispatchRawDelta(spill)
+            }
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                fling[0]?.cancel()
+                fling?.cancel()
+                val slop = viewConfiguration.touchSlop
                 var pinched = false
                 var panning = false
                 var travel = Offset.Zero
@@ -128,8 +133,7 @@ fun Modifier.verticalZoom(zoom: VerticalZoomState, list: LazyListState, onUserSc
                     if (pressed.size >= 2) {
                         // Dos dedos: zoom (la lista no se entera).
                         pinched = true
-                        val spill = zoom.transform(event.calculateZoom(), event.calculatePan(), event.calculateCentroid(useCurrent = true), size)
-                        scroll(spill)
+                        scroll(zoom.transform(event.calculateZoom(), event.calculatePan(), event.calculateCentroid(useCurrent = true), size))
                         event.changes.forEach { it.consume() }
                     } else if (pressed.size == 1 && zoom.zoomed && !pinched) {
                         val change = pressed.first()
@@ -140,8 +144,7 @@ fun Modifier.verticalZoom(zoom: VerticalZoomState, list: LazyListState, onUserSc
                         }
                         if (panning) {
                             velocity.addPosition(change.uptimeMillis, change.position)
-                            val spill = zoom.panBy(delta, size)
-                            scroll(spill)
+                            scroll(zoom.panBy(delta, size))
                             change.consume()
                         }
                     } else if (pinched) {
@@ -152,24 +155,28 @@ fun Modifier.verticalZoom(zoom: VerticalZoomState, list: LazyListState, onUserSc
                 if (panning) {
                     val speed = velocity.calculateVelocity().y
                     if (kotlin.math.abs(speed) > 50f) {
-                        fling[0] = scope.launch {
+                        fling = scope.launch {
                             var last = 0f
                             AnimationState(0f, speed).animateDecay(decay) {
                                 val step = value - last
                                 last = value
-                                val spill = zoom.panBy(Offset(0f, step), size)
-                                scroll(spill)
+                                scroll(zoom.panBy(Offset(0f, step), size))
                             }
                         }
                     }
                 }
             }
         }
-        .graphicsLayer {
+    }
+    return pointerInput(zoom, list, gestures)
+}
+
+/** Dibuja la lista ampliada según [zoom] (solo dibujo: no vuelve a cargar ni a medir las páginas). */
+fun Modifier.verticalZoomLayer(zoom: VerticalZoomState): Modifier =
+    graphicsLayer {
             scaleX = zoom.scale
             scaleY = zoom.scale
             translationX = zoom.offsetX
             translationY = zoom.offsetY
             transformOrigin = TransformOrigin(0f, 0f)
         }
-}
