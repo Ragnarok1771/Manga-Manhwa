@@ -58,7 +58,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.mangamanhwa.app.data.PageFit
+import com.mangamanhwa.app.data.SystemBars
+import me.saket.telephoto.zoomable.ZoomableContentLocation
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -102,6 +113,20 @@ fun ReaderScreen(
     // Página del diagnóstico pedido desde una página que no cargó (null = la que se ve).
     var diagnosePage by remember { mutableStateOf<Int?>(null) }
     var picker by remember { mutableStateOf(false) }
+    // M2: ajustes del lector, tarjeta del final a la vista y brillo mientras se arrastra su barra.
+    val prefs = state.prefs.effective
+    var settingsOpen by remember { mutableStateOf(false) }
+    var previewBrightness by remember { mutableStateOf<Float?>(null) }
+    var endCardShown by remember(state.chapter?.id) { mutableStateOf(false) }
+    if (settingsOpen) {
+        ReaderSettingsSheet(
+            layers = state.prefs,
+            autoReason = state.autoReason,
+            onSet = viewModel::setOption,
+            onPreviewBrightness = { previewBrightness = it },
+            onDismiss = { settingsOpen = false },
+        )
+    }
     val marks by viewModel.chapterMarks.collectAsStateWithLifecycle()
     if (picker) {
         val pickerContext = LocalContext.current
@@ -150,22 +175,22 @@ fun ReaderScreen(
         )
     }
 
-    ImmersiveMode(showSystemBars = overlay)
+    // «Siempre ocultas»: las barras del sistema no salen ni con el menú del lector (M2 §17).
+    ImmersiveMode(showSystemBars = overlay && prefs.systemBars == SystemBars.WITH_MENU)
+    ReaderWindowEffects(prefs.orientation, previewBrightness ?: prefs.brightness)
 
     val chapterId = state.chapter?.id
     val ready = !state.loading && state.pages.isNotEmpty()
     val atEnd = ready && state.currentPage >= state.pages.lastIndex
-    val atEndNow by rememberUpdatedState(atEnd)
 
-    // Al abrir un capítulo se ven las barras un momento y luego se esconden solas.
+    // Al abrir un capítulo se ven las barras un momento y luego se esconden solas. Al final ya no salen
+    // solas (tapaban la última página): lo hace la tarjeta del final, después de ella (M2 §10-§11).
     LaunchedEffect(chapterId, ready) {
         if (ready) {
             delay(3_000)
-            if (!atEndNow) overlay = false
+            overlay = false
         }
     }
-    // Al llegar a la última página aparecen las barras con el botón del siguiente capítulo.
-    LaunchedEffect(chapterId, atEnd) { if (atEnd) overlay = true }
 
     // Precarga las próximas páginas solo al disco (no a la memoria): no hay esperas al pasar
     // página y la RAM no se llena con un capítulo entero de golpe. Cada petición se guarda para poder
@@ -298,6 +323,18 @@ fun ReaderScreen(
                         diagnose = { index -> diagnosePage = index; diagnose = true },
                     )
                 }
+                val endCard: @Composable () -> Unit = {
+                    ChapterEndCard(
+                        state = state,
+                        availability = viewModel::nextAvailability,
+                        onMark = viewModel::markCurrentRead,
+                        onNext = viewModel::openNext,
+                        onPrevious = { state.previous?.let { viewModel.openChapter(it.id) } },
+                        onBack = onBack,
+                    )
+                }
+                val landscape = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                    .let { it.width > it.height }
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalPageActions provides pageActions,
                     LocalReaderMetrics provides viewModel.metrics,
@@ -314,6 +351,8 @@ fun ReaderScreen(
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = { page, offset, last, end, user -> viewModel.onPageChanged(page, offset, last, end, user) },
                         onTap = { overlay = !overlay },
+                        onEndCardShown = { endCardShown = it },
+                        endCard = endCard,
                     )
                     else -> PagedReader(
                         state = state,
@@ -326,7 +365,12 @@ fun ReaderScreen(
                         onJumpHandled = { jumpRequest = null },
                         onPageChanged = { viewModel.onPageChanged(it) },
                         onToggleOverlay = { overlay = !overlay },
-                        onPastEnd = { viewModel.onPastEnd(); overlay = true },
+                        onPastEnd = viewModel::onPastEnd,
+                        double = prefs.doublePage.active(landscape),
+                        fit = prefs.fit,
+                        onSpreadShown = { first, last -> viewModel.onPageChanged(last, lastVisible = last, firstVisible = first) },
+                        onEndCardShown = { endCardShown = it },
+                        endCard = endCard,
                     )
                 }
                 }
@@ -351,7 +395,8 @@ fun ReaderScreen(
                     confirmButton = { TextButton(onClick = viewModel::markOfferedRead) { Text("Marcar como leído") } },
                     dismissButton = { TextButton(onClick = viewModel::dismissOffer) { Text("No") } },
                 )
-            } else {
+            } else if (!endCardShown) {
+                // Con la tarjeta del final a la vista, es ella la que ofrece marcarlo (no dos avisos).
                 EndOfferBanner(
                     reason = offer.reason,
                     onMark = viewModel::markOfferedRead,
@@ -368,18 +413,19 @@ fun ReaderScreen(
                     title = state.mangaTitle,
                     subtitle = chapter?.displayName.orEmpty() + (state.origin?.let { " · desde $it (alternativa)" } ?: ""),
                     selectedMode = state.selectedMode,
+                    autoReason = state.autoReason,
                     atEnd = atEnd,
                     onBack = onBack,
                     onHide = { overlay = false },
                     onModeChange = viewModel::setMode,
                     onDiagnose = { diagnose = true },
+                    onSettings = { settingsOpen = true },
                     onChapters = { picker = true }.takeIf { state.chapters.isNotEmpty() },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
                 if (!state.loading && state.pages.isNotEmpty()) {
                     BottomOverlay(
                         state = state,
-                        atEnd = atEnd,
                         onSeek = { viewModel.onSeek(it); jumpRequest = it },
                         onOpenChapter = { viewModel.openChapter(it) },
                         onNext = viewModel::openNext,
@@ -404,76 +450,241 @@ internal fun PagedReader(
     onPageChanged: (Int) -> Unit,
     onToggleOverlay: () -> Unit,
     onPastEnd: () -> Unit,
+    /** Dos páginas a la vez (M2 §8). */
+    double: Boolean = false,
+    /** Cómo se ajusta una página sola al espacio (M2 §16). */
+    fit: PageFit = PageFit.SCREEN,
+    /** Se ven las páginas de [first] a [last] (en doble página, las dos del par). null: [onPageChanged]. */
+    onSpreadShown: ((first: Int, last: Int) -> Unit)? = null,
+    /** Se ve (o se deja de ver) la tarjeta del final. */
+    onEndCardShown: (Boolean) -> Unit = {},
+    /** Tarjeta del final (M2 §11): una página más después de la última. null: sin ella. */
+    endCard: (@Composable () -> Unit)? = null,
 ) {
-    val pagerState = rememberPagerState(initialPage = state.startPage) { state.pages.size }
+    val count = state.pages.size
+    // Páginas que al cargar resultaron panorámicas (más anchas que altas): solo cuentan en doble página.
+    val wide = remember(count) { mutableStateMapOf<Int, Unit>() }
+    val spreads by remember(count, double) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            if (double) Spreads.of(count, wide.keys.toSet()) else List(count) { listOf(it) }
+        }
+    }
+    val spreadsNow = rememberUpdatedState(spreads)
+    val hasCard = endCard != null
+    val pagerState = rememberPagerState(initialPage = Spreads.indexOf(spreads, state.startPage)) {
+        spreadsNow.value.size + if (hasCard) 1 else 0
+    }
     val scope = rememberCoroutineScope()
+    // La primera página de lo que se ve: al reagruparse los pares (girar el móvil, una panorámica) se
+    // sigue en ella, no en el mismo número de par.
+    var anchor by remember { mutableIntStateOf(state.startPage) }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { page ->
-            onPageChanged(page)
+        var known: List<List<Int>>? = null
+        snapshotFlow { pagerState.currentPage to spreadsNow.value }.distinctUntilChanged().collect { (index, list) ->
+            val before = known
+            known = list
+            if (before != null && before != list && index < before.size) {
+                val target = Spreads.indexOf(list, anchor)
+                if (target != index) {
+                    pagerState.scrollToPage(target)
+                    return@collect
+                }
+            }
+            val spread = list.getOrNull(index) ?: return@collect
+            anchor = spread.first()
+            if (onSpreadShown != null) onSpreadShown(spread.first(), spread.last()) else onPageChanged(spread.last())
+        }
+    }
+    // La tarjeta del final, al quedarse en ella (no al rozarla): es pasar de la última página.
+    LaunchedEffect(pagerState, hasCard) {
+        if (!hasCard) return@LaunchedEffect
+        snapshotFlow { pagerState.settledPage >= spreadsNow.value.size }.distinctUntilChanged().collect { onCard ->
+            onEndCardShown(onCard)
+            if (onCard) onPastEnd()
         }
     }
     LaunchedEffect(jumpRequest) {
-        jumpRequest?.let { pagerState.scrollToPage(it); onJumpHandled() }
+        jumpRequest?.let { pagerState.scrollToPage(Spreads.indexOf(spreadsNow.value, it)); onJumpHandled() }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        val onTap: (androidx.compose.ui.geometry.Offset) -> Unit = { offset ->
+            // Toques en los bordes: pasar página. Toque en el centro: mostrar/ocultar menú.
+            val third = widthPx / 3
+            val forward = if (rightToLeft) offset.x < third else offset.x > widthPx - third
+            val backward = if (rightToLeft) offset.x > widthPx - third else offset.x < third
+            val last = spreadsNow.value.lastIndex
+            when {
+                forward && pagerState.currentPage >= last ->
+                    if (hasCard) scope.launch { pagerState.animateScrollToPage(last + 1) } else onPastEnd()
+                forward -> scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                backward -> scope.launch {
+                    pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                }
+                else -> onToggleOverlay()
+            }
+        }
+        // En la tarjeta del final: el borde de «atrás» vuelve a la última página; el de «adelante» no hace
+        // nada (nunca se cambia de capítulo sin pulsar el botón, M2 §9); el centro muestra el menú.
+        val onCardTap: (androidx.compose.ui.geometry.Offset) -> Unit = { offset ->
+            val third = widthPx / 3
+            val backward = if (rightToLeft) offset.x > widthPx - third else offset.x < third
+            if (backward) {
+                scope.launch { pagerState.animateScrollToPage(spreadsNow.value.lastIndex.coerceAtLeast(0)) }
+            } else {
+                onToggleOverlay()
+            }
+        }
+        val onWide: (Int) -> Unit = { page -> if (page !in wide) wide[page] = Unit }
         HorizontalPager(
             state = pagerState,
             reverseLayout = rightToLeft,
-            beyondViewportPageCount = 2,
+            // En doble página cada página del visor son dos imágenes: se prepara una menos a cada lado.
+            beyondViewportPageCount = if (double) 1 else 2,
             modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            val retry = pageRetry[page]
-            val token = retry?.token ?: 0
-            val url = state.pages[page]
-            val context = LocalContext.current
-            var failed by remember(url, token) { mutableStateOf(false) }
-            // La misma petición que antes, pero sabiendo si falló (para ofrecer Reintentar); al reintentar
-            // no se usa la caché (podía tener una copia rota).
-            val model = remember(url, token) {
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .apply {
-                        if (token > 0) {
-                            memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
-                            diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
-                        }
-                    }
-                    .listener(
-                        onError = { _, result -> failed = true; onPageFailed(page, result.throwable) },
-                        onSuccess = { _, _ -> onPageLoaded(page) },
-                    )
-                    .build()
-            }
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                // Se ve mientras carga la imagen (que se dibuja encima al llegar).
-                if (!failed) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
-                        retry?.working?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp)) }
-                    }
+        ) { index ->
+            val spread = spreadsNow.value.getOrNull(index)
+            when {
+                spread == null -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(rightToLeft, widthPx) { detectTapGestures(onTap = onCardTap) }
+                        .testTag("tarjeta-final"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) { endCard?.invoke() }
                 }
-                ZoomableAsyncImage(
+                spread.size == 1 -> SinglePage(
+                    page = spread[0],
+                    url = state.pages[spread[0]],
+                    retry = pageRetry[spread[0]],
+                    // En doble página una página sola (portada, panorámica) se ve entera.
+                    fit = if (double) PageFit.SCREEN else fit,
+                    onPageFailed = onPageFailed,
+                    onPageLoaded = onPageLoaded,
+                    onRetryPage = onRetryPage,
+                    onWide = onWide,
+                    onTap = onTap,
+                )
+                else -> DoubleSpread(
+                    pages = Spreads.leftToRight(spread, rightToLeft),
+                    urls = state.pages,
+                    pageRetry = pageRetry,
+                    onPageFailed = onPageFailed,
+                    onPageLoaded = onPageLoaded,
+                    onRetryPage = onRetryPage,
+                    onWide = onWide,
+                    onTap = onTap,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * La petición de una página del lector por páginas: la misma que antes, pero sabiendo si falló (para
+ * ofrecer Reintentar) y si es panorámica. Al reintentar no se usa la caché (podía tener una copia rota).
+ */
+@Composable
+private fun rememberPageRequest(
+    page: Int,
+    url: String,
+    token: Int,
+    onPageFailed: (Int, Throwable?) -> Unit,
+    onPageLoaded: (Int) -> Unit,
+    onWide: (Int) -> Unit,
+): Pair<ImageRequest, androidx.compose.runtime.MutableState<Boolean>> {
+    val context = LocalContext.current
+    val failed = remember(url, token) { mutableStateOf(false) }
+    val model = remember(url, token) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .apply {
+                if (token > 0) {
+                    memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                    diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                }
+            }
+            .listener(
+                onError = { _, result -> failed.value = true; onPageFailed(page, result.throwable) },
+                onSuccess = { _, result ->
+                    onPageLoaded(page)
+                    if (result.image.width > result.image.height) onWide(page)
+                },
+            )
+            .build()
+    }
+    return model to failed
+}
+
+/** Una página sola, con zoom (telephoto) y el ajuste elegido. */
+@Composable
+private fun SinglePage(
+    page: Int,
+    url: String,
+    retry: PageRetry?,
+    fit: PageFit,
+    onPageFailed: (Int, Throwable?) -> Unit,
+    onPageLoaded: (Int) -> Unit,
+    onRetryPage: (Int) -> Unit,
+    onWide: (Int) -> Unit,
+    onTap: (androidx.compose.ui.geometry.Offset) -> Unit,
+) {
+    val (model, failedState) = rememberPageRequest(page, url, retry?.token ?: 0, onPageFailed, onPageLoaded, onWide)
+    val failed by failedState
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Se ve mientras carga la imagen (que se dibuja encima al llegar).
+        if (!failed) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
+                retry?.working?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp)) }
+            }
+        }
+        ZoomableAsyncImage(
+            model = model,
+            contentDescription = "Página ${page + 1}",
+            contentScale = PageFits.scale(fit),
+            alignment = PageFits.alignment(fit),
+            modifier = Modifier.fillMaxSize(),
+            onClick = onTap,
+        )
+        if (failed) PageFailedBox(page, retry, onRetry = { onRetryPage(page) })
+    }
+}
+
+/**
+ * Dos páginas juntas (M2 §8), dibujadas de izquierda a derecha ya en su orden ([pages]) y pegadas al
+ * centro como un libro abierto. Se amplían juntas; cada una conserva su proporción (nunca se deforma).
+ */
+@Composable
+private fun DoubleSpread(
+    pages: List<Int>,
+    urls: List<String>,
+    pageRetry: Map<Int, PageRetry>,
+    onPageFailed: (Int, Throwable?) -> Unit,
+    onPageLoaded: (Int) -> Unit,
+    onRetryPage: (Int) -> Unit,
+    onWide: (Int) -> Unit,
+    onTap: (androidx.compose.ui.geometry.Offset) -> Unit,
+) {
+    val zoom = rememberZoomableState()
+    LaunchedEffect(zoom) { zoom.setContentLocation(ZoomableContentLocation.SameAsLayoutBounds) }
+    Row(Modifier.fillMaxSize().zoomable(zoom, onClick = onTap)) {
+        pages.forEachIndexed { i, page ->
+            val retry = pageRetry[page]
+            val (model, failedState) = rememberPageRequest(page, urls[page], retry?.token ?: 0, onPageFailed, onPageLoaded, onWide)
+            val failed by failedState
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                if (!failed) CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
+                coil3.compose.AsyncImage(
                     model = model,
                     contentDescription = "Página ${page + 1}",
                     contentScale = ContentScale.Fit,
+                    // La de la izquierda, pegada a la derecha, y al revés: el lomo en el centro.
+                    alignment = if (i == 0) Alignment.CenterEnd else Alignment.CenterStart,
                     modifier = Modifier.fillMaxSize(),
-                    onClick = { offset ->
-                        // Toques en los bordes: pasar página. Toque en el centro: mostrar/ocultar menú.
-                        val third = widthPx / 3
-                        val forward = if (rightToLeft) offset.x < third else offset.x > widthPx - third
-                        val backward = if (rightToLeft) offset.x > widthPx - third else offset.x < third
-                        when {
-                            forward && pagerState.currentPage >= state.pages.lastIndex -> onPastEnd()
-                            forward -> scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                            backward -> scope.launch {
-                                pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                            }
-                            else -> onToggleOverlay()
-                        }
-                    },
                 )
                 if (failed) PageFailedBox(page, retry, onRetry = { onRetryPage(page) })
             }
@@ -493,6 +704,8 @@ private fun VerticalReader(
     onPageFailed: (Int, Throwable?) -> Unit,
     onPageLoaded: (Int) -> Unit,
     onRetryPage: (Int) -> Unit,
+    onEndCardShown: (Boolean) -> Unit = {},
+    endCard: (@Composable () -> Unit)? = null,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.startPage)
     val widthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
@@ -552,6 +765,12 @@ private fun VerticalReader(
             )
         }.distinctUntilChanged().collect { v -> onPageChanged(v.page, v.offset, v.lastVisible, v.endVisible, v.userDriven) }
     }
+    // La tarjeta del final (M2 §10) va justo después de la última página.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == pagesNow.size } }
+            .distinctUntilChanged()
+            .collect { onEndCardShown(it && endCard != null) }
+    }
     LaunchedEffect(jumpRequest) {
         jumpRequest?.let {
             dragged = false
@@ -583,8 +802,13 @@ private fun VerticalReader(
                 onRetry = { onRetryPage(index) },
             )
         }
-        // Hueco final para que la última página no quede tapada por la barra inferior.
-        item { Spacer(Modifier.height(160.dp)) }
+        // Tarjeta del final, tras la última imagen; y un hueco para que no quede tapada por la barra inferior.
+        item(key = "fin") {
+            Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                endCard?.invoke()
+                Spacer(Modifier.height(160.dp))
+            }
+        }
     }
 }
 
@@ -593,11 +817,13 @@ private fun TopOverlay(
     title: String,
     subtitle: String,
     selectedMode: ReaderMode,
+    autoReason: String?,
     atEnd: Boolean,
     onBack: () -> Unit,
     onHide: () -> Unit,
     onModeChange: (ReaderMode) -> Unit,
     onDiagnose: () -> Unit,
+    onSettings: () -> Unit,
     onChapters: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -639,10 +865,22 @@ private fun TopOverlay(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 ReaderMode.entries.forEach { mode ->
                     DropdownMenuItem(
-                        text = { Text(if (mode == selectedMode) "✓ ${mode.label}" else mode.label) },
+                        text = {
+                            Column {
+                                Text(if (mode == selectedMode) "✓ ${mode.label}" else mode.label)
+                                // Por qué «Automático» elige lo que elige (M2 §7).
+                                if (mode == ReaderMode.AUTO && autoReason != null) {
+                                    Text(autoReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
                         onClick = { menu = false; onModeChange(mode) },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("Ajustes del lector…") },
+                    onClick = { menu = false; onSettings() },
+                )
                 DropdownMenuItem(
                     text = { Text("Calidad de esta página") },
                     onClick = { menu = false; onDiagnose() },
@@ -655,7 +893,6 @@ private fun TopOverlay(
 @Composable
 private fun BottomOverlay(
     state: ReaderState,
-    atEnd: Boolean,
     onSeek: (Int) -> Unit,
     onOpenChapter: (String) -> Unit,
     onNext: () -> Unit,
@@ -671,30 +908,6 @@ private fun BottomOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        if (atEnd) {
-            val next = state.next
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Fin del capítulo", color = Color.White, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (next != null) "Sigue con: ${next.displayName}" else "Estás al día: no hay más en español.",
-                        color = Color.LightGray,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (next != null) {
-                    Button(onClick = onNext) {
-                        Text("Siguiente")
-                        Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
-                    }
-                }
-            }
-        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = { state.previous?.let { onOpenChapter(it.id) } }, enabled = state.previous != null) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "Capítulo anterior")

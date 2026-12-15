@@ -72,6 +72,8 @@ data class Settings(
     val downloadNotices: DownloadNotices = DownloadNotices(),
     /** Calendario y avisos (M1.1): qué obras se siguen y cada cuánto se mira el día previsto. */
     val tracking: com.mangamanhwa.app.data.calendar.TrackingPrefs = com.mangamanhwa.app.data.calendar.TrackingPrefs(),
+    /** Preferencias generales del lector de M2 (doble página, orientación, ajuste, brillo, pantalla completa). */
+    val reader: ReaderPrefs = ReaderPrefs(),
 )
 
 /**
@@ -371,7 +373,33 @@ class SettingsRepository(private val context: Context) {
             expectedDayHours = this[Keys.calendarExpectedHours]?.toIntOrNull()
                 ?.takeIf { it in com.mangamanhwa.app.data.calendar.TrackingPrefs.EXPECTED_DAY_OPTIONS } ?: 3,
         ),
+        reader = ReaderPrefs.resolve(readerGeneral()),
     )
+
+    /** Las preferencias generales del lector, como texto (las que el usuario eligió). */
+    private fun Preferences.readerGeneral(): Map<ReaderOption, String> =
+        ReaderOption.entries.mapNotNull { option -> this[stringPreferencesKey(option.key)]?.let { option to it } }.toMap()
+
+    /**
+     * Las capas de preferencias del lector para una obra (M2 §22): la general y la de la obra, buscada por
+     * [workKeys] en orden (su identidad y después sus referencias, como el modo de lectura de siempre).
+     */
+    suspend fun readerLayers(workKeys: List<String>): ReaderPrefLayers {
+        val prefs = context.dataStore.data.first()
+        val work = ReaderOption.entries.filter { it.perWork }.mapNotNull { option ->
+            workKeys.firstNotNullOfOrNull { id -> prefs[stringPreferencesKey(option.workKey(id))] }?.let { option to it }
+        }.toMap()
+        return ReaderPrefLayers(general = prefs.readerGeneral(), work = work)
+    }
+
+    /**
+     * Guarda una preferencia del lector: para la obra [workId] o, si es null, la general. [value] null la
+     * quita (la obra vuelve a usar la general; la general vuelve a la de siempre).
+     */
+    suspend fun setReaderOption(option: ReaderOption, value: String?, workId: String? = null) = edit { prefs ->
+        val key = stringPreferencesKey(if (workId != null && option.perWork) option.workKey(workId) else option.key)
+        if (value == null) prefs.remove(key) else prefs[key] = value
+    }
 
     suspend fun setReaderMode(mode: ReaderMode) = edit { it[Keys.readerMode] = mode.name }
     suspend fun setDataSaver(enabled: Boolean) = edit { it[Keys.dataSaver] = enabled }

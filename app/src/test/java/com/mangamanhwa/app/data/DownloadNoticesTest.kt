@@ -58,7 +58,7 @@ class DownloadNoticesTest {
 
     private fun newManager() = DownloadManager(context, db).apply {
         pagesOf = { id -> List(4) { "https://img.test/$id/$it.jpg" } }
-        bytesOf = { url -> fetched += url; onFetch(url); JPEG + url.toByteArray() }
+        bytesOf = { url -> fetched += url; onFetch(url); TestImages.jpeg(url) }
         cachedOf = { null }
         wifiOnlyOf = { true }
         unmetered = { connected && wifi }

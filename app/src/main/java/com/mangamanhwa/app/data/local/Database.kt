@@ -351,7 +351,8 @@ abstract class AppDatabase : RoomDatabase() {
 
         /**
          * v22 (solo añade columnas; M2 §4-5): en cada descarga, el motivo del último fallo, el código HTTP,
-         * las páginas que faltaban, los reintentos automáticos hechos y cuándo toca el siguiente. Las filas
+         * las páginas que faltaban, los reintentos automáticos hechos, cuándo toca el siguiente y cuándo fue el
+         * último intento fallido. Las filas
          * existentes quedan sin motivo y sin reintentos automáticos (como hasta ahora). No cambia ningún dato.
          */
         val MIGRATION_21_22 = object : Migration(21, 22) {
@@ -361,6 +362,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE downloads ADD COLUMN `failedPages` TEXT")
                 db.execSQL("ALTER TABLE downloads ADD COLUMN `retries` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE downloads ADD COLUMN `nextRetryAt` INTEGER")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN `lastAttemptAt` INTEGER")
             }
         }
 

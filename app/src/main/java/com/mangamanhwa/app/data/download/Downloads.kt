@@ -79,10 +79,12 @@ class DownloadStats {
     val listsAhead = java.util.concurrent.atomic.AtomicInteger()
     /** M2 §3: imágenes reaprovechadas de un intento anterior que no terminó. */
     val partialHits = java.util.concurrent.atomic.AtomicInteger()
+    /** Complemento de M2 §3: lo recibido como imagen que no lo era (o estaba cortado o dañado). */
+    val invalidImages = java.util.concurrent.atomic.AtomicInteger()
 
     fun reset() {
         listOf(pageListNanos, fetchNanos, writeNanos, bytes).forEach { it.set(0) }
-        listOf(requests, retries, spaceChecks, progressWrites, cacheHits, listsAhead, partialHits).forEach { it.set(0) }
+        listOf(requests, retries, spaceChecks, progressWrites, cacheHits, listsAhead, partialHits, invalidImages).forEach { it.set(0) }
     }
 }
 
@@ -127,6 +129,8 @@ data class DownloadEntity(
     @androidx.room.ColumnInfo(defaultValue = "0") val retries: Int = 0,
     /** Cuándo se reintentará sola (solo automáticas con la suscripción activa); null: no se reintentará sola. */
     val nextRetryAt: Long? = null,
+    /** Complemento de M2 §2: cuándo fue el último intento que falló (null: no ha fallado). */
+    val lastAttemptAt: Long? = null,
 ) {
     val failureKind: DownloadErrorKind? get() = DownloadErrorKind.of(errorKind)
 
@@ -207,16 +211,16 @@ interface DownloadDao {
 
     @Query(
         "UPDATE downloads SET state = 'DONE', pagesDone = pageCount, bytes = :bytes, error = NULL, errorKind = NULL, " +
-            "errorCode = NULL, failedPages = NULL, retries = 0, nextRetryAt = NULL WHERE chapterId = :chapterId",
+            "errorCode = NULL, failedPages = NULL, retries = 0, nextRetryAt = NULL, lastAttemptAt = NULL WHERE chapterId = :chapterId",
     )
     suspend fun setDone(chapterId: String, bytes: Long)
 
     /** M2 §4-5: el capítulo no se pudo completar; queda con el motivo y, si toca, el siguiente reintento. */
     @Query(
         "UPDATE downloads SET state = 'FAILED', pagesDone = 0, pageCount = :total, error = :error, errorKind = :kind, " +
-            "errorCode = :code, failedPages = :pages, nextRetryAt = :nextRetryAt WHERE chapterId = :chapterId",
+            "errorCode = :code, failedPages = :pages, nextRetryAt = :nextRetryAt, lastAttemptAt = :at WHERE chapterId = :chapterId",
     )
-    suspend fun setFailed(chapterId: String, total: Int, error: String, kind: String, code: Int?, pages: String?, nextRetryAt: Long?)
+    suspend fun setFailed(chapterId: String, total: Int, error: String, kind: String, code: Int?, pages: String?, nextRetryAt: Long?, at: Long)
 
     /** Reintento pedido por el usuario: vuelve a la cola desde cero (también la cuenta de reintentos automáticos). */
     @Query(
@@ -701,6 +705,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         val missing = ArrayList<Int>()
         var missingKind: DownloadErrorKind? = null
         var missingCode: Int? = null
+        // Complemento de M2 §4: qué le pasaba a la primera imagen no válida (vacía, cortada, una web...).
+        var invalidReason: String? = null
         try {
             withContext(Dispatchers.IO) {
                 target.parentFile?.mkdirs()
@@ -751,9 +757,10 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                     missing += index + 1
                                     if (missingKind == null || kind == DownloadErrorKind.UNAVAILABLE) missingKind = kind
                                     missingCode = DownloadErrors.httpCode(e) ?: missingCode
+                                    if (invalidReason == null) invalidReason = generateSequence(e) { it.cause }.filterIsInstance<InvalidImage>().firstOrNull()?.reason?.let(::sentence)
                                     // Si falta casi todo, la fuente no está dando este capítulo: no se pide el resto.
                                     if (missing.size > maxOf(MISSING_KEEP_GOING, urls.size / 3)) {
-                                        throw DownloadFailure(missingKind!!, missingCode, missing.toList(), urls.size)
+                                        throw DownloadFailure(missingKind!!, missingCode, missing.toList(), urls.size, detail = invalidReason.takeIf { missingKind == DownloadErrorKind.INVALID_FILE })
                                     }
                                     null
                                 } ?: continue
@@ -805,7 +812,10 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         // Faltan imágenes: el capítulo no se da por descargado (ni queda un archivo incompleto como válido).
         if (missing.isNotEmpty() && !isStopped() && row.chapterId !in cancelled && !batch.paused) {
             keepPartial(row, urls, partial)
-            throw DownloadFailure(missingKind ?: DownloadErrorKind.UNAVAILABLE, missingCode, missing.toList(), urls.size)
+            throw DownloadFailure(
+                missingKind ?: DownloadErrorKind.UNAVAILABLE, missingCode, missing.toList(), urls.size,
+                detail = invalidReason.takeIf { missingKind == DownloadErrorKind.INVALID_FILE },
+            )
         }
         // Cancelada (borrada) o detenida a medias: no queda nada a medio guardar.
         if (!completed || isStopped() || row.chapterId in cancelled || dao.get(row.chapterId) == null) {
@@ -863,7 +873,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         val message = failure?.message ?: DownloadErrors.message(kind, code, pages, total)
         val now = System.currentTimeMillis()
         val next = if (row.auto && db.autoDownloadDao().get(row.mangaId) != null) DownloadErrors.nextRetryAt(kind, row.retries, now) else null
-        dao.setFailed(row.chapterId, total, message, kind.name, code, DownloadErrors.encodePages(pages), next)
+        dao.setFailed(row.chapterId, total, message, kind.name, code, DownloadErrors.encodePages(pages), next, now)
         if (next != null) scheduleRetries()
     }
 
@@ -931,7 +941,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
 
     private suspend fun fetchWithRetry(chapterId: String, url: String): ByteArray {
         // Lo ya bajado en un intento anterior que no terminó (M2 §3) y lo que ya vio el lector.
-        partialPages.get(chapterId, url)?.let {
+        // Se comprueba también lo guardado: nunca entra en el archivo algo que no sea una imagen válida.
+        partialPages.get(chapterId, url)?.takeIf { ImageCheck.isValid(it) }?.let {
             stats.partialHits.incrementAndGet()
             return it
         }
@@ -962,9 +973,15 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 val started = System.nanoTime()
                 val bytes = try { fetch(url) } finally { stats.fetchNanos.addAndGet(System.nanoTime() - started) }
                 stats.bytes.addAndGet(bytes.size.toLong())
-                // Una página web, un JSON o nada en lugar de la imagen: no se guarda como si lo fuera.
-                if (bytes.isNotEmpty() && !com.mangamanhwa.app.ui.reader.PageErrors.looksLikeText(bytes)) return bytes
-                last = IOException(if (bytes.isEmpty()) DownloadErrors.EMPTY_PAGE else com.mangamanhwa.app.ui.reader.PageErrors.NOT_IMAGE_MESSAGE)
+                // Complemento de M2 §3: solo una imagen válida de verdad (por su contenido, no por la cabecera
+                // HTTP): una página web, un JSON de error, nada, algo cortado o dañado no se guarda como imagen.
+                when (val check = ImageCheck.check(bytes)) {
+                    is ImageCheck.Result.Valid -> return bytes
+                    is ImageCheck.Result.Invalid -> {
+                        stats.invalidImages.incrementAndGet()
+                        last = InvalidImage(check.reason)
+                    }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -973,6 +990,9 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         }
         throw last ?: IOException("No se pudo descargar una página.")
     }
+
+    /** «La web devolvió…» → «La web devolvió….» (los motivos se muestran como una frase). */
+    private fun sentence(text: String) = if (text.endsWith(".")) text else "$text."
 
     private suspend fun fetch(url: String): ByteArray {
         bytesOf?.let { return it(url) }
@@ -991,11 +1011,11 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
      * vez de pedirla otra vez. Solo si es una imagen reconocible (nunca una página de error guardada).
      */
     private fun cached(url: String): ByteArray? {
-        val bytes = cachedOf?.let { return it(url)?.takeIf { b -> extensionOf(b) != "img" } } ?: runCatching {
+        val bytes = cachedOf?.let { return it(url)?.takeIf { b -> ImageCheck.isValid(b) } } ?: runCatching {
             val cache = coil3.SingletonImageLoader.get(context).diskCache ?: return null
             cache.openSnapshot(url)?.use { snapshot -> cache.fileSystem.read(snapshot.data) { readByteArray() } }
         }.getOrNull()
-        return bytes?.takeIf { extensionOf(it) != "img" }
+        return bytes?.takeIf { ImageCheck.isValid(it) }
     }
 
     /** Si al abrir la app quedó algo a medias (se cerró descargando), sigue con la cola. */
@@ -1045,13 +1065,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         fun hash(text: String): String =
             MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
 
-        fun extensionOf(bytes: ByteArray): String = when {
-            bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "jpg"
-            bytes.size > 3 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() -> "png"
-            bytes.size > 11 && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "webp"
-            bytes.size > 3 && String(bytes, 0, 3, Charsets.US_ASCII) == "GIF" -> "gif"
-            else -> "img"
-        }
+        fun extensionOf(bytes: ByteArray): String = ImageCheck.extensionOf(bytes)
     }
 }
 

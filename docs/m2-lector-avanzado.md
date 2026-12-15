@@ -112,3 +112,40 @@ Las pruebas de migración anteriores (`MigrationV18Test`, `IdentityTest`) llegan
 2. Ver el aviso con el motivo y las páginas.
 3. Tocar el aviso y llegar al capítulo.
 4. Ver el detalle y reintentar.
+
+## 3. Inventario del lector antes de M2 (§6)
+
+Revisado en el código de la v1.0.120 (`ui/reader/*`, `SettingsRepository`, `ReadTracking`, `ReaderPrefetch`)
+y en los documentos aprobados (`docs/fase-previa-m1.md` = Anexo I, `docs/m1-2-descargas-y-lector.md` §3-4,
+`docs/revision-v1.0.89.md`, auditorías). Leyenda: **Existe** (se conserva tal cual), **Mejorar** (existe
+y M2 lo amplía sin rehacerlo), **Falta** (nuevo en M2).
+
+| Requisito M2 | Estado en v1.0.120 | Dónde | Plan M2 |
+|---|---|---|---|
+| §7 Páginas D→I / I→D | Existe | `PagedReader` (pager con `reverseLayout`) | Se conserva |
+| §7 Vertical continuo | Existe | `VerticalReader` + `VerticalPage` (troceado, caché de trozos) | Se conserva; sin cambios en la carga |
+| §7 Automático | **Mejorar (fallo)** | `ReaderViewModel.resolve`: solo el idioma original; sin idioma (extensiones) → vertical | Decidir con el formato fiable de la obra (`FormatStore`: corrección manual, MyAnimeList, MangaDex), después el idioma original y las etiquetas de la fuente; explicar en el menú por qué. Es la causa probable de Mieruko-chan (manga japonés abierto desde una extensión sin idioma → vertical) |
+| §7 Corrección manual por obra | Existe | `setMangaReaderMode(workId)` (DataStore, en copias) | Se conserva; se muestra «elegido para esta obra» |
+| §7 Posición al cambiar de modo | Existe en parte | `setMode` conserva página y desplazamiento | Se comprueba también con doble página |
+| §8 Doble página | Falta | — | Nueva opción de diseño para los modos de páginas (Nunca / En horizontal / Siempre), con portada sola, panorámicas solas, impares y última página, respetando la dirección |
+| §9 Mostrar/ocultar con un toque | Existe | toque central (páginas) / toque (vertical) | Se conserva |
+| §9 Pasar página con toques laterales | Existe (páginas) | tercios de la pantalla | Se conserva |
+| §9 Anterior/siguiente capítulo, deslizador, selector | Existe | `BottomOverlay`, `ChapterPicker` | Se conserva |
+| §9 Ajustes del lector desde el lector | Mejorar | menú «Modo de lectura» | Hoja de ajustes del lector (modo, doble página, orientación, ajuste, brillo, pantalla completa) |
+| §9 Marcadores desde el lector | Falta | — | Botón de marcador y lista |
+| §9 Volver a la ficha / progreso | Existe | Atrás; «n / total» | Se conserva |
+| §10 Final vertical (tarjeta tras la última imagen) | Falta | solo la barra inferior al llegar al final | Tarjeta al final de la lista: estado de finalización, capítulo, siguiente/anterior, ficha, precarga real |
+| §10 «Estás al día» y fin de obra | Mejorar | «Estás al día: no hay más en español.» | Distinguir «sin más capítulos en esta fuente» y «obra finalizada» (solo con un estado fiable) |
+| §11 Final en páginas | Mejorar | toque más allá de la última → barra | Tarjeta discreta que no tapa la última página, con «Siguiente» |
+| §12 Progreso (Anexo I) | Existe | `ReadTracking`, `ProgressWriter`, `EndOfChapter` | Se conserva; las tarjetas nuevas usan el mismo `openNext` |
+| §13 Marcadores | Falta | — | Tabla nueva (v23, solo añade) |
+| §14 Notas | Falta | — | Tabla nueva, en copias de seguridad |
+| §15 Orientación | Falta | — | Automática / Vertical / Horizontal, general y por obra; solo mientras el lector está abierto |
+| §16 Zoom y ajuste | Existe en parte | zoom con gestos en páginas (`ZoomableAsyncImage`, ajuste a pantalla) | Ajustes: pantalla / ancho / alto / original en páginas; en vertical, ancho (como ahora) |
+| §17 Brillo | Falta | — | Brillo propio del lector o el del sistema; solo en la ventana del lector |
+| §17 Pantalla completa | Existe en parte | barras del sistema ocultas con el menú; botón «Pantalla completa» | Preferencia: ocultar siempre las barras del sistema o mostrarlas con el menú |
+| §18 Precarga | Existe | `PrefetchPlan`, `ImagePrefetcher` | No se rediseña |
+| §19 Asuntos abiertos | Abierto | páginas negras al volver, tirones, transiciones, leídos | Siguen abiertos; las funciones nuevas no tocan la carga de imágenes |
+| §20 Recuperación | Existe | Reintentar página, Buscar alternativa, Ampliar búsqueda, Diagnóstico | Se conserva; en doble página, en cada mitad |
+| §21 Sin conexión | Existe | descargas `shiori-dl`, progreso local | Marcadores, notas y ajustes son locales: funcionan sin conexión |
+| §22 Ajustes general / obra / sesión | Mejorar | modo general y por obra | Las mismas capas para los ajustes nuevos; en copias; copias anteriores siguen sirviendo |

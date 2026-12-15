@@ -539,6 +539,8 @@ internal fun FailureDetailsDialog(item: DownloadEntity, onRetry: () -> Unit, onD
                 DetailLine("Detalle", item.error ?: kind?.reason ?: "No se pudo descargar.")
                 if (pages.isNotEmpty()) DetailLine("Páginas que faltan", errors.pageList(pages) + if (item.pageCount > 0) " (de ${item.pageCount})" else "")
                 item.errorCode?.let { DetailLine("Respuesta de la fuente", "HTTP $it") }
+                item.lastAttemptAt?.let { DetailLine("Último intento", errors.whenText(it).replaceFirstChar(Char::uppercase)) }
+                if (item.retries > 0) DetailLine("Reintentos automáticos hechos", item.retries.toString())
                 DetailLine("Descarga", if (item.auto) "Automática" else "Pedida por ti")
                 DetailLine(
                     "Reintentos",

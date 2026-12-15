@@ -902,6 +902,13 @@ internal fun AutoPreviewLines(p: com.mangamanhwa.app.data.download.AutoDownloadP
     Text("Capítulos de la historia en la fuente: ${p.story}", style = small)
     if (p.downloaded > 0) Text("· Ya descargados: ${p.downloaded}", style = small, color = muted)
     if (p.queued > 0) Text("· Ya en la cola: ${p.queued}", style = small, color = muted)
+    if (p.paused > 0) Text("· En pausa: ${p.paused}", style = small, color = muted)
+    if (p.failed > 0) {
+        Text(
+            "· Con error: ${p.failed}" + if (p.retrying > 0) " (${p.retrying} esperando su próximo reintento automático)" else "",
+            style = small, color = muted,
+        )
+    }
     if (p.read > 0) Text("· Ya leídos (no se descargan con «Capítulos pendientes»): ${p.read}", style = small, color = muted)
     if (p.deleted > 0) Text("· Borrados por ti (no se vuelven a bajar): ${p.deleted}", style = small, color = muted)
     if (p.incompatible > 0) Text("Además, ${p.incompatible} avisos, anuncios o capítulos de novela que nunca se descargan solos.", style = small, color = muted)

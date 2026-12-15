@@ -116,7 +116,7 @@ enum class AutoDownloadMode(val label: String, val description: String) {
 /**
  * De dónde sale el número de capítulos que pondría en cola la descarga automática (cierre de M1.2 §6).
  * Cada capítulo de la historia cuenta en un único apartado, el primero que le corresponda en este orden:
- * descargado, en la cola, leído (solo con «Capítulos pendientes»), borrado por el usuario (si no se
+ * descargado, con error (o esperando reintento), en pausa, en la cola, leído (solo con «Capítulos pendientes»), borrado por el usuario (si no se
  * recuperan) y, si no, se pone en cola.
  */
 data class AutoDownloadPreview(
@@ -125,6 +125,7 @@ data class AutoDownloadPreview(
     /** Avisos, anuncios, reseñas, publicidad y capítulos de novela: nunca se descargan solos. */
     val incompatible: Int,
     val downloaded: Int,
+    /** En la cola o descargándose. */
     val queued: Int,
     /** Ya terminados: no se descargan con «Capítulos pendientes». */
     val read: Int,
@@ -134,6 +135,12 @@ data class AutoDownloadPreview(
     val recovered: Int,
     /** Lo que se pondrá en cola, en orden de lectura. */
     val toQueue: List<Chapter>,
+    /** Complemento de M2 §2: en pausa (sin conexión permitida, sin espacio o pausados por el usuario). */
+    val paused: Int = 0,
+    /** Con error (no se cuentan como en la cola ni se vuelven a poner en cola en cada revisión). */
+    val failed: Int = 0,
+    /** De [failed], los que esperan su próximo reintento automático espaciado. */
+    val retrying: Int = 0,
 ) {
     val count: Int get() = toQueue.size
 }
@@ -174,6 +181,9 @@ object AutoDownloadPlan {
         presentDone: Set<String> = emptySet(),
         excluded: Set<String> = emptySet(),
         recoverExcluded: Boolean = false,
+        presentFailed: Set<String> = emptySet(),
+        presentRetrying: Set<String> = emptySet(),
+        presentPaused: Set<String> = emptySet(),
     ): AutoDownloadPreview {
         val classified = ChapterClassifier.classify(chapters)
         val incompatible = classified.count { it.kind.excluded }
@@ -190,6 +200,9 @@ object AutoDownloadPlan {
         val presentKeys = presentClassified.mapNotNullTo(HashSet()) { keyOf(it.chapter, it.kind) }
         var downloaded = 0
         var queued = 0
+        var paused = 0
+        var failed = 0
+        var retrying = 0
         var read = 0
         var deleted = 0
         var recovered = 0
@@ -201,6 +214,12 @@ object AutoDownloadPlan {
             val isRead = c.id in completedIds || (kind != ChapterKind.SPLIT && c.numberValue != null && c.numberValue in completedNumbers)
             when {
                 isDone -> downloaded++
+                // Lo que falló sigue presente (no se duplica en la cola), pero no se cuenta como en cola.
+                c.id in presentFailed -> {
+                    failed++
+                    if (c.id in presentRetrying) retrying++
+                }
+                c.id in presentPaused -> paused++
                 isPresent -> queued++
                 mode == AutoDownloadMode.PENDING && isRead -> read++
                 c.id in excluded && !recoverExcluded -> deleted++
@@ -219,6 +238,9 @@ object AutoDownloadPlan {
             deleted = deleted,
             recovered = recovered,
             toQueue = toQueue.sortedWith(com.mangamanhwa.app.data.remote.Chapters.descending).asReversed(),
+            paused = paused,
+            failed = failed,
+            retrying = retrying,
         )
     }
 
@@ -378,6 +400,9 @@ class AutoDownloads(
             presentDone = present.filter { it.downloadState == DownloadState.DONE }.mapTo(HashSet()) { it.chapterId },
             excluded = excluded,
             recoverExcluded = recover,
+            presentFailed = present.filter { it.downloadState == DownloadState.FAILED }.mapTo(HashSet()) { it.chapterId },
+            presentRetrying = present.filter { it.downloadState == DownloadState.FAILED && it.nextRetryAt != null }.mapTo(HashSet()) { it.chapterId },
+            presentPaused = present.filter { it.downloadState.name.startsWith("PAUSED") }.mapTo(HashSet()) { it.chapterId },
         )
     }
 

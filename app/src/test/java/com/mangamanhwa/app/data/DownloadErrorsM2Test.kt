@@ -75,7 +75,7 @@ class DownloadErrorsM2Test {
             failAll?.let { throw it }
             // El mismo texto que da Shiori cuando una web contesta 404 a una imagen.
             if (url in gone) throw IOException("La página no se pudo descargar (error 404).")
-            JPEG + url.toByteArray()
+            TestImages.jpeg(url)
         }
         cachedOf = { null }
         wifiOnlyOf = { false }
@@ -410,7 +410,7 @@ class DownloadErrorsM2Test {
         context.deleteDatabase(name)
         Room.databaseBuilder(context, AppDatabase::class.java, name).build().apply {
             openHelper.writableDatabase.apply {
-                listOf("errorKind", "errorCode", "failedPages", "retries", "nextRetryAt").forEach { execSQL("ALTER TABLE downloads DROP COLUMN `$it`") }
+                listOf("errorKind", "errorCode", "failedPages", "retries", "nextRetryAt", "lastAttemptAt").forEach { execSQL("ALTER TABLE downloads DROP COLUMN `$it`") }
                 execSQL(
                     "INSERT INTO downloads (chapterId, mangaId, mangaTitle, coverUrl, originalLanguage, chapterNumber, chapterVolume, chapterTitle, " +
                         "language, groups, publishedAt, state, pagesDone, pageCount, bytes, error, createdAt, sourceId, auto) VALUES " +

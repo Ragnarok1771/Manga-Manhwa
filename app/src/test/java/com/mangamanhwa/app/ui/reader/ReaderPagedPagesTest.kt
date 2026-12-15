@@ -70,6 +70,7 @@ class ReaderPagedPagesTest {
     }.build()
 
     @Before fun setUp() {
+        NativeGraphics.warmUp()
         cacheDir = File(context.cacheDir, "paged-${System.nanoTime()}").apply { mkdirs() }
         loader = ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }

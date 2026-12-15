@@ -39,7 +39,15 @@ class DownloadFailure(
     val pages: List<Int> = emptyList(),
     val total: Int = 0,
     cause: Throwable? = null,
-) : IOException(DownloadErrors.message(kind, httpCode, pages, total), cause)
+    /** Qué le pasaba a una imagen no válida («La imagen llegó cortada (incompleta).»), si se sabe. */
+    detail: String? = null,
+) : IOException(DownloadErrors.message(kind, httpCode, pages, total) + (detail?.let { " $it" } ?: ""), cause)
+
+/**
+ * Lo que llegó como imagen no lo es o no está entero (complemento de M2 §3): una página web, un JSON de
+ * error, nada, algo cortado o dañado. [reason] lo dice ([ImageCheck]).
+ */
+class InvalidImage(val reason: String) : IOException(reason)
 
 /** Clasificación de los fallos, textos y reintentos automáticos de las descargas. */
 object DownloadErrors {
@@ -56,6 +64,7 @@ object DownloadErrors {
         val code = httpCode(e)
         return when {
             e == null -> DownloadErrorKind.UNKNOWN
+            chain.any { it is InvalidImage } -> DownloadErrorKind.INVALID_FILE
             chain.any { it is java.net.SocketTimeoutException || it is java.io.InterruptedIOException } -> DownloadErrorKind.TIMEOUT
             code == 404 || code == 410 -> DownloadErrorKind.UNAVAILABLE
             code == 401 || code == 403 || code == 429 || code == 503 -> DownloadErrorKind.RESTRICTED
@@ -86,8 +95,8 @@ object DownloadErrors {
             val what = when {
                 kind == DownloadErrorKind.UNAVAILABLE && single -> "1 imagen no está disponible en la fuente"
                 kind == DownloadErrorKind.UNAVAILABLE -> "${pages.size} imágenes no están disponibles en la fuente"
-                single -> "1 imagen no es válida (la fuente envió otra cosa)"
-                else -> "${pages.size} imágenes no son válidas (la fuente envió otra cosa)"
+                single -> "1 imagen no es válida"
+                else -> "${pages.size} imágenes no son válidas"
             }
             val which = (if (single) "página " else "páginas ") + pageList(pages) + if (total > 0) " de $total" else ""
             return "$what ($which${http?.let { "; $it" } ?: ""})."

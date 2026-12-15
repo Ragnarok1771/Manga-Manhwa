@@ -258,7 +258,7 @@ class DetailOpenBenchmark {
         // 8: con descargas en curso (una cola simulada que baja imágenes a la vez).
         val busy = AtomicInteger()
         downloads.pagesOf = { _ -> List(12) { "https://img.test/p$it.jpg" } }
-        downloads.bytesOf = { _ -> busy.incrementAndGet(); Thread.sleep(80); ByteArray(50_000) { 1 } }
+        downloads.bytesOf = { _ -> busy.incrementAndGet(); Thread.sleep(80); TestImages.jpeg(ByteArray(50_000) { 1 }) }
         downloads.wifiOnlyOf = { false }
         val repoBusy = freshRepository()
         runBlocking {

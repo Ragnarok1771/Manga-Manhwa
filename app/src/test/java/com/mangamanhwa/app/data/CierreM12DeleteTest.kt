@@ -90,7 +90,7 @@ class CierreM12DeleteTest {
         extensions = manager
         downloads = DownloadManager(context, db).apply {
             pagesOf = { id -> List(3) { "https://img.test/$id/$it.jpg" } }
-            bytesOf = { url -> fetched += url; byteArrayOf(1, 2, 3) }
+            bytesOf = { url -> fetched += url; TestImages.jpeg(url) }
             cachedOf = { null } // Sin la caché de imágenes del proceso (la de otras pruebas).
             wifiOnlyOf = { settings.current().autoDownloadWifiOnly }
             unmetered = { connected && wifi }
@@ -360,7 +360,7 @@ class CierreM12DeleteTest {
             fetched += url
             started.countDown()
             release.await(10, java.util.concurrent.TimeUnit.SECONDS)
-            byteArrayOf(1, 2, 3)
+            TestImages.jpeg(url)
         }
         val row = rows(a).single()
         val worker = launch(kotlinx.coroutines.Dispatchers.IO) { runQueue() }

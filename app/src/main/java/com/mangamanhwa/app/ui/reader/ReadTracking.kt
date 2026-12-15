@@ -80,7 +80,9 @@ class ChapterReadTracker(private val total: Int) {
         // contaba siempre desde el salto, y llegar al final leyendo seguía siendo «un salto»).
         landedAt?.let { if (userDriven && !bySeek && first < it) landedAt = first }
         val advancedEnough = landedAt?.let { lastIndex - it >= minAfterJump(total) } ?: true
-        val step = continuous || before == null || page - before <= EndOfChapter.maxStep(total)
+        // Se mide desde la primera página que se ve ahora (en doble página se ven dos a la vez; con una sola
+        // página es la misma).
+        val step = continuous || before == null || first - before <= EndOfChapter.maxStep(total)
         val natural = before != null && userDriven && !bySeek && page >= before && advancedEnough && step
         if (page >= lastIndex && natural) sawLastPage = true
         if (!endVisible) {

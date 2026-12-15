@@ -75,7 +75,8 @@ class DownloadBenchmark {
     private val link = Mutex()
     private val chunkMs = CHUNK * 1000L / LINK_BYTES_PER_S
     /** Bytes aleatorios con la cabecera de un JPG (para que se reconozcan como imagen). */
-    private val pageBytes = Random(7).nextBytes(PAGE_BYTES).also { it[0] = 0xFF.toByte(); it[1] = 0xD8.toByte(); it[2] = 0xFF.toByte() }
+    // Una imagen válida de verdad (las descargas comprueban cada imagen, complemento de M2 §3).
+    private val pageBytes = TestImages.jpeg(Random(7).nextBytes(PAGE_BYTES - 40))
 
     private suspend fun transfer(size: Int) {
         var left = size

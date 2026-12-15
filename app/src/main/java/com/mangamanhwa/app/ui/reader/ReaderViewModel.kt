@@ -62,6 +62,14 @@ data class ReaderState(
     val searchingAlternative: Boolean = false,
     /** «Buscar alternativa» desde una página que no cargó (auditoría v1.0.62 §5). */
     val pageAlternative: PageAlternative? = null,
+    /** Preferencias del lector en sus tres capas: general, de la obra y de esta sesión (M2 §22). */
+    val prefs: com.mangamanhwa.app.data.ReaderPrefLayers = com.mangamanhwa.app.data.ReaderPrefLayers(),
+    /** Por qué «Automático» usa el modo que usa (M2 §7). */
+    val autoReason: String? = null,
+    /** El capítulo abierto consta como leído (para la tarjeta del final, M2 §10). */
+    val chapterRead: Boolean = false,
+    /** Estado de publicación de la obra según su fuente (completed, ongoing…), si lo da. */
+    val workStatus: String? = null,
 )
 
 /**
@@ -181,6 +189,12 @@ class ReaderViewModel(
     private val alternativeChapters = HashMap<String, com.mangamanhwa.app.data.works.AlternativeChapter>()
     private var manga: Manga? = null
     private var originalLanguage: String? = null
+
+    /** Preferencias de esta sesión (M2 §22): duran mientras el lector está abierto, también entre capítulos. */
+    private var session: Map<com.mangamanhwa.app.data.ReaderOption, String> = emptyMap()
+
+    /** Lo que decidió «Automático» para esta obra (se calcula al abrir cada capítulo). */
+    private var auto = com.mangamanhwa.app.data.AutoMode.decide(null, emptyList(), null)
     private var firstOpen = true
 
     // Tiempo de lectura: se cuenta el tiempo entre cambios de página, con un tope por si se deja el móvil.
@@ -295,7 +309,9 @@ class ReaderViewModel(
                 firstOpen = false
                 val userSettings = settings.current()
                 completionMode = userSettings.completion
-                val selected = settings.mangaReaderMode(modeKeys()) ?: userSettings.readerMode
+                val layers = settings.readerLayers(modeKeys()).copy(session = session)
+                val selected = layers.effective.mode
+                auto = autoDecision()
                 val listStart = System.currentTimeMillis()
                 // Una lista precargada solo si no se ha descargado entretanto (lo descargado va primero).
                 val prepared = prefetched.takeAny(chapter.id)
@@ -337,6 +353,10 @@ class ReaderViewModel(
                         currentPage = start,
                         selectedMode = selected,
                         mode = resolve(selected),
+                        prefs = layers,
+                        autoReason = "${auto.mode.label}, porque ${auto.reason}",
+                        chapterRead = progress?.completed == true,
+                        workStatus = manga?.status,
                         previous = Chapters.previous(chapters, chapter),
                         next = Chapters.next(chapters, chapter),
                         loading = false,
@@ -662,6 +682,7 @@ class ReaderViewModel(
         lastVisible: Int = page,
         endVisible: Boolean? = null,
         userDriven: Boolean = true,
+        firstVisible: Int? = null,
     ) {
         val s = _state.value
         val chapter = s.chapter ?: return
@@ -669,7 +690,8 @@ class ReaderViewModel(
         val clamped = page.coerceIn(0, s.pages.lastIndex)
         val inPage = offset.coerceIn(0, 999)
         val end = endVisible ?: (clamped >= s.pages.lastIndex)
-        val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null, firstVisible = clamped)
+        // Doble página (M2 §8): se ven dos a la vez; [firstVisible] es la primera del par.
+        val arrival = onView(lastVisible, end, userDriven, continuous = endVisible != null, firstVisible = firstVisible ?: clamped)
         if (clamped == s.currentPage && inPage == offsetNow && arrival == null) return
         val pageChanged = clamped != s.currentPage
         // La posición dentro de la página cambia casi en cada fotograma al desplazar una tira larga: no va
@@ -744,6 +766,7 @@ class ReaderViewModel(
             EndOfChapter.Decision.COMPLETE -> {
                 alreadyRead = true
                 finishedHere = true
+                _state.update { it.copy(chapterRead = true) }
                 writer.submit("leído ${ReadLog.short(chapter.id)}") {
                     repository.saveProgress(chapter, page, total, m, offset, workId = work?.invoke())
                 }
@@ -838,7 +861,7 @@ class ReaderViewModel(
         val offer = _state.value.endOffer ?: return
         val s = _state.value
         val chapter = s.chapter?.takeIf { it.id == offer.chapterId } ?: return
-        _state.update { it.copy(endOffer = null) }
+        _state.update { it.copy(endOffer = null, chapterRead = true) }
         alreadyRead = true
         finishedHere = true
         val m = manga
@@ -851,6 +874,40 @@ class ReaderViewModel(
     }
 
     fun dismissOffer() = _state.update { it.copy(endOffer = null) }
+
+    /**
+     * «Marcar como leído» desde la tarjeta del final (M2 §10): lo decide el usuario, como el botón del
+     * aviso. Nunca se llama sola (cargar la última imagen no marca nada).
+     */
+    fun markCurrentRead() {
+        val s = _state.value
+        val chapter = s.chapter ?: return
+        if (s.pages.isEmpty() || s.chapterRead) return
+        if (s.endOffer?.chapterId == chapter.id) return markOfferedRead()
+        _state.update { it.copy(chapterRead = true) }
+        alreadyRead = true
+        finishedHere = true
+        val m = manga
+        val work = workOf(chapter)
+        readLog.add("Marcado a mano desde el final ${ReadLog.short(chapter.id)}")
+        writer.submit("leído a mano ${ReadLog.short(chapter.id)}") {
+            repository.saveProgress(chapter, s.pages.lastIndex, s.pages.size, m, offsetNow, workId = work?.invoke())
+        }
+        completeOriginal(chapter)
+    }
+
+    /**
+     * Qué hay del capítulo siguiente ahora mismo (M2 §10): descargado, cuántas imágenes están de verdad
+     * preparadas o que se cargará al abrirlo. Nunca dice «preparado» si solo se tiene la lista de páginas.
+     */
+    suspend fun nextAvailability(): String? {
+        val next = _state.value.next ?: return null
+        if (runCatching { repository.downloads?.localPages(next.id) }.getOrNull() != null) return "Descargado: se abre sin conexión."
+        metrics.prefetch.progressOf(next.id)?.let { (prepared, total) ->
+            if (prepared > 0) return if (prepared >= total) "Precargado: sus $total imágenes están listas." else "Precargando: $prepared de $total imágenes listas."
+        }
+        return "Se cargará al abrirlo."
+    }
 
     /** Un capítulo ya leído que se está releyendo: se dejó a medias, ni al principio ni al final. */
     private fun rereading(p: com.mangamanhwa.app.data.local.ChapterProgressEntity) =
@@ -948,16 +1005,59 @@ class ReaderViewModel(
         super.onCleared()
     }
 
-    fun setMode(mode: ReaderMode) {
+    /** Modo elegido en el menú del lector: para esta obra (como siempre). */
+    fun setMode(mode: ReaderMode) = setOption(com.mangamanhwa.app.data.ReaderOption.MODE, mode.name, com.mangamanhwa.app.data.ReaderScope.WORK)
+
+    /**
+     * Cambia una preferencia del lector (M2 §22) para [scope]: esta sesión, esta obra o todas. [value]
+     * null la quita de ese nivel (vuelve a mandar el siguiente). Las que no son de una obra (brillo,
+     * pantalla completa) pedidas para la obra se guardan como generales.
+     */
+    fun setOption(option: com.mangamanhwa.app.data.ReaderOption, value: String?, scope: com.mangamanhwa.app.data.ReaderScope) {
+        val target = if (scope == com.mangamanhwa.app.data.ReaderScope.WORK && !option.perWork) com.mangamanhwa.app.data.ReaderScope.GENERAL else scope
+        fun Map<com.mangamanhwa.app.data.ReaderOption, String>.with() = if (value == null) this - option else this + (option to value)
+        val before = _state.value.prefs
+        val layers = when (target) {
+            com.mangamanhwa.app.data.ReaderScope.SESSION -> before.copy(session = before.session.with())
+            com.mangamanhwa.app.data.ReaderScope.WORK -> before.copy(work = before.work.with(), session = before.session - option)
+            com.mangamanhwa.app.data.ReaderScope.GENERAL -> before.copy(general = before.general.with(), session = before.session - option)
+        }
+        session = layers.session
+        val mode = layers.effective.mode
         // Otro modo, otro orden de lectura: lo que se precargaba se vuelve a pedir desde aquí.
         _state.value.chapter?.let { if (mode != _state.value.selectedMode) startPrefetch(it) }
         _state.update {
-            it.copy(selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = offsetNow)
+            if (mode != it.selectedMode) {
+                it.copy(prefs = layers, selectedMode = mode, mode = resolve(mode), startPage = it.currentPage, startOffset = offsetNow)
+            } else {
+                it.copy(prefs = layers)
+            }
         }
+        if (target == com.mangamanhwa.app.data.ReaderScope.SESSION) return
         viewModelScope.launch {
+            if (target == com.mangamanhwa.app.data.ReaderScope.GENERAL) {
+                settings.setReaderOption(option, value)
+                return@launch
+            }
             val workId = repository.works.ensure(manga?.id ?: mangaId, manga?.title.orEmpty())
-            settings.setMangaReaderMode(workId, mode)
+            settings.setReaderOption(option, value, workId)
+            // «Usar la general»: también lo guardado con las referencias antiguas de la obra.
+            if (value == null) modeKeys().forEach { settings.setReaderOption(option, null, it) }
         }
+    }
+
+    /**
+     * Lo que decide «Automático» (M2 §7) con el formato comprobado de la obra, las etiquetas de su
+     * fuente y su idioma original. Nunca por el título.
+     */
+    private fun autoDecision(): com.mangamanhwa.app.data.AutoMode.Decision {
+        val m = manga
+        val sourceId = m?.id ?: mangaId
+        val format = runCatching {
+            val own = repository.extMeta.known.value[sourceId]?.format ?: com.mangamanhwa.app.data.WorkFormat.ofOrigin(originalLanguage)
+            repository.formats.resolve(sourceId, own)
+        }.getOrNull()
+        return com.mangamanhwa.app.data.AutoMode.decide(format, m?.genres.orEmpty(), originalLanguage)
     }
 
     /** Dónde buscar el modo elegido para esta obra: su identidad y después sus referencias. */
@@ -983,7 +1083,8 @@ class ReaderViewModel(
 
     private fun resolve(mode: ReaderMode): ReaderMode = when (mode) {
         // Sin idioma original conocido (obras de extensiones) se usa el scroll vertical, que sirve para todo.
-        ReaderMode.AUTO -> if (originalLanguage == null || isVerticalLanguage(originalLanguage)) ReaderMode.VERTICAL else ReaderMode.PAGED_RTL
+        // M2 §7: con el formato comprobado de la obra (antes solo el idioma: sin él, siempre vertical).
+        ReaderMode.AUTO -> auto.mode
         else -> mode
     }
 }

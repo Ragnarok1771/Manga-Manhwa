@@ -26,7 +26,7 @@ class MigrationV18Test {
         Room.databaseBuilder(context, AppDatabase::class.java, name).build().apply {
             openHelper.writableDatabase.apply {
                 // downloads como antes de la v22 (sin el motivo del fallo ni los reintentos).
-                listOf("errorKind", "errorCode", "failedPages", "retries", "nextRetryAt").forEach { execSQL("ALTER TABLE downloads DROP COLUMN `$it`") }
+                listOf("errorKind", "errorCode", "failedPages", "retries", "nextRetryAt", "lastAttemptAt").forEach { execSQL("ALTER TABLE downloads DROP COLUMN `$it`") }
                 // auto_downloads como antes de la v21 (sin la modalidad de cada obra).
                 execSQL("DROP TABLE auto_downloads")
                 execSQL("CREATE TABLE IF NOT EXISTS `auto_downloads` (`workId` TEXT NOT NULL, `sourceId` TEXT, `enabledAt` INTEGER NOT NULL, PRIMARY KEY(`workId`))")

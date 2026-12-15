@@ -165,6 +165,9 @@ class PrefetchStatus {
 
     @Synchronized fun reused(chapterId: String) = prepared(chapterId)
 
+    /** Imágenes preparadas de verdad (en el disco) del capítulo [chapterId] y su total, si se está preparando. */
+    @Synchronized fun progressOf(chapterId: String): Pair<Int, Int>? = chapters[chapterId]?.let { it.prepared to it.total }
+
     @Synchronized fun failed(chapterId: String) {
         chapters[chapterId]?.let { it.failed++ }
     }

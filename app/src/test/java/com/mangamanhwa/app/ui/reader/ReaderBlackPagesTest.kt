@@ -90,6 +90,7 @@ class ReaderBlackPagesTest {
     }.build()
 
     @Before fun setUp() {
+        NativeGraphics.warmUp()
         cacheDir = File(context.cacheDir, "black-pages-${System.nanoTime()}").apply { mkdirs() }
         loader = ImageLoader.Builder(context)
             .components {
@@ -307,6 +308,14 @@ class ReaderBlackPagesTest {
         rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2)
         assertTrue("a mitad del límite sigue cargando", !exists("${PAGE_FAILED_TAG}0") && !exists("${PAGE_READY_TAG}0"))
         rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2 + 1_000)
+        // El límite ya pasó; la petición cancelada puede terminar de soltarse en otro hilo justo después del
+        // último fotograma avanzado y, con el reloj parado, la pantalla no se redibuja sola (fallo
+        // intermitente de la prueba, revisión de M2 §6). Se avanzan fotogramas, sin adelantar el límite.
+        val waited = System.currentTimeMillis()
+        while (!exists("${PAGE_FAILED_TAG}0") && System.currentTimeMillis() - waited < 5_000) {
+            rule.mainClock.advanceTimeByFrame()
+            Thread.sleep(10)
+        }
         assertTrue("pasado el límite, en error", exists("${PAGE_FAILED_TAG}0"))
         assertTrue(errors[0].orEmpty().contains(PageErrors.TIMEOUT_MESSAGE))
         listOf("No cargó la página 1", "Reintentar página", "Buscar alternativa", "Diagnóstico").forEach {

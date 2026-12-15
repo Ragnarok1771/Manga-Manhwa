@@ -26,6 +26,8 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import com.mangamanhwa.app.data.download.DownloadErrorKind
+import com.mangamanhwa.app.data.download.DownloadErrors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,7 +91,7 @@ class AutoDownloadsTest {
         extensions = manager
         downloads = DownloadManager(context, db).apply {
             pagesOf = { id -> List(3) { "https://img.test/$id/$it.jpg" } }
-            bytesOf = { url -> fetched += url; byteArrayOf(1, 2, 3) }
+            bytesOf = { url -> fetched += url; TestImages.jpeg(url) }
             cachedOf = { null } // Sin la caché de imágenes del proceso (la de otras pruebas).
             wifiOnlyOf = { settings.current().autoDownloadWifiOnly }
             unmetered = { connected && wifi }
@@ -297,7 +299,7 @@ class AutoDownloadsTest {
     @Test fun losingWifiMidChapterLeavesNothingHalfDone() = runBlocking {
         val a = work("md-a", "A", "1")
         auto.enable(a, null)
-        downloads.bytesOf = { url -> fetched += url; if (fetched.size == 2) wifi = false; byteArrayOf(1) }
+        downloads.bytesOf = { url -> fetched += url; if (fetched.size == 2) wifi = false; TestImages.jpeg(url) }
         assertTrue(runQueue())
         val row = rows(a).single()
         assertEquals(DownloadState.PAUSED_NETWORK, row.downloadState)
@@ -585,5 +587,70 @@ class AutoDownloadsTest {
         assertEquals(listOf("3"), numbers(a, DownloadState.QUEUED))
         runQueue()
         assertEquals(listOf("1", "2", "3"), numbers(a, DownloadState.DONE))
+    }
+
+    // Complemento de M2 (auditoría de v1.0.120), pruebas 1, 2, 3 y 4: un capítulo automático con error no
+    // se vuelve a poner en cola en cada revisión ni cuenta como «en la cola»; se recupera con el reintento
+    // automático espaciado cuando la fuente vuelve a tener la imagen, y los reintentos tienen un límite.
+    @Test fun complementoM2_failedAutomaticChapterIsRetriedSpacedAndBounded() = runBlocking {
+        settings.setAutoDownloadWifiOnly(false)
+        val a = work("md-a", "A", "1", "2")
+        val missing = java.util.Collections.synchronizedSet(HashSet<String>())
+        downloads.bytesOf = { url ->
+            fetched += url
+            if (url in missing) throw java.io.IOException("La página no se pudo descargar (error 404).")
+            TestImages.jpeg(url)
+        }
+        assertEquals(2, auto.enable(a, null))
+        val failing = rows(a).first { it.chapterNumber == "2" }.chapterId
+        missing += "https://img.test/$failing/1.jpg"
+        runQueue()
+        assertEquals(listOf("1"), numbers(a, DownloadState.DONE))
+        assertEquals(listOf("2"), numbers(a, DownloadState.FAILED))
+        val failed = rows(a).first { it.chapterId == failing }
+        assertTrue("con su próximo reintento", failed.nextRetryAt != null)
+        assertTrue("con su último intento", failed.lastAttemptAt != null)
+
+        // Las revisiones normales no lo vuelven a poner en cola (ni lo duplican): espera su reintento.
+        repeat(3) { auto.reconcile(a) }
+        assertEquals(listOf("2"), numbers(a, DownloadState.FAILED))
+        assertEquals(2, rows(a).size)
+        // Y el desglose lo cuenta como error que espera reintento, no como «en la cola».
+        val preview = auto.preview(a, repository.chapters("md-a"))
+        assertEquals(1, preview.downloaded)
+        assertEquals(0, preview.queued)
+        assertEquals(1, preview.failed)
+        assertEquals(1, preview.retrying)
+        assertEquals(0, preview.count)
+
+        // Desaparece el 404: el reintento automático (cuando toca) lo completa.
+        missing.clear()
+        assertEquals(0, downloads.retryDue(failed.nextRetryAt!! - 1))
+        assertEquals(1, downloads.retryDue(failed.nextRetryAt!!))
+        runQueue()
+        assertEquals(listOf("1", "2"), numbers(a, DownloadState.DONE))
+        val done = rows(a).first { it.chapterId == failing }
+        assertEquals(null, done.lastAttemptAt)
+        assertEquals(null, done.nextRetryAt)
+
+        // Si el error persiste, los reintentos se acaban (no hay bucle) y el capítulo queda con error.
+        feeds["md-a"] = feed("1", "2", "3")
+        repository.checkUpdates(via = PublicationLog.VIA_PERIODIC)
+        val third = rows(a).first { it.chapterNumber == "3" }.chapterId
+        missing += "https://img.test/$third/0.jpg"
+        runQueue()
+        var now = System.currentTimeMillis()
+        while (true) {
+            val at = rows(a).first { it.chapterId == third }.nextRetryAt ?: break
+            now = at + 1
+            assertEquals(1, downloads.retryDue(now))
+            runQueue()
+        }
+        val last = rows(a).first { it.chapterId == third }
+        assertEquals(DownloadState.FAILED, last.downloadState)
+        assertEquals(DownloadErrors.retryDelays(DownloadErrorKind.UNAVAILABLE).size, last.retries)
+        assertEquals(0, downloads.retryDue(now + 30L * 24 * DownloadErrors.HOUR))
+        auto.reconcile(a)
+        assertEquals(listOf("3"), numbers(a, DownloadState.FAILED))
     }
 }
