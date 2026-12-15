@@ -290,7 +290,9 @@ cambia si no se toca.
 `ReaderModesM2Test` (decisión automática por formato, idioma y etiquetas, sin título; capas de ajustes;
 pares de doble página; textos de la tarjeta de fin) y `ReaderDoublePageTest` (lector de páginas en doble
 página de derecha a izquierda: pares, panorámica sola, tarjeta de fin y vuelta atrás desde ella, sin
-cambio de capítulo por toques). Las pruebas del lector anteriores (páginas negras, progreso,
+cambio de capítulo por toques) y `ReaderEndCardM2Test` (lector vertical real: la tarjeta tras la última imagen,
+leer hasta ella marca el capítulo, los bordes no cambian de capítulo, «Siguiente capítulo», «Estás al día» en el
+último y «Marcar como leído» en modo manual). Las pruebas del lector anteriores (páginas negras, progreso,
 restauración, precarga, fluidez, leídos, fin de capítulo) siguen pasando.
 
 **Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono: abrir Mieruko-chan
@@ -325,6 +327,11 @@ tocar una se abre su capítulo. Son texto privado, de hasta 4000 caracteres. No 
 **Lo que no hacen.** Crear, abrir, editar o borrar un marcador o una nota no marca nada como leído, no
 cambia el progreso y no envía nada a MyAnimeList ni a ninguna fuente. Abrir un marcador es como abrir ese
 capítulo desde la ficha: lo leído sigue leído. Todo es local y funciona sin conexión.
+
+**Sin retrasar la apertura.** Los marcadores y notas del capítulo se consultan justo después de mostrar sus
+páginas, no antes. La medición antes/después (`docs/m2-rendimiento.md` §1.2) encontró que esperarlos añadía
+unos 40 ms a pasar a un capítulo precargado; con el cambio queda como en v1.0.120. Un marcador puesto en ese
+mismo instante no se pierde: la obra se consulta entonces si hace falta.
 
 **Datos.** Base de datos v23, que solo añade dos tablas (`bookmarks` y `chapter_notes`). Van en las copias
 de seguridad sin cambiar el número de formato. Al restaurar se añaden los que falten y, de los que ya

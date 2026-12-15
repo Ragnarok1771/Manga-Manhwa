@@ -4,7 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -205,6 +210,62 @@ class DemoTour {
         rule.onRoot().performTouchInput { click(center) }
         settle(1500)
         shot("lector")
+
+        // M2: ajustes del lector, marcador con nota, zoom vertical y tarjeta de fin.
+        rule.onRoot().performTouchInput { click(center) }
+        settle(800)
+        rule.onNodeWithTag("boton-marcador").performClick()
+        settle(800)
+        rule.onNodeWithContentDescription("Modo de lectura").performClick()
+        settle(600)
+        rule.onNodeWithText("Ajustes del lector…").performClick()
+        settle(1200)
+        shot("lector-ajustes")
+        back(); settle(1000)
+        rule.onNodeWithContentDescription("Modo de lectura").performClick()
+        settle(600)
+        rule.onNodeWithText("Marcadores y notas…").performClick()
+        settle(1200)
+        shot("lector-marcadores")
+        back(); settle(1000)
+        // Ocultar el menú y ampliar con dos dedos.
+        rule.onRoot().performTouchInput { click(center) }
+        settle(800)
+        rule.onNodeWithTag("lista-vertical").performTouchInput {
+            pinch(center - Offset(20f, 0f), center - Offset(220f, 0f), center + Offset(20f, 0f), center + Offset(220f, 0f))
+        }
+        settle(1500)
+        shot("lector-zoom")
+        rule.onNodeWithTag("quitar-zoom").performClick()
+        settle(800)
+        // Hasta el final del capítulo.
+        repeat(30) {
+            if (rule.onAllNodesWithTag("fin-capitulo").fetchSemanticsNodes().isEmpty()) {
+                rule.onNodeWithTag("lista-vertical").performTouchInput { swipeUp() }
+                settle(300)
+            }
+        }
+        rule.onNodeWithTag("fin-capitulo").performScrollTo()
+        settle(2500)
+        shot("lector-fin")
+        back(); settle(1500)
+        back(); settle(1000)
+
+        // Doble página en un manga (páginas de derecha a izquierda).
+        rule.onAllNodesWithText(server.works[3].title).onFirst().performClick()
+        settle(3000)
+        rule.onAllNodesWithText("Continuar", substring = true).onFirst().performClick()
+        settle(4000)
+        rule.onNodeWithContentDescription("Modo de lectura").performClick()
+        settle(600)
+        rule.onNodeWithText("Ajustes del lector…").performClick()
+        settle(1200)
+        rule.onNodeWithText("Dos páginas siempre").performScrollTo().performClick()
+        settle(800)
+        back(); settle(800)
+        rule.onRoot().performTouchInput { click(center) }
+        settle(2500)
+        shot("lector-doble")
         back(); settle(1500)
         back(); settle(1000)
 

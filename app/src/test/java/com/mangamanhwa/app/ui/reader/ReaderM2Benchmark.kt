@@ -143,7 +143,11 @@ class ReaderM2Benchmark {
         runBlocking { withTimeout(20_000) { manager.ready.first { it } } }
         repository = MangaRepository(MangaDexApi(client, json), db, ExtensionCatalog(manager))
         settings = SettingsRepository(context)
-        runBlocking { settings.setReaderMode(ReaderMode.VERTICAL) }
+        runBlocking {
+            settings.setReaderMode(ReaderMode.VERTICAL)
+            // La red simulada no es Wi-Fi: sin esto la precarga (solo Wi-Fi de serie) no actuaría.
+            settings.setPrefetchWifiOnly(false)
+        }
     }
 
     @After fun tearDown() {
@@ -187,17 +191,32 @@ class ReaderM2Benchmark {
         val heapMb: Long,
     )
 
+    private var synced = System.currentTimeMillis()
+
+    /**
+     * El reloj de Android en Robolectric no avanza solo: sin esto, las esperas de la app (como la de 1,5 s
+     * antes de empezar la precarga) no terminarían nunca. Se adelanta lo mismo que el tiempo real.
+     */
+    private fun syncClock() {
+        val now = System.currentTimeMillis()
+        val elapsed = now - synced
+        synced = now
+        if (elapsed > 0) shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(elapsed))
+    }
+
     private fun waitFor(ms: Long, what: String, done: () -> Boolean) {
         val until = System.currentTimeMillis() + ms
         while (!done()) {
             check(System.currentTimeMillis() < until) { "No llegó: $what" }
             rule.mainClock.advanceTimeBy(16)
             Thread.sleep(8)
+            syncClock()
         }
     }
 
     private fun measure(): Run {
         val vm = mutableStateOf<ReaderViewModel?>(ReaderViewModel("md1", "c1", repository, settings, advanceIfRead = false, saved = SavedStateHandle()))
+        synced = System.currentTimeMillis()
         val t0 = System.nanoTime()
         rule.setContent { vm.value?.let { ReaderScreen(it, onBack = {}) } }
         // 1. Abrir: hasta ver la primera página.
@@ -214,6 +233,7 @@ class ReaderM2Benchmark {
             rule.onRoot().performTouchInput { swipeUp(durationMillis = 300) }
             swipes++
             rule.waitForIdle()
+            syncClock()
             if (centerPage() == null) {
                 blank++
                 // Se espera a que aparezca (como haría quien lee) antes del siguiente gesto.
@@ -233,6 +253,7 @@ class ReaderM2Benchmark {
         repeat(6) {
             rule.onRoot().performTouchInput { swipeUp(durationMillis = 300) }
             rule.waitForIdle()
+            syncClock()
             runCatching { waitFor(10_000, "página del 2") { centerPage() != null } }
         }
         val leftAt = centerPage()?.second ?: -1
@@ -254,6 +275,7 @@ class ReaderM2Benchmark {
 
         val requests = imageRequests.values.sumOf { it.get() }
         val repeated = imageRequests.values.sumOf { (it.get() - 1).coerceAtLeast(0) }
+        println("BENCH repetidas: " + imageRequests.filter { it.value.get() > 1 }.map { "${it.key}×${it.value.get()}" }.sorted())
         return Run(openMs, swipes, blank, readMs, nextMs, prefetched, restoreMs, restoredPage, requests, repeated, decodes.get(), heapMb())
     }
 

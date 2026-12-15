@@ -30,9 +30,12 @@ Lista detallada de lo que hace Shiori (antes estaba en el README). Las guías de
 - **Información técnica** en la ficha: identificador permanente de Shiori, número de MyAnimeList y referencias de cada proveedor (con botón para copiarlos), y un **diagnóstico de capítulos** que compara lo que devuelve cada fuente con lo que muestra Shiori y separa la fuente activa (por su nombre), otras fuentes con la obra, candidatas con otro título, sin resultados, con error, sin respuesta y sin consultar (solo lee; el texto se puede copiar).
 - **Disponibilidad real** en la ficha: disponible para continuar, al día, traducción incompleta (la fuente no llega a tu capítulo), sin capítulos en español, sin proveedor, sin comprobar o error de consulta. "Buscar fuente" revisa también las obras cuya fuente se queda corta y, si otra fuente comprobada tiene más capítulos, la ficha la propone; nunca se cambia sola.
 - **Lector**:
-  - Páginas de derecha a izquierda (manga) o de izquierda a derecha, con zoom.
-  - Scroll vertical continuo (manhwa/manhua).
-  - Modo automático según el tipo de obra; se puede cambiar por obra.
+  - Páginas de derecha a izquierda (manga) o de izquierda a derecha, con zoom (dos dedos o doble toque) y cuatro ajustes de página (pantalla, ancho, alto, tamaño original), sin deformarla.
+  - Scroll vertical continuo (manhwa/manhua), con zoom de dos dedos hasta 3× (un dedo mueve la vista ampliada; «Quitar zoom» vuelve a la normal).
+  - Modo automático: según la fuente (tira vertical), el formato fiable de la obra o su idioma original, nunca por el título; en el menú dice qué modo eligió y por qué. Se puede cambiar por obra.
+  - **Ajustes del lector** (menú del lector o Ajustes → Lector), cada uno «Solo ahora», «Esta obra» o «General»: doble página (una, dos en horizontal o dos siempre; portada y páginas anchas solas), ajuste de página, orientación (solo mientras se lee), brillo propio (solo la ventana del lector) y pantalla completa. Van en las copias de seguridad.
+  - Tarjeta **Fin del capítulo** tras la última página: si consta como leído, el siguiente capítulo y si está descargado o precargado, anterior y volver a la ficha. Nunca se cambia de capítulo por un toque en el borde.
+  - **Marcadores y notas**: el icono del marcador guarda la página (y la altura en vertical) con una nota opcional; notas privadas por capítulo. Se ven en el lector y en la ficha, se abren en su sitio y no marcan nada como leído ni salen del móvil (salvo en tus copias).
   - Guarda capítulo, página y altura dentro de la página: si sales a mitad del capítulo 8 (o Android cierra la app en segundo plano), vuelves al mismo sitio. Releer no desmarca nada.
   - Capítulo leído (Ajustes → Lector): **Automático** (llegar al final pasando páginas, sin tiempo mínimo; un salto al final no lo marca y el lector ofrece marcarlo), **Preguntar si salto al final** o **Manual**.
   - Botón "Capítulos" en los controles: lista con el actual resaltado, búsqueda por número o nombre, leídos y descargados (sin conexión, solo los descargados).

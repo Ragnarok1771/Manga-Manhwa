@@ -31,7 +31,7 @@ Todas las filas: **Teléfono: pendiente** · **Emulador: no** (salvo que la app 
 | 10 | Brillo | `ReaderViewM2Test.t10_brightnessOnlyWhileReading`; `ReaderModesM2Test.systemBrightnessInASessionOverridesAGeneralBrightness`, `brightnessIsStoredWithADotWhateverTheLanguage` | Auto-UI, Auto-JVM |
 | 11 | Pantalla completa | `ReaderViewM2Test.t11_fullscreenOnlyWhileReading` (pantalla encendida mientras se lee, todo restablecido al salir) | Auto-UI |
 | 12 | Controles | `ReaderDoublePageTest.t01_…`, `t02_…` (toques laterales y deslizar); `ReaderDoublePageTest.pairsInMangaOrderPanoramaAloneAndEndCard` (un toque no cambia de capítulo: lleva a la tarjeta de fin y vuelve); `ReaderRestoreTest.usingThePageBarToReachTheEndIsAJump` | Auto-UI, Auto-JVM |
-| 13 | Final en vertical | `ReaderModesM2Test.endTextsDistinguishUpToDateFromFinished`, `readStatusNeverClaimsReadWithoutReason`; `ReaderProgressTest.verticalEndWithShortPagesIsNaturalNotAJump`; `ReaderViewM2Test.t09_zoomOnlyCountsWhatTheZoomedViewShows` (con zoom, el final es ver el borde de la última página) | Auto-JVM. La tarjeta vertical no tiene prueba de interfaz propia: **parcial** |
+| 13 | Final en vertical | `ReaderEndCardM2Test.t13_verticalEndCardMarksOffersNextAndNeverChangesChapterByItself` (lector real: la tarjeta aparece tras la última imagen, leer hasta ella marca el capítulo y se guarda, dice cuál es el siguiente, tocar los bordes o seguir deslizando no cambia de capítulo, «Siguiente capítulo» abre el 2 sin marcarlo), `t13_lastChapterSaysUpToDateAndManualModeMarksOnlyWithTheButton` (último capítulo: «Estás al día…», sin «Siguiente»; en modo manual solo el botón lo marca); `ReaderModesM2Test.endTextsDistinguishUpToDateFromFinished`, `readStatusNeverClaimsReadWithoutReason`; `ReaderProgressTest.verticalEndWithShortPagesIsNaturalNotAJump`; `ReaderViewM2Test.t09_zoomOnlyCountsWhatTheZoomedViewShows` (con zoom, el final es ver el borde de la última página) | Auto-UI, Auto-JVM |
 | 14 | Final en horizontal | `ReaderDoublePageTest.pairsInMangaOrderPanoramaAloneAndEndCard` (tarjeta como página propia, sin tapar la última, vuelta atrás) | Auto-UI |
 | 15 | Último capítulo disponible | `ReaderModesM2Test.endTextsDistinguishUpToDateFromFinished` («al día» frente a «finalizada»); `ReaderRestoreTest.endOfChapterRules` | Auto-JVM |
 | 16 | Registro al terminar | `ReaderProgressTest.finishingAndPressingNextMarksEachChapter`, `leavingAChapterUnfinishedDoesNotComplete`, `jumpingToTheEndThenNextDoesNotComplete`, `manualModeNeverCompletesOnNext`, `completionIsSavedLocallyEvenIfMyAnimeListFails`; `ReaderRestoreTest.readingPageByPageCompletesWithoutWaiting`, `jumpingStraightToTheEndDoesNotMarkTheChapterRead` | Auto-JVM |
@@ -76,7 +76,7 @@ Todas las filas: **Teléfono: pendiente** · **Emulador: no** (salvo que la app 
 
 ## Rendimiento (§24)
 
-Ver `m2-rendimiento.md`. Nivel: **Simulado**. Ninguna medición se ha hecho en el teléfono.
+Ver `m2-rendimiento.md` (`ReaderM2Benchmark` y `DownloadBenchmark`, v1.0.120 frente a M2, rondas alternadas). Nivel: **Simulado**. Ninguna medición se ha hecho en el teléfono.
 
 ## Regresiones anteriores que siguen abiertas
 
@@ -85,8 +85,8 @@ quedan **abiertas hasta comprobarlas en el teléfono**:
 
 | Regresión | Pruebas que pasan | Estado |
 |---|---|---|
-| Páginas negras | `ReaderBlackPagesTest` (12), `ReaderPagedPagesTest`; medición §24 (ninguna página en negro tras deslizar) | Abierta: pendiente en el teléfono |
+| Páginas negras | `ReaderBlackPagesTest` (12), `ReaderPagedPagesTest`; medición §24 (alguna página tarda un instante en aparecer tras deslizar, en las dos versiones; ninguna se queda en negro) | Abierta: pendiente en el teléfono |
 | Tirones en sesiones largas | `ReaderSmoothnessTest` (7), `ReaderPrefetchTest.longSessionMemoryStaysWithinTheWindow` | Abierta: los fotogramas solo se miden en el teléfono (diagnóstico del lector) |
 | Capítulos que no quedan como leídos | `ReaderProgressTest` (21), `ReaderRestoreTest` (18) | Abierta: pendiente en el teléfono |
-| Precarga efectiva en el teléfono | `ReaderPrefetchImagesTest` (13), `ReaderRestoreTest` (precarga) | Abierta: en la medición §24 la precarga no llegó a pedir imágenes del siguiente capítulo (ver allí) |
+| Precarga efectiva en el teléfono | `ReaderPrefetchImagesTest` (13), `ReaderRestoreTest` (precarga) | Abierta: en la medición §24 la precarga pide 5 de 16 imágenes del siguiente capítulo mientras se lee (igual que en v1.0.120); el teléfono, con su red real, puede ser distinto |
 | Descargas automáticas de futuras publicaciones | `AutoDownloadsTest.futurePublicationIsQueuedByThePeriodicCheck`, `publicationSeenFirstInTheDetailIsDownloadedToo` | Abierta: necesita una publicación real en el teléfono |

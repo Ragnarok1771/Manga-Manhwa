@@ -365,7 +365,6 @@ class ReaderViewModel(
                     repository.saveProgress(openChapter, start, pages.size, openManga, offset, canComplete = false, workId = openWork?.invoke())
                 }
                 writer.awaitIdle()
-                watchBookmarks(chapter)
                 _state.update {
                     it.copy(
                         chapter = chapter,
@@ -394,6 +393,8 @@ class ReaderViewModel(
                 metrics.transition(readyAt - openedAt)
                 startPrefetch(chapter)
                 readLog.add("Abierto ${ReadLog.short(chapter.id)} en la página ${start + 1} de ${pages.size}${if (alreadyRead) " (ya leído)" else ""}")
+                // Marcadores y notas (M2 §13-14) después de mostrar las páginas: no retrasan la apertura.
+                watchBookmarks(chapter)
                 // Lo que se ve al abrir: si ya es el final (lectura por páginas en la última), cuenta como
                 // un salto. En vertical lo informa la propia lista al colocarse.
                 if (_state.value.mode != ReaderMode.VERTICAL) onView(start, start >= pages.lastIndex, userDriven = false)
@@ -422,6 +423,10 @@ class ReaderViewModel(
         }
     }
 
+    /** La obra del capítulo (la de sus marcadores), aunque aún no se haya terminado de mirar al abrirlo. */
+    private suspend fun workIdFor(chapter: Chapter): String? =
+        workId ?: runCatching { repository.workForReading(chapter, manga, workOf(chapter)?.invoke()) }.getOrNull()
+
     /** El marcador de la página que se ve (y su altura en una tira larga), si lo hay. */
     fun bookmarkHere(): com.mangamanhwa.app.data.bookmarks.BookmarkEntity? {
         val s = _state.value
@@ -437,11 +442,11 @@ class ReaderViewModel(
     fun toggleBookmark(onDone: (String) -> Unit = {}) {
         val s = _state.value
         val chapter = s.chapter ?: return
-        val work = workId ?: return
         val here = bookmarkHere()
         val page = s.currentPage
         val offset = if (s.mode == ReaderMode.VERTICAL) offsetNow else 0
         viewModelScope.launch {
+            val work = workIdFor(chapter) ?: return@launch
             if (here != null) {
                 repository.bookmarks.delete(here.id)
                 onDone("Marcador quitado")
@@ -463,8 +468,8 @@ class ReaderViewModel(
     /** Guarda (o, vacía, borra) la nota del capítulo abierto. */
     fun setChapterNote(text: String?) {
         val chapter = _state.value.chapter ?: return
-        val work = workId ?: return
         viewModelScope.launch {
+            val work = workIdFor(chapter) ?: return@launch
             repository.bookmarks.setChapterNote(work, chapter.mangaId, chapter.id, chapter.number, chapter.title, text)
         }
     }

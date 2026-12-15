@@ -12,6 +12,13 @@
 - Algunas comprobaciones (fluidez del lector vertical en sesiones largas, registro de capítulos leídos
   y avisos en el móvil real) están pendientes de verificar en dispositivo: ver la
   [hoja de ruta interna](../hoja-de-ruta.md).
+- El lector avanzado (M2: doble página, ajustes, orientación, brillo, pantalla completa, zoom vertical,
+  tarjeta de fin, marcadores y notas) está probado automáticamente, no todavía en el teléfono.
+- El zoom vertical amplía lo que ya está dibujado: no vuelve a cargar las imágenes. Una página más ancha que
+  la pantalla se carga con el ancho de la pantalla, así que ampliada puede verse algo menos nítida que el
+  original (las tiras, más estrechas, se ven con todo su detalle). Llega hasta 3×.
+- Un marcador se queda en la fuente donde se creó: no se traslada a otra, porque los números de página no
+  coinciden con seguridad entre fuentes.
 - Los tutoriales describen la versión con la que se instalan; las capturas que incluyen usan obras
   ficticias de demostración.
 - Las descargas no usan un servicio en primer plano: Android puede pausar una descarga larga en segundo

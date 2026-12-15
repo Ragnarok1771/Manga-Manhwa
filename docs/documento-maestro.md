@@ -6,7 +6,8 @@ los requisitos aprobados antes** (ver «Aprobado para fases posteriores» en `do
 Cada bloque necesita la autorización del usuario. Con «SHIORI — Autorización de inicio de M1 y anexos
 complementarios» quedan autorizados, **en este orden**: la **fase previa a M1** (Anexo I: fluidez del
 lector e integridad del progreso), **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario,
-publicaciones y notificaciones). No se empieza M2 ni los siguientes hasta recibir la aprobación. Los
+publicaciones y notificaciones). M2 se autorizó después («Cierre funcional de M1.2 e inicio de M2», su
+complemento y la autorización de cierre). No se empieza M3 ni los siguientes hasta recibir la aprobación. Los
 requisitos no se reducen por los límites de uso; si algo queda pendiente o bloqueado, se documenta.
 
 ## Orden de los bloques
@@ -16,7 +17,7 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 | Previa | Fluidez del lector e integridad del progreso (Anexo I) | **Autorizada** — ver `docs/fase-previa-m1.md` |
 | M1 | Descargas automáticas por obra | **Implementado** — ver `docs/m1-descargas-automaticas.md` (pendiente de comprobar en el móvil) |
 | M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Implementado** (pendiente de comprobar en el móvil; `docs/m1-1-calendario.md`) |
-| M2 | Lector avanzado | Sin autorizar |
+| M2 | Lector avanzado (con el cierre funcional de M1.2 y su complemento) | **Implementado** (pendiente de comprobar en el móvil; `docs/m2-lector-avanzado.md`, matriz en `docs/m2-matriz-pruebas.md`) |
 | M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
 | M4 | Colecciones manuales e inteligentes | Sin autorizar |
 | M5 | Inicio, Explorar y Descubrir | Sin autorizar |
@@ -242,6 +243,25 @@ Play Protect: `docs/play-protect.md`.
 - Base de datos v20 (sin cambios). Implementado y probado automáticamente; **pendiente de verificar en
   el dispositivo**. Las páginas negras siguen abiertas hasta comprobarlo en el teléfono. Play Protect: no
   resuelto (no depende solo de la app). **M2 no empieza sin autorización.**
+
+## M2 — Lector avanzado (implementado)
+
+Autorizado con «SHIORI — Cierre funcional de M1.2 e inicio de M2», el complemento tras la auditoría de la
+v1.0.120 y la autorización de cierre de M2. Detalle: `docs/m2-lector-avanzado.md`; matriz de las 36
+pruebas con su nivel real: `docs/m2-matriz-pruebas.md`; medición antes/después: `docs/m2-rendimiento.md`.
+
+- Descargas: un capítulo con imágenes que faltan nunca queda como descargado; queda «con error» con su
+  motivo y páginas; reintentos automáticos espaciados y limitados (404 sin bucles); validación de las
+  imágenes por su contenido y del CBZ completo. Base de datos v22.
+- Lector: modo automático explicado (fuente, formato, idioma; nunca por título), doble página, ajuste de
+  página, orientación, brillo, pantalla completa, zoom vertical hasta 3×, tarjeta de fin de capítulo y
+  ajustes en tres niveles (solo ahora, obra, general) incluidos en las copias.
+- Marcadores y notas de capítulo, locales, en las copias. Base de datos v23 (solo añade tablas).
+- Tutoriales (122 temas), README y guías al día.
+- Implementado y probado automáticamente; **pendiente de verificar en el teléfono**. Siguen **abiertas**
+  hasta comprobarlas en él: páginas negras, tirones en sesiones largas, capítulos que no quedan leídos,
+  rendimiento real de la precarga y descargas automáticas de publicaciones futuras.
+- **M3 no empieza sin autorización.**
 
 ## M10 — Bienvenida y centro de tutoriales (adelantado en la revisión de la v1.0.89)
 

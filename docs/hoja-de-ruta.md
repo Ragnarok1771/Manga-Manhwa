@@ -89,6 +89,20 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
     - Play Protect: limitación externa; el usuario decidió no registrarse como desarrollador por ahora.
     - Trabajo detenido aquí: **M2 no empieza sin autorización.**
 
+12. **M2: lector avanzado** (con el cierre funcional de M1.2 y el complemento tras la auditoría de la
+    v1.0.120): descargas con error y motivo, reintentos espaciados, validación de imágenes y de CBZ (base
+    de datos v22); modo automático explicado, doble página, ajuste de página, orientación, brillo,
+    pantalla completa, zoom vertical, tarjeta de fin, ajustes en tres niveles; marcadores y notas (base de
+    datos v23); tutoriales (122 temas). Detalle: `docs/m2-lector-avanzado.md`, `docs/m2-matriz-pruebas.md`
+    y `docs/m2-rendimiento.md`.
+    - Implementado y probado automáticamente (36 pruebas de la matriz y las del complemento).
+    - **Pendiente de verificar en el teléfono:** todo M2 (lista de comprobación en la entrega) y lo que
+      seguía pendiente de bloques anteriores.
+    - Regresiones que siguen **abiertas** hasta comprobarlas en el teléfono: páginas negras, tirones en
+      sesiones largas, capítulos que no quedan leídos, rendimiento de la precarga y descargas automáticas
+      de publicaciones futuras.
+    - Trabajo detenido aquí: **M3 no empieza sin autorización.**
+
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
 - MyAnimeList sin cuenta conectada contra el servicio real (la compilación publicada recibe el Client
@@ -224,7 +238,8 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
   previa a M1 (repintado del lector en cada fotograma, precarga que decodificaba y tiraba las imágenes,
   páginas altas duplicadas en memoria, alto provisional, competencia con descargas). **Sin medir en el
   móvil**: sigue abierto hasta que se compruebe; si persiste, el diagnóstico del lector ya mide la
-  fluidez en el teléfono y pasa a M2. Detalle en `docs/fase-previa-m1.md`.
+  fluidez en el teléfono y pasa a M2. Detalle en `docs/fase-previa-m1.md`. En M2 se repitió la medición
+  simulada antes/después (`docs/m2-rendimiento.md`); sigue abierto hasta medirlo en el teléfono.
 - Capítulos que no quedaban leídos al terminarlos (Anexo I): corregido en la fase previa a M1,
   pendiente de comprobar en el móvil. Revisado otra vez en M1.2 (sin regresión nueva encontrada).
 - **Páginas negras al volver a una página ya vista** (anexo de M1.2, P0): causa probable corregida
@@ -237,7 +252,9 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 - **Aviso de Play Protect en cada actualización:** ver `docs/play-protect.md`. No resuelto.
 - Carga lenta de algunos capítulos: la lentitud creciente entre capítulos se corrigió en la v1.0.62+
   (peticiones sin cancelar); si sigue lenta una fuente concreta, el diagnóstico del lector da las cifras.
-- Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
+- Mieruko-chan: posible sentido de lectura incorrecto. Investigado en M2: «Automático» solo miraba el
+  idioma original, que las obras de extensión no traen, y caía en vertical. Corregido (fuente, formato e
+  idioma, nunca por título); pendiente de comprobar en el móvil con esa obra.
 - Algunas extensiones fallan por la web (caída, Cloudflare, cambios): se ven en Extensiones con su
   motivo; no es un fallo de Shiori (p. ej. Comiwa, «Error de la fuente» al leer la ficha).
 - Tras actualizar a la v1.0.56, la primera apertura carga las extensiones una vez (se crea el índice).
@@ -304,7 +321,9 @@ Limitaciones que quedan: ver `docs/auditoria-v1.0.62.md`.
 - Optimizar el sistema de fuentes: primera parte hecha en la etapa B; carga lenta de algunos
   capítulos (falta reproducirla).
 - Ajustes propios de cada extensión y resolver el bloqueo de Cloudflare desde la app.
-- Mieruko-chan: posible sentido de lectura incorrecto (sin investigar).
+- Mieruko-chan: posible sentido de lectura incorrecto. Investigado en M2: «Automático» solo miraba el
+  idioma original, que las obras de extensión no traen, y caía en vertical. Corregido (fuente, formato e
+  idioma, nunca por título); pendiente de comprobar en el móvil con esa obra.
 
 ### Documento maestro
 
