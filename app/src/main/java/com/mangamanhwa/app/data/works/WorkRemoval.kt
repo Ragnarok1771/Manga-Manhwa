@@ -157,6 +157,8 @@ class WorkRemoval(
      * notas, sus descargas (archivos incluidos) y su descarga automática. Se conservan su identidad y sus
      * referencias (para reconocerla si vuelve) y el vínculo con MyAnimeList, sin enviar nada. El tiempo de
      * lectura por día no se guarda por obra y no cambia. Solo esta obra.
+     * Lo que MyAnimeList ya tenía como leído al borrar no se vuelve a marcar en Shiori si la obra vuelve (lo borrado
+     * no se recupera sin querer); lo que leas después en MyAnimeList, sí.
      */
     suspend fun eraseAll(workId: String) {
         downloads?.let { dm ->
@@ -165,7 +167,9 @@ class WorkRemoval(
         }
         db.withTransaction {
             db.libraryDao().delete(workId)
-            if ((db.malLinkDao().get(workId)?.malId ?: 0) > 0) db.malLinkDao().setKeptOut(workId, true)
+            db.malLinkDao().get(workId)?.takeIf { it.malId > 0 }?.let { link ->
+                db.malLinkDao().upsert(link.copy(keptOut = true, appliedRead = maxOf(link.appliedRead, link.malChaptersRead)))
+            }
             db.progressDao().deleteForManga(workId)
             db.statsDao().deleteReadsFor(workId)
             db.historyDao().deleteForManga(workId)

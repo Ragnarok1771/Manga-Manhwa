@@ -98,7 +98,9 @@ class ReviewRemovalUiM3Test {
                 }
             }
         }
-        rule.onNodeWithText("Un final que no esperaba").assertExists()
+        // El título también puede contar algo: se oculta con el texto.
+        rule.onNodeWithText("Un final que no esperaba", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("Tu reseña (con spoilers)", useUnmergedTree = true).assertExists()
         rule.onNodeWithTag(REVIEW_SPOILER_TAG, useUnmergedTree = true).assertExists()
         rule.onNodeWithTag(REVIEW_TEXT_TAG, useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithText("Escrita el 3 nov 2026 · editada el 10 dic 2026").assertExists()
@@ -106,7 +108,8 @@ class ReviewRemovalUiM3Test {
         shot("resena-spoiler")
         rule.onNodeWithTag(REVIEW_SHOW_TAG, useUnmergedTree = true).performClick()
         rule.onNodeWithTag(REVIEW_TEXT_TAG, useUnmergedTree = true).assertExists()
-        rule.onNodeWithText("Contiene spoilers").assertExists()
+        rule.onNodeWithText("Un final que no esperaba", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Contiene spoilers", useUnmergedTree = true).assertExists()
         shot("resena-fila")
     }
 

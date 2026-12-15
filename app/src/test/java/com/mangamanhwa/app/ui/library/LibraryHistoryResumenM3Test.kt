@@ -258,6 +258,39 @@ class LibraryHistoryResumenM3Test {
         }
     }
 
+    // ---- M3 §21: quitar o borrar una obra deja Biblioteca, Historial, Descargas y Resumen coherentes ----
+
+    @Test fun removingAndErasingAWorkKeepsTheTabsCoherent() = runBlocking {
+        db.statsDao().upsertRead(ChapterReadEntity(soloToday.chapterId, "w:solo", soloToday.readAt))
+        db.statsDao().upsertRead(ChapterReadEntity(towerToday1.chapterId, "w:tower", towerToday1.readAt))
+        val vm = viewModel()
+        val downloadsBefore = vm.stats.value!!.downloads
+        val readBefore = vm.stats.value!!.completedChapters
+
+        // Solo de Shiori: sale de la Biblioteca y del recuento del Resumen, pero su historial, sus descargas (en la
+        // pestaña y en el Resumen) y sus capítulos leídos siguen, porque son tuyos y se conservan.
+        repository.removal(null).removeFromShiori("w:solo")
+        await("fuera de la Biblioteca y del Resumen") { vm.state.value.totalInLibrary == 3 && vm.stats.value?.totalWorks == 3 }
+        assertEquals(5, vm.history.value.total)
+        assertTrue(vm.historyIds().contains(soloToday.chapterId))
+        assertEquals(downloadsBefore, vm.stats.value!!.downloads)
+        assertEquals(mapOf("w:solo" to 2), repository.observeOfflineChapters().first())
+        assertEquals(readBefore, vm.stats.value!!.completedChapters)
+
+        // Borrar todos sus datos: desaparece también del historial, de las descargas y de los capítulos leídos;
+        // las demás obras siguen igual.
+        runCatching {
+            androidx.work.WorkManager.initialize(context, androidx.work.Configuration.Builder().setExecutor { }.setTaskExecutor { }.build())
+        }
+        com.mangamanhwa.app.data.works.WorkRemoval(db, com.mangamanhwa.app.data.download.DownloadManager(context, db), null).eraseAll("w:solo")
+        await("borrada del historial") { vm.history.value.total == 4 }
+        // Su capítulo terminado (el 150) deja de contar; los de las demás, no.
+        await("borrada del Resumen") { vm.stats.value?.downloads?.works == 0 && vm.stats.value?.completedChapters == readBefore - 1 }
+        assertTrue(repository.observeOfflineChapters().first().isEmpty())
+        assertEquals(3, vm.state.value.totalInLibrary)
+        assertTrue(vm.historyIds().containsAll(listOf(towerToday2.chapterId, towerYesterday.chapterId, oldOne.chapterId)))
+    }
+
     // ---- §24.12 / §12 ----
 
     @Test fun t12_downloadedSummaryCountsOnlyFinishedChapters() = runBlocking {

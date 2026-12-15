@@ -341,6 +341,21 @@ class ReviewsRemovalM3Test {
         // La otra obra, intacta.
         assertEquals(otherBefore, removal.data(other))
         assertNotNull(db.libraryDao().get(other))
+
+        // Volver a añadirla es decisión tuya y empieza limpia: no reaparece nada borrado, tampoco los capítulos que
+        // MyAnimeList ya tenía como leídos al borrar.
+        assertEquals(1, db.malLinkDao().get(work)!!.appliedRead)
+        repository.setStatus(manga("md1", "Obra"), ReadingStatus.READING, notify = false)
+        sync.applyProgress("md1", listOf(Chapter("md1-1", "md1", "1", null, null, "es", emptyList(), 10, null)))
+        assertTrue(db.progressDao().forManga(work).isEmpty())
+        // Control: en la otra obra (no borrada, sin progreso) lo leído en MyAnimeList sí se marca: la ruta está activa.
+        db.progressDao().deleteForManga(other)
+        sync.applyProgress("md2", listOf(Chapter("md2-1", "md2", "1", null, null, "es", emptyList(), 10, null)))
+        assertTrue(db.progressDao().forManga(other).any { it.chapterId == "md2-1" && it.completed })
+        assertNull(repository.ratings.get(work))
+        assertNull(repository.reviews.get(work))
+        assertFalse(removal.data(work).hasPersonalData)
+        assertFalse(db.malLinkDao().get(work)!!.keptOut)
     }
 
     // ---- §24.25: MyAnimeList no se toca al quitar solo de Shiori ni al borrar las descargas ----

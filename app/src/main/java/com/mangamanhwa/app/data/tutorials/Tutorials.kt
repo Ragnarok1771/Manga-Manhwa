@@ -431,7 +431,7 @@ object Tutorials {
             image("ficha-resena", "Escribir una reseña (obra y texto de ejemplo).")
         }
         topic("resenas-spoilers", "Spoilers en reseñas", "Ocultar lo que cuenta la trama") {
-            p("Si marcas «Contiene spoilers», la ficha muestra el título y «Contiene spoilers: el texto está oculto». El texto solo aparece al pulsar «Mostrar», y se vuelve a ocultar al salir de la ficha.")
+            p("Si marcas «Contiene spoilers», la ficha muestra «Tu reseña (con spoilers)» y oculta el título y el texto, porque el título también puede contar algo. Aparecen al pulsar «Mostrar» y se vuelven a ocultar al salir de la ficha.")
             p("Puedes marcarlo o desmarcarlo cuando quieras desde el editor de la reseña.")
             image("resena-spoiler", "Reseña con spoilers oculta (ejemplo).")
         }
@@ -449,7 +449,7 @@ object Tutorials {
         }
         topic("borrar-datos", "Borrar todos tus datos de una obra", "Solo si lo pides, con doble confirmación") {
             p("Quitar una obra no borra tus datos. Para borrarlos de verdad, al quitarla de Shiori marca «Borrar también todos mis datos de esta obra». Sale la lista de lo que se borrará: progreso, historial, capítulos leídos de tus estadísticas, valoración, reseña, marcadores, notas, descargas y su descarga automática.")
-            p("Pulsa «Continuar» y confirma otra vez con «Borrar todo». Solo afecta a esa obra. Se conservan su identidad y su vínculo con MyAnimeList (sin enviar nada) por si vuelves a ella.")
+            p("Pulsa «Continuar» y confirma otra vez con «Borrar todo». Solo afecta a esa obra. Se conservan su identidad y su vínculo con MyAnimeList (sin enviar nada) por si vuelves a ella. Si la vuelves a añadir, empieza limpia: no reaparece nada de lo borrado, tampoco los capítulos que MyAnimeList ya tenía como leídos; lo que leas allí después sí se trae.")
             warn("No se puede deshacer, salvo restaurando una copia de seguridad anterior.")
             image("quitar-borrar", "Borrar todos los datos de una obra: la lista antes de confirmar (ejemplo).")
         }

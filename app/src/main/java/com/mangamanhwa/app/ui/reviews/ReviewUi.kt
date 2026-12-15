@@ -74,8 +74,9 @@ fun reviewDates(review: WorkReviewEntity): String {
 }
 
 /**
- * Tu reseña en la ficha (M3 §19). Sin reseña: «Escribir una reseña». Con spoilers, el texto queda oculto hasta
- * pulsar «Mostrar» (solo en esta visita: al volver a la ficha se oculta otra vez). Pulsar la fila la edita.
+ * Tu reseña en la ficha (M3 §19). Sin reseña: «Escribir una reseña». Con spoilers, el título y el texto quedan
+ * ocultos (el título también puede contar algo) hasta pulsar «Mostrar», solo en esta visita: al volver a la ficha
+ * se ocultan otra vez. Pulsar la fila la edita.
  */
 @Composable
 fun ReviewRow(review: WorkReviewEntity?, onClick: () -> Unit) {
@@ -104,15 +105,16 @@ fun ReviewRow(review: WorkReviewEntity?, onClick: () -> Unit) {
                     )
                     return@Column
                 }
+                val hidden = review.spoiler && !revealed
                 Text(
-                    review.title ?: "Tu reseña",
+                    if (hidden) "Tu reseña (con spoilers)" else review.title ?: "Tu reseña",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                if (review.spoiler && !revealed) {
+                if (hidden) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "Contiene spoilers: el texto está oculto.",
+                            "Contiene spoilers: el título y el texto están ocultos.",
                             style = MaterialTheme.typography.bodySmall,
                             fontStyle = FontStyle.Italic,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
