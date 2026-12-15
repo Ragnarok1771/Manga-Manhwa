@@ -288,18 +288,54 @@ object Tutorials {
                 "Completado: terminado.",
                 "Abandonado: no lo vas a seguir.",
             )
+            p("El menú de estados de la Biblioteca dice cuántas obras tienes en cada uno. El estado de lectura es tuyo: no es el de publicación de la obra (En publicación, Finalizada…), que se filtra aparte.")
             p("El orden de las secciones se cambia en Ajustes › Biblioteca.")
             go(SETTINGS_LIBRARY)
         }
-        topic("visualizacion", "Cuadrículas y listas", "2, 3 o 4 columnas, o lista") {
+        topic(
+            "visualizacion", "Cuadrículas, listas y tarjetas", "2, 3 o 4 columnas, o lista, y qué dice cada tarjeta",
+            revision = 2,
+            changes = "Las tarjetas dicen ahora cuántos capítulos te quedan por leer y si tienes capítulos descargados.",
+        ) {
             p("Usa el botón de visualización de la Biblioteca o Ajustes › Biblioteca › Visualización para elegir cuadrícula de 2, 3 (de serie) o 4 columnas, o lista.")
+            steps(
+                "Arriba de la portada: el formato, «NUEVO» si hay capítulos nuevos hoy y «SIN FUENTE» si aún no tiene dónde leerse.",
+                "Abajo de la portada: «N por leer» (los capítulos que te quedan según la numeración de su fuente) y el icono de descarga si tienes capítulos descargados para leer sin conexión.",
+                "Debajo: el título, por dónde vas y el botón para continuar.",
+            )
+            tip("Si no se sabe cuántos capítulos tiene la obra (por ejemplo, porque aún no tiene fuente), no se pone «por leer»: no se sabe, que no es lo mismo que 0.")
+            image("biblioteca", "Biblioteca en cuadrícula (obras de ejemplo).")
         }
-        topic("filtros", "Filtros", "Por estado y por formato") {
-            p("Los filtros de la Biblioteca están en dos filas: estado (Todos los estados o uno concreto) y formato (Todos los formatos, Manga, Manhwa, Manhua). La búsqueda filtra por título.")
+        topic(
+            "filtros", "Búsqueda y filtros", "Por título o alias, estado, formato, género, publicación, pendientes y descargas",
+            revision = 2,
+            changes = "La búsqueda encuentra también los títulos alternativos y alias, y hay más filtros: géneros, estado de publicación, capítulos pendientes y descargas, que se pueden combinar y quitar de una vez.",
+        ) {
+            p("La búsqueda encuentra la obra por su título, por sus títulos alternativos (los de MyAnimeList y los de sus fuentes) y por los alias que le hayas puesto. Da igual las tildes y las mayúsculas.")
+            steps(
+                "Arriba: estado (con cuántas obras hay en cada uno) y formato (Manga, Manhwa, Manhua u Otros, el mismo que se ve en la tarjeta).",
+                "«Más filtros»: géneros (las que tienen todos los elegidos), estado de publicación, capítulos pendientes (con pendientes, al día o sin datos) y descargas (con o sin capítulos descargados).",
+                "Los filtros puestos se ven debajo de «Más filtros», cada uno con su X para quitarlo.",
+                "«Quitar filtros» los quita todos; la búsqueda y el orden se quedan como estaban.",
+            )
+            tip("Filtrar no busca nada en internet: usa lo guardado en el teléfono. Y los filtros +18 y de calidad de Explorar nunca esconden obras de tu Biblioteca.")
+            image("biblioteca-filtros", "«Más filtros» con un filtro elegido (obras de ejemplo).")
+            go(LIBRARY)
         }
-        topic("orden", "Ordenamiento", "Cómo ordenar tus obras") {
-            p("Elige el orden de las obras: Actualizados recientemente (las que tienen capítulos nuevos primero), Título A–Z o Añadidos recientemente.")
-            p("El orden de las secciones de estado (por ejemplo, poner Plan para leer antes que Leyendo) se cambia aparte, en Ajustes › Biblioteca › Orden de las secciones.")
+        topic(
+            "orden", "Ordenamiento", "Cómo ordenar tus obras",
+            revision = 2,
+            changes = "Hay más criterios (última lectura, último capítulo conocido, capítulos pendientes y progreso), cada uno en las dos direcciones, y el orden elegido se recuerda.",
+        ) {
+            p("En el botón de orden elige el criterio y, debajo, la dirección (por ejemplo, «Título A–Z» o «Título Z–A»):")
+            steps(
+                "Actividad reciente: las que tienen capítulos nuevos hoy primero; luego lo último leído o cambiado.",
+                "Título, Fecha en que se añadió y Última lectura.",
+                "Último capítulo conocido: por la fecha del último capítulo en español.",
+                "Capítulos pendientes y Progreso (cuánto llevas leído).",
+            )
+            p("Lo que no se sabe (una obra que nunca has leído, o sin datos de capítulos) va siempre al final, en las dos direcciones. Con empate, se ordenan por título.")
+            p("El orden elegido se recuerda y va en las copias de seguridad. El orden de las secciones de estado (por ejemplo, poner Plan para leer antes que Leyendo) se cambia aparte, en Ajustes › Biblioteca › Orden de las secciones.")
             go(SETTINGS_LIBRARY)
         }
         topic("historial", "Historial y Resumen", "Lo que has leído") {

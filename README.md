@@ -39,7 +39,7 @@ Lector y biblioteca de manga, manhwa y manhua para Android
 <td width="50%" valign="top">
 
 **📚 Biblioteca personal**<br>
-Cinco estados (Leyendo, Pausado, Plan para leer, Completado, Abandonado), historial por días, búsqueda, filtros y vista en cuadrícula o lista.
+Cinco estados (Leyendo, Pausado, Plan para leer, Completado, Abandonado) con su recuento, historial por días, búsqueda también por títulos alternativos y alias, filtros combinables (estado, formato, publicación, pendientes, descargas y géneros), orden en los dos sentidos y vista en cuadrícula o lista con los capítulos por leer y los descargados.
 
 </td>
 <td width="50%" valign="top">

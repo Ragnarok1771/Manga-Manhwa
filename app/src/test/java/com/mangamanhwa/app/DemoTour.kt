@@ -187,6 +187,16 @@ class DemoTour {
         tab("Biblioteca")
         settle(2500)
         shot("biblioteca")
+        // M3: «Más filtros», con un filtro elegido (la hoja sola).
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.library.MORE_FILTERS_TAG).performClick()
+        settle(1000)
+        rule.onNodeWithText("Con capítulos pendientes", substring = true).performClick()
+        settle(800)
+        shot("biblioteca-filtros", rule.onNodeWithTag(com.mangamanhwa.app.ui.library.MORE_FILTERS_SHEET_TAG))
+        rule.onNodeWithText("Ver ", substring = true).performClick()
+        settle(1000)
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.library.CLEAR_FILTERS_TAG).performClick()
+        settle(800)
 
         tab("Explorar")
         settle(3500)

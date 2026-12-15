@@ -219,8 +219,35 @@ tiempos. Prueba bajo demanda: `LibraryBenchmark` (`-Dperf=<archivo.md>`).
 | 500 | 17.0 | 0.6 | 0.3 | 2.6 | 2 |
 | 2000 | 25.7 | 1.6 | 0.5 | 9.4 | 2 |
 
-Buscar, filtrar y ordenar se hacen en memoria (sin consultas por tarjeta ni a internet). Ordenar por título es
-lo más costoso porque normaliza el título en cada comparación.
+Buscar, filtrar y ordenar se hacen en memoria (sin consultas por tarjeta ni a internet). Ordenar por título era
+lo más costoso porque normalizaba el título en cada comparación (en M3-2 se normaliza una sola vez por obra).
+
+## 2.2 Organización y presentación de la Biblioteca (M3-2, §6–§10)
+
+Sin cambios en la base de datos (sigue en la v23): solo consultas nuevas que leen lo que ya había, observadas
+una vez para toda la Biblioteca (nunca una consulta por tarjeta).
+
+| Punto | Qué se hizo | Decisión y motivo |
+|---|---|---|
+| §6 Pestañas | Se conservan las cuatro (Biblioteca, Historial, Descargas, Resumen) dentro de Biblioteca | Ninguna pestaña nueva abajo |
+| §7 Estados | Los menús de estado y de formato muestran cuántas obras hay en cada opción; los cambios se ven al momento en Biblioteca y Resumen | El recuento es sobre toda la Biblioteca, no sobre lo filtrado, para que no «desaparezcan» opciones |
+| §8 Búsqueda | Título principal, títulos alternativos guardados (MyAnimeList y fuentes) y alias propios, sin tildes ni mayúsculas | Los títulos se normalizan una vez al cargar, no en cada pulsación |
+| §8 Filtros | Estado y formato a la vista; «Más filtros»: estado de publicación, capítulos pendientes, descargas y géneros | Se combinan entre sí; los géneros exigen **todos** los elegidos (Y), porque con O la lista crece al añadir |
+| §8 Formato | El filtro usa el mismo formato que muestra la tarjeta (corrección manual, guardado o deducido del idioma) | Antes el filtro y la tarjeta podían discrepar; «Otros» incluye los desconocidos |
+| §8 Estado de publicación | El mismo que usa el Calendario (manual, MyAnimeList, catálogos y fuente, con la misma prioridad) | Una sola regla en toda la app |
+| §8 Filtros visibles y restablecer | Chips con X por cada filtro extra y «Quitar filtros» | Quitar filtros conserva la búsqueda y el orden; los filtros no se recuerdan al salir (el orden sí) |
+| §8 +18 y calidad | No se aplican en la Biblioteca | Nunca ocultan obras propias (prueba incluida) |
+| §8 Valoración y «Sin valorar» | Se añaden en M3-4, cuando existan las valoraciones | No se muestra un filtro que no puede funcionar todavía |
+| §9 Orden | Actividad reciente, título, añadida, última lectura, último capítulo conocido, pendientes y progreso, en los dos sentidos | Lo desconocido va siempre al final (no es 0); empates por título y después por identidad, para que el orden sea estable |
+| §9 Orden por estado | No se añade | La Biblioteca ya se agrupa por estado en secciones |
+| §9 Persistencia | Criterio y sentido se recuerdan y van en las copias (`library_sort`, `library_sort_ascending`) | Las copias antiguas sin esas claves dejan el orden de siempre |
+| §10 Tarjetas | «N por leer» y marca de capítulos descargados (icono en cuadrícula, «N descargados» en lista) | «Por leer» se calcula por numeración (último capítulo conocido menos el último leído, en Shiori o MyAnimeList); si no se conoce el último capítulo no se muestra nada, nunca 0 |
+
+Pruebas: `LibraryOrganizeM3Test` (9, con base de datos y `LibraryViewModel` reales) y `LibraryScreenM3Test`
+(4, con la pantalla real y capturas). Tutoriales actualizados según la regla permanente: «Cuadrículas, listas y
+tarjetas», «Búsqueda y filtros» y «Orden» pasan a revisión 2 (salen como «Actualizado» si ya estaban
+completados); «Estados» tiene un cambio menor y conserva su estado. Capturas nuevas: `biblioteca` y
+`biblioteca-filtros` (obras de ejemplo).
 
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
 

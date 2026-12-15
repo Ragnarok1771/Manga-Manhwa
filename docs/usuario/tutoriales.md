@@ -62,8 +62,8 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 
 1. **Añadir y quitar obras** — Guardar una obra con su estado
 2. **Estados de lectura** — Leyendo, Pausado, Plan para leer, Completado y Abandonado
-3. **Cuadrículas y listas** — 2, 3 o 4 columnas, o lista
-4. **Filtros** — Por estado y por formato
+3. **Cuadrículas, listas y tarjetas** — 2, 3 o 4 columnas, o lista, y qué dice cada tarjeta
+4. **Búsqueda y filtros** — Por título o alias, estado, formato, género, publicación, pendientes y descargas
 5. **Ordenamiento** — Cómo ordenar tus obras
 6. **Historial y Resumen** — Lo que has leído
 7. **Progreso** — Capítulos leídos y por dónde vas
