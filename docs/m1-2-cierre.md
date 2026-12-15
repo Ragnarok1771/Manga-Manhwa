@@ -5,6 +5,8 @@ dicen por separado: **implementado**, **probado automáticamente** (JVM + Robole
 **probado en emulador** (la sonda de la CI), **verificado en el teléfono** y **pendiente**. Nada de lo de
 este documento se ha comprobado todavía en el teléfono del usuario.
 
+Publicado como **v1.0.120** (versionCode 120), firmado con la misma clave que las versiones anteriores.
+
 ## 1. Problema principal: borrar todo y la descarga automática (§3-§9)
 
 **Qué pasaba (v1.0.111).** Al borrar todas las descargas de una obra con descarga automática, cada

@@ -5,6 +5,7 @@ más importantes:
 
 | Versión | Qué trajo |
 |---|---|
+| v1.0.120 (cierre de M1.2) | Al borrar todas las descargas de una obra, opción (marcada) para desactivar también su descarga automática; al volver a activarla, opción para recuperar los capítulos borrados y un desglose que coincide con lo que se pone en cola; fichas que se abren al momento con los datos y la lista guardados (marcados como tales); actualizador que comprueba la huella SHA-256 y solo sigue redirecciones HTTPS |
 | v1.0.111 (M1.2) | Descargas más rápidas (varias imágenes a la vez, sin pisar al lector), un aviso único con el progreso y Pausar/Reanudar/Cancelar, ajustes de avisos en Descargas, precarga del lector que prepara las imágenes antes y reaprovecha las ya bajadas, páginas que ya no se quedan en negro sin indicador |
 | v1.0.97 (revisión de v1.0.89) | Fechas del Calendario en el día correcto (también con extensiones), historiales corregidos, publicaciones reales frente a previstas, sin «No se siguen», búsqueda ampliada de fechas, capítulos leídos registrados de forma fiable, **bienvenida** y **centro de tutoriales**, README y capturas nuevos |
 | v1.0.89 (cierre de M1.1) | Calendario que no se vacía al actualizar (día anterior como provisional), importación de fechas históricas, niveles de confianza, estado de MangaUpdates, revisión inmediata al pasar a Leyendo, gestor de repositorios con validación y primeros pasos, documentación nueva |
