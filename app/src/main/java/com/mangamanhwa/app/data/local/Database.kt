@@ -282,6 +282,10 @@ interface ProgressDao {
     @Query("SELECT mangaId, chapterNumber FROM chapter_progress WHERE completed = 1")
     fun observeCompletedNumbers(): Flow<List<CompletedNumber>>
 
+    /** M3 §11: capítulos del historial que constan como terminados (el registro real, no la última página vista). */
+    @Query("SELECT h.chapterId FROM history h JOIN chapter_progress p ON p.chapterId = h.chapterId WHERE p.completed = 1")
+    fun observeCompletedInHistory(): Flow<List<String>>
+
     @Query("SELECT * FROM chapter_progress")
     suspend fun getAllProgress(): List<ChapterProgressEntity>
 

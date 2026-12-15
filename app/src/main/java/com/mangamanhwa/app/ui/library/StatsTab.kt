@@ -2,6 +2,7 @@ package com.mangamanhwa.app.ui.library
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -53,8 +55,23 @@ private val FULL_DAY = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM 'de' yyyy",
 private val MONTH = DateTimeFormatter.ofPattern("MMM", SPANISH)
 private const val WEEKS = 53
 
+const val STATS_PENDING_TAG = "stats-pending"
+const val STATS_UP_TO_DATE_TAG = "stats-up-to-date"
+const val STATS_UNKNOWN_TAG = "stats-unknown"
+const val STATS_DOWNLOADS_TAG = "stats-downloads"
+const val STATS_SCROLL_TAG = "stats-scroll"
+
+/**
+ * Resumen (M3 §13): todo sale de lo guardado en el teléfono. Cada obra cuenta una vez aunque tenga varias fuentes
+ * o esté vinculada a MyAnimeList; lo que no se sabe se dice («sin dato», «—»), no se cuenta como 0. Tocar un
+ * estado, un formato, un género o los pendientes abre la Biblioteca con ese grupo; lo descargado, Descargas.
+ */
 @Composable
-internal fun StatsTab(viewModel: LibraryViewModel) {
+internal fun StatsTab(
+    viewModel: LibraryViewModel,
+    onShowGroup: (LibraryGroup) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+) {
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val summary = stats ?: return LoadingBox()
 
@@ -62,9 +79,58 @@ internal fun StatsTab(viewModel: LibraryViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxSize()
+            .testTag(STATS_SCROLL_TAG)
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
     ) {
+        Card("Tu biblioteca · ${plural(summary.totalWorks, "obra", "obras")}") {
+            Text(
+                "Lo que sabe Shiori de tus obras, sin conexión. Toca un dato para ver esas obras.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            val pending = summary.pending ?: PendingSummary()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile(
+                    "Por leer",
+                    plural(pending.chapters, "capítulo", "capítulos"),
+                    Modifier.weight(1f).testTag(STATS_PENDING_TAG),
+                    footnote = "en ${plural(pending.works, "obra", "obras")}",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onShowGroup(LibraryGroup.Pending(PendingFilter.WITH_PENDING)) },
+                )
+                StatTile(
+                    "Al día",
+                    plural(pending.upToDate, "obra", "obras"),
+                    Modifier.weight(1f).testTag(STATS_UP_TO_DATE_TAG),
+                    footnote = "sin capítulos por leer",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onShowGroup(LibraryGroup.Pending(PendingFilter.UP_TO_DATE)) },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile(
+                    "Sin dato",
+                    plural(pending.unknown, "obra", "obras"),
+                    Modifier.weight(1f).testTag(STATS_UNKNOWN_TAG),
+                    footnote = "no se sabe su último capítulo",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onShowGroup(LibraryGroup.Pending(PendingFilter.UNKNOWN)) },
+                )
+                val downloads = summary.downloads ?: com.mangamanhwa.app.data.DownloadedSummary()
+                StatTile(
+                    "Descargado",
+                    plural(downloads.chapters, "capítulo", "capítulos"),
+                    Modifier.weight(1f).testTag(STATS_DOWNLOADS_TAG),
+                    footnote = "${plural(downloads.works, "obra", "obras")} · ${com.mangamanhwa.app.ui.downloads.formatSize(downloads.bytes)}",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = onOpenDownloads,
+                )
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Capítulos leídos", summary.completedChapters.toString(), Modifier.weight(1f))
             StatTile("Tiempo leyendo", formatDuration(summary.readingMillis), Modifier.weight(1f))
@@ -102,7 +168,7 @@ internal fun StatsTab(viewModel: LibraryViewModel) {
         Card("Por estado · ${plural(summary.totalWorks, "obra", "obras")}") {
             val max = summary.byStatus.maxOfOrNull { it.second } ?: 0
             summary.byStatus.forEach { (status, count) ->
-                BarRow(status.label, count, max, statusColor(status))
+                BarRow(status.label, count, max, statusColor(status)) { onShowGroup(LibraryGroup.Status(status)) }
             }
         }
 
@@ -110,7 +176,10 @@ internal fun StatsTab(viewModel: LibraryViewModel) {
             Card("Por formato") {
                 val max = summary.byKind.maxOf { it.second }
                 summary.byKind.forEach { (kind, count) ->
-                    BarRow(kind, count, max, MaterialTheme.colorScheme.tertiary)
+                    val filter = KindFilter.entries.firstOrNull { it != KindFilter.ALL && it.label == kind }
+                    BarRow(kind, count, max, MaterialTheme.colorScheme.tertiary) {
+                        filter?.let { onShowGroup(LibraryGroup.Kind(it)) }
+                    }
                 }
             }
         }
@@ -125,7 +194,7 @@ internal fun StatsTab(viewModel: LibraryViewModel) {
             } else {
                 val max = summary.topGenres.maxOf { it.second }
                 summary.topGenres.forEach { (genre, count) ->
-                    BarRow(genre, count, max, MaterialTheme.colorScheme.primary)
+                    BarRow(genre, count, max, MaterialTheme.colorScheme.primary) { onShowGroup(LibraryGroup.Genre(genre)) }
                 }
             }
         }
@@ -135,11 +204,20 @@ internal fun StatsTab(viewModel: LibraryViewModel) {
 private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
 @Composable
-private fun StatTile(label: String, value: String, modifier: Modifier = Modifier, footnote: String? = null) {
+private fun StatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    footnote: String? = null,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    onClick: (() -> Unit)? = null,
+) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = color,
         shape = RoundedCornerShape(16.dp),
-        modifier = modifier,
+        modifier = modifier.then(
+            if (onClick != null) Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick) else Modifier,
+        ),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -167,8 +245,13 @@ private fun Card(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BarRow(label: String, count: Int, max: Int, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+private fun BarRow(label: String, count: Int, max: Int, color: Color, onClick: (() -> Unit)? = null) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .then(if (onClick != null && count > 0) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp),
+    ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.width(120.dp))
         Box(
             Modifier

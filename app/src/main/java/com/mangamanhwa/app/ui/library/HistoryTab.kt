@@ -2,6 +2,7 @@ package com.mangamanhwa.app.ui.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,8 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,13 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.mangamanhwa.app.data.kindOf
 import com.mangamanhwa.app.data.local.HistoryEntity
 import com.mangamanhwa.app.ui.components.MessageBox
 import java.time.Instant
@@ -63,26 +67,33 @@ fun dayLabel(day: LocalDate, today: LocalDate = LocalDate.now()): String = when 
         .replaceFirstChar { it.uppercase() }
 }
 
-/** "Capítulo 12 · Pág. 5/30" o "Capítulo 12 · Leído". */
-fun historyProgress(entry: HistoryEntity): String {
+/**
+ * "Capítulo 12 · Pág. 5/30" o "Capítulo 12 · Leído". [completed]: el capítulo consta como terminado en el registro
+ * de leídos (llegar a la última página no basta: depende del criterio de leído elegido en Ajustes).
+ */
+fun historyProgress(entry: HistoryEntity, completed: Boolean): String {
     val chapter = entry.chapterNumber?.let { "Capítulo $it" } ?: "Oneshot"
     return when {
-        entry.totalPages > 0 && entry.lastPage >= entry.totalPages - 1 -> "$chapter · Leído"
-        entry.totalPages > 0 -> "$chapter · Pág. ${entry.lastPage + 1}/${entry.totalPages}"
+        completed -> "$chapter · Leído"
+        entry.totalPages > 0 -> "$chapter · Pág. ${(entry.lastPage + 1).coerceAtMost(entry.totalPages)}/${entry.totalPages}"
         else -> chapter
     }
 }
 
+const val HISTORY_SEARCH_TAG = "history-search"
+const val HISTORY_ROW_TAG = "history-row"
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun HistoryTab(
     viewModel: LibraryViewModel,
     onOpenManga: (String) -> Unit,
     onRead: (String, String, Boolean) -> Unit,
 ) {
-    val days by viewModel.history.collectAsStateWithLifecycle()
+    val state by viewModel.history.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
 
-    if (days.isEmpty()) {
+    if (state.loaded && state.total == 0) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             MessageBox(
                 "Aún no has leído nada.\nLo que leas aparecerá aquí por días, también sin conexión.",
@@ -98,20 +109,51 @@ internal fun HistoryTab(
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "top") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp),
-            ) {
-                Text(
-                    "Lo que has leído, de lo más reciente a lo más antiguo",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp)) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = viewModel::setHistoryQuery,
+                    placeholder = { Text("Buscar en el historial") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.setHistoryQuery("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Borrar búsqueda")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = 12.dp).testTag(HISTORY_SEARCH_TAG),
                 )
-                TextButton(onClick = { confirmClear = true }) { Text("Borrar todo") }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        HistoryFilter.entries.forEach { f ->
+                            FilterChip(
+                                selected = state.filter == f,
+                                onClick = { viewModel.setHistoryFilter(f) },
+                                label = { Text(f.label) },
+                            )
+                        }
+                    }
+                    TextButton(onClick = { confirmClear = true }) { Text("Borrar todo") }
+                }
             }
         }
-        days.forEach { day ->
+        if (state.loaded && state.days.isEmpty()) {
+            item(key = "none") {
+                Text(
+                    "Nada coincide con la búsqueda o el filtro.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        state.days.forEach { day ->
             item(key = "day_${day.day}") {
                 Text(
                     dayLabel(day.day),
@@ -136,7 +178,12 @@ internal fun HistoryTab(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("¿Borrar todo el historial?") },
-            text = { Text("Solo se borra esta lista: tu progreso, tu biblioteca y las estadísticas se conservan.") },
+            text = {
+                Text(
+                    "Solo se borra esta lista. Se conservan tu progreso, los capítulos leídos, los marcadores, " +
+                        "las notas, las descargas, tu biblioteca y el Resumen.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -160,6 +207,7 @@ private fun HistoryRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .testTag(HISTORY_ROW_TAG)
             .clickable(onClick = onOpen)
             .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
     ) {
@@ -181,13 +229,13 @@ private fun HistoryRow(
         Column(Modifier.weight(1f)) {
             Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                historyProgress(entry),
+                historyProgress(entry, group.latestCompleted),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val extra = group.count - 1
             val details = listOfNotNull(
-                kindOf(entry.originalLanguage),
+                group.format,
                 TIME_FORMAT.format(Instant.ofEpochMilli(entry.readAt).atZone(ZoneId.systemDefault())),
                 when {
                     extra == 1 -> "y 1 capítulo más"

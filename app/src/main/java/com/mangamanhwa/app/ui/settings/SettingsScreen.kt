@@ -845,7 +845,9 @@ private fun StoragePage(onOpenDownloads: () -> Unit, cacheMb: Int) {
     var downloadsSize by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) {
         downloadsSize = withContext(Dispatchers.IO) {
-            java.io.File(context.filesDir, "downloads").walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+            // Solo los capítulos guardados: no lo que se está escribiendo (.part) ni la caché ni lo bajado a medias.
+            java.io.File(context.filesDir, "downloads").walkBottomUp()
+                .filter { it.isFile && !it.name.endsWith(".part") }.sumOf { it.length() }
         }
     }
     ActionRow("Descargas", "Ocupan ${downloadsSize?.let(::formatBytes) ?: "…"} · toca para verlas o borrarlas", onOpenDownloads)

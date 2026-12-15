@@ -40,7 +40,11 @@ data class LibraryItem(
     /** El título principal normalizado (para buscar y ordenar sin repetirlo en cada comparación). */
     val normTitle: String = normalizeTitle(entry.title)
 
-    val genres: List<String> = entry.genres.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+    /** Los mismos géneros que cuenta el Resumen (sin formatos ni repetidos por mayúsculas). */
+    val genres: List<String> = cleanGenres(entry.genreList)
+
+    /** Los géneros en minúsculas (para filtrar sin depender de cómo los escribe cada fuente). */
+    val genreKeys: Set<String> = genres.mapTo(HashSet()) { it.lowercase() }
 
     /** Hasta dónde ha leído: en Shiori o en MyAnimeList, lo que sea más (como en la ficha). */
     val readUpTo: Double get() = maxOf(readInShiori, malRead.toDouble())
@@ -183,7 +187,7 @@ data class LibraryFilters(
     fun accepts(item: LibraryItem, normQuery: String): Boolean =
         (status == null || item.status == status) &&
             kind.accepts(item.format) &&
-            (genres.isEmpty() || genres.all { it in item.genres }) &&
+            (genres.isEmpty() || genres.all { it.lowercase() in item.genreKeys }) &&
             (pub == null || item.pub == pub) &&
             pending.accepts(item.pending) &&
             downloads.accepts(item.offlineChapters) &&
@@ -248,11 +252,25 @@ data class LibraryCounts(
         fun of(all: List<LibraryItem>): LibraryCounts = LibraryCounts(
             byStatus = all.groupingBy { it.status }.eachCount(),
             byKind = KindFilter.entries.associateWith { k -> all.count { k.accepts(it.format) } },
-            genres = all.flatMap { it.genres.distinct() }.groupingBy { it }.eachCount().toList()
-                .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { normalizeTitle(it.first) }),
+            genres = genreCounts(all),
             byPub = all.groupingBy { it.pub }.eachCount(),
             byPending = PendingFilter.entries.associateWith { f -> all.count { f.accepts(it.pending) } },
             byDownloads = DownloadFilter.entries.associateWith { f -> all.count { f.accepts(it.offlineChapters) } },
         )
+
+        /** Cada género con sus obras (sin distinguir mayúsculas), de más a menos obras y después por nombre. */
+        fun genreCounts(all: List<LibraryItem>): List<Pair<String, Int>> {
+            val counts = LinkedHashMap<String, Int>()
+            val labels = HashMap<String, String>()
+            all.forEach { item ->
+                item.genres.forEach { g ->
+                    val key = g.lowercase()
+                    counts[key] = (counts[key] ?: 0) + 1
+                    labels.putIfAbsent(key, g)
+                }
+            }
+            return counts.map { (key, n) -> labels.getValue(key) to n }
+                .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { normalizeTitle(it.first) })
+        }
     }
 }

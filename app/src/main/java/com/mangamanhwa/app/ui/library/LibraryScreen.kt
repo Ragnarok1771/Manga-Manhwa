@@ -121,7 +121,14 @@ fun LibraryScreen(
                 0 -> LibraryTab(viewModel, onOpenManga, onRead)
                 1 -> HistoryTab(viewModel, onOpenManga, onRead)
                 2 -> DownloadsContent(downloadsViewModel, onOpenDownloaded)
-                else -> StatsTab(viewModel)
+                else -> StatsTab(
+                    viewModel,
+                    onShowGroup = { group ->
+                        viewModel.showGroup(group)
+                        scope.launch { pagerState.animateScrollToPage(0) }
+                    },
+                    onOpenDownloads = { scope.launch { pagerState.animateScrollToPage(2) } },
+                )
             }
         }
     }

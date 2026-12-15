@@ -6,6 +6,7 @@ import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.kindOf
+import com.mangamanhwa.app.ui.explore.normalizeTitle
 import com.mangamanhwa.app.data.local.HistoryEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,8 +39,35 @@ data class LibraryUiState(
 /** Un día del historial: cada obra leída ese día, con su último capítulo. */
 data class HistoryDay(val day: LocalDate, val entries: List<HistoryGroup>)
 
-/** [latest]: el último capítulo leído de la obra ese día; [count]: cuántos capítulos distintos se abrieron. */
-data class HistoryGroup(val latest: HistoryEntity, val count: Int, val chapterIds: List<String>)
+/**
+ * [latest]: el último capítulo leído de la obra ese día; [count]: cuántos capítulos distintos se abrieron.
+ * [latestCompleted]: si ese capítulo consta como terminado (el registro real de leídos, M3 §11).
+ */
+data class HistoryGroup(
+    val latest: HistoryEntity,
+    val count: Int,
+    val chapterIds: List<String>,
+    val latestCompleted: Boolean = false,
+    /** El formato de la obra, el mismo que en la Biblioteca (null si no se sabe). */
+    val format: String? = null,
+)
+
+/** Qué capítulos se ven en el historial. */
+enum class HistoryFilter(val label: String) {
+    ALL("Todo"),
+    COMPLETED("Terminados"),
+    IN_PROGRESS("A medias"),
+}
+
+/** El historial filtrado y lo que hace falta para pintarlo. */
+data class HistoryUiState(
+    val loaded: Boolean = false,
+    val days: List<HistoryDay> = emptyList(),
+    /** Entradas guardadas en total (sin filtros): 0 = aún no se ha leído nada. */
+    val total: Int = 0,
+    val query: String = "",
+    val filter: HistoryFilter = HistoryFilter.ALL,
+)
 
 class LibraryViewModel(
     private val repository: MangaRepository,
@@ -88,6 +117,8 @@ class LibraryViewModel(
             )
         }
     }.map { it to LibraryCounts.of(it) }
+        // La Biblioteca y el Resumen usan las mismas obras: se calculan una vez para los dos.
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     /** Cuadrícula de 2, 3 o 4 columnas, o lista (se recuerda y va en las copias de seguridad). */
     val layout: StateFlow<com.mangamanhwa.app.data.LibraryLayout> = settings.settings
@@ -114,17 +145,67 @@ class LibraryViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
 
-    val history: StateFlow<List<HistoryDay>> = repository.observeHistory()
-        .map { groupHistory(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val historyQuery = MutableStateFlow("")
+    private val historyFilter = MutableStateFlow(HistoryFilter.ALL)
 
+    /**
+     * M3 §11: por días (Hoy, Ayer…), con «Leído» según el registro de capítulos terminados, búsqueda por
+     * título (también los alternativos y alias de las obras de la Biblioteca) y filtro terminados / a medias.
+     */
+    val history: StateFlow<HistoryUiState> = combine(
+        repository.observeHistory(),
+        repository.observeCompletedInHistory(),
+        items,
+        combine(historyQuery, historyFilter) { q, f -> q to f },
+        com.mangamanhwa.app.data.Today.day,
+    ) { entries, completed, (all, _), (query, filter), day ->
+        val byId = all.associateBy { it.entry.mangaId }
+        val norm = normalizeTitle(query.trim())
+        val shown = entries.filter { h ->
+            val done = h.chapterId in completed
+            val okFilter = when (filter) {
+                HistoryFilter.ALL -> true
+                HistoryFilter.COMPLETED -> done
+                HistoryFilter.IN_PROGRESS -> !done
+            }
+            okFilter && (norm.isEmpty() || normalizeTitle(h.title).contains(norm) || byId[h.mangaId]?.matches(norm) == true)
+        }
+        HistoryUiState(
+            loaded = true,
+            days = groupHistory(shown, day.zone, completed) { id -> byId[id]?.format },
+            total = entries.size,
+            query = query,
+            filter = filter,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
+
+    fun setHistoryQuery(query: String) { historyQuery.value = query }
+    fun setHistoryFilter(filter: HistoryFilter) { historyFilter.value = filter }
+
+    /** M3 §13: el Resumen sale de las mismas obras que la Biblioteca (mismo formato, géneros y pendientes). */
     val stats: StateFlow<StatsSummary?> = combine(
-        repository.observeLibrary(),
+        items,
         repository.observeStats(),
         settings.settings,
-    ) { library, readingStats, s ->
-        computeStats(library, readingStats, s.statusOrder, installedAt)
+        repository.observeDownloadedSummary(),
+        com.mangamanhwa.app.data.Today.day,
+    ) { (all, _), readingStats, s, downloads, day ->
+        val formats = all.associate { it.entry.mangaId to it.format }
+        computeStats(
+            all.map { it.entry }, readingStats, s.statusOrder, installedAt, day.date, day.zone,
+            formatOf = { formats[it.mangaId] },
+        ).copy(pending = PendingSummary.of(all), downloads = downloads)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Abre la Biblioteca con solo ese grupo (desde el Resumen): sin búsqueda ni otros filtros. */
+    fun showGroup(group: LibraryGroup) {
+        filters.value = when (group) {
+            is LibraryGroup.Status -> LibraryFilters(status = group.status)
+            is LibraryGroup.Kind -> LibraryFilters(kind = group.kind)
+            is LibraryGroup.Genre -> LibraryFilters(genres = setOf(group.genre))
+            is LibraryGroup.Pending -> LibraryFilters(pending = group.pending)
+        }
+    }
 
     init {
         // Las obras añadidas antes de esta versión no tenían géneros guardados (para el Resumen).
@@ -258,15 +339,30 @@ internal fun libraryFormat(
     return if (known.known) known.label else kindOf(originalLanguage)
 }
 
-/** Agrupa el historial por día y, dentro de cada día, por obra (lo más reciente primero). */
-fun groupHistory(entries: List<HistoryEntity>, zone: ZoneId = ZoneId.systemDefault()): List<HistoryDay> =
+/**
+ * Agrupa el historial por día (de la zona horaria del teléfono) y, dentro de cada día, por obra (lo más reciente
+ * primero). [completed]: capítulos que constan como terminados; [formatOf]: el formato de cada obra.
+ */
+fun groupHistory(
+    entries: List<HistoryEntity>,
+    zone: ZoneId = ZoneId.systemDefault(),
+    completed: Set<String> = emptySet(),
+    formatOf: (String) -> String? = { null },
+): List<HistoryDay> =
     entries.sortedByDescending { it.readAt }
         .groupBy { Instant.ofEpochMilli(it.readAt).atZone(zone).toLocalDate() }
         .map { (day, list) ->
             HistoryDay(
                 day = day,
                 entries = list.groupBy { it.mangaId }.values.map { chapters ->
-                    HistoryGroup(latest = chapters.first(), count = chapters.size, chapterIds = chapters.map { it.chapterId })
+                    val latest = chapters.first()
+                    HistoryGroup(
+                        latest = latest,
+                        count = chapters.size,
+                        chapterIds = chapters.map { it.chapterId },
+                        latestCompleted = latest.chapterId in completed,
+                        format = formatOf(latest.mangaId) ?: kindOf(latest.originalLanguage),
+                    )
                 }.sortedByDescending { it.latest.readAt },
             )
         }

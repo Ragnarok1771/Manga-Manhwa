@@ -30,7 +30,51 @@ data class StatsSummary(
     val chaptersByDay: Map<LocalDate, Int> = emptyMap(),
     /** Tiempo leído cada día (ms). */
     val timeByDay: Map<LocalDate, Long> = emptyMap(),
+    /** Capítulos por leer que se conocen (M3 §13); null mientras no se ha calculado. */
+    val pending: PendingSummary? = null,
+    /** Lo descargado (los mismos números que la pestaña Descargas). */
+    val downloads: com.mangamanhwa.app.data.DownloadedSummary? = null,
 )
+
+/**
+ * Capítulos por leer de la Biblioteca, con lo mismo que dicen las tarjetas: [chapters] suma solo las obras cuyo
+ * último capítulo se conoce; las que no, van aparte en [unknown] (no cuentan como 0).
+ */
+data class PendingSummary(val chapters: Int = 0, val works: Int = 0, val upToDate: Int = 0, val unknown: Int = 0) {
+    companion object {
+        fun of(items: List<LibraryItem>): PendingSummary {
+            var chapters = 0
+            var works = 0
+            var upToDate = 0
+            var unknown = 0
+            items.forEach { item ->
+                when (val p = item.pending) {
+                    null -> unknown++
+                    0 -> upToDate++
+                    else -> { works++; chapters += p }
+                }
+            }
+            return PendingSummary(chapters, works, upToDate, unknown)
+        }
+    }
+}
+
+/** Un grupo de obras al que se llega desde el Resumen (M3 §13). */
+sealed interface LibraryGroup {
+    data class Status(val status: ReadingStatus) : LibraryGroup
+    data class Kind(val kind: KindFilter) : LibraryGroup
+    data class Genre(val genre: String) : LibraryGroup
+    data class Pending(val pending: PendingFilter) : LibraryGroup
+}
+
+/**
+ * Los géneros de una obra tal y como se cuentan y se filtran: sin vacíos, sin palabras que son el formato
+ * ("Manhwa", "Webtoon"…), con mayúscula inicial y una sola vez aunque vengan con distintas mayúsculas.
+ */
+fun cleanGenres(raw: List<String>): List<String> = raw.map { it.trim() }
+    .filter { it.isNotEmpty() && it.lowercase() !in FORMAT_WORDS }
+    .map { g -> g.replaceFirstChar { it.uppercase() } }
+    .distinctBy { it.lowercase() }
 
 /** 1 de enero de 2024: Shiori no existía antes. */
 private const val MIN_INSTALL_TIME = 1_704_067_200_000L
@@ -48,23 +92,25 @@ fun computeStats(
     installedAt: Long?,
     today: LocalDate = LocalDate.now(),
     zone: ZoneId = ZoneId.systemDefault(),
+    /** El formato de cada obra: el mismo que dicen su tarjeta y el filtro de la Biblioteca. */
+    formatOf: (LibraryEntity) -> String? = { kindOf(it.originalLanguage) },
 ): StatsSummary {
     val statusCounts = library.groupingBy { ReadingStatus.from(it.status) }.eachCount()
-    val kindCounts = library.groupingBy { kindOf(it.originalLanguage) ?: "Otros" }.eachCount()
-    val kindOrder = listOf("Manga", "Manhwa", "Manhua", "Otros")
+    // Como el filtro de formato: lo que no es manga, manhwa ni manhua (o no se sabe) va en "Otros".
+    val kindCounts = library.groupingBy { e ->
+        KindFilter.entries.first { it != KindFilter.ALL && it.accepts(formatOf(e)) }.label
+    }.eachCount()
+    val kindOrder = listOf(KindFilter.MANGA, KindFilter.MANHWA, KindFilter.MANHUA, KindFilter.OTHER).map { it.label }
 
     // Géneros: se cuenta cada obra una vez por género, sin distinguir mayúsculas.
     val genreCounts = HashMap<String, Int>()
     val genreLabel = HashMap<String, String>()
     library.forEach { entry ->
-        entry.genreList.map { it.trim() }
-            .filter { it.isNotEmpty() && it.lowercase() !in FORMAT_WORDS }
-            .distinctBy { it.lowercase() }
-            .forEach { genre ->
-                val key = genre.lowercase()
-                genreCounts[key] = (genreCounts[key] ?: 0) + 1
-                genreLabel.putIfAbsent(key, genre.replaceFirstChar { it.uppercase() })
-            }
+        cleanGenres(entry.genreList).forEach { genre ->
+            val key = genre.lowercase()
+            genreCounts[key] = (genreCounts[key] ?: 0) + 1
+            genreLabel.putIfAbsent(key, genre)
+        }
     }
 
     val chaptersByDay = stats.readTimes

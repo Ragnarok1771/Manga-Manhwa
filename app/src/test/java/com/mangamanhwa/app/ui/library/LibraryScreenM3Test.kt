@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import com.mangamanhwa.app.data.LibraryLayout
 import com.mangamanhwa.app.data.MangaRepository
@@ -201,5 +203,61 @@ class LibraryScreenM3Test {
         // Los estados con sus cantidades reales.
         rule.onNode(hasText("Leyendo (2)")).assertExists()
         rule.onNode(hasText("Todos los estados (4)")).assertExists()
+    }
+
+    // ---- §11 y §13 en la pantalla ----
+
+    private fun historyRow(chapterId: String, id: String, title: String, chapter: String, lastPage: Int, readAt: Long) =
+        com.mangamanhwa.app.data.local.HistoryEntity(
+            chapterId = chapterId, mangaId = id, title = title, coverUrl = null, originalLanguage = "ko",
+            chapterNumber = chapter, lastPage = lastPage, totalPages = 20, readAt = readAt, sourceId = "md-$id",
+        )
+
+    @Test fun t10_historyTabShowsTheRealReadMarkSearchAndFilter() = runBlocking {
+        db.historyDao().upsert(historyRow("luna-100", "w:luna", "La Espada de la Luna", "100", 19, now - 60_000))
+        db.historyDao().upsert(historyRow("faro-13", "w:faro", "El Último Faro", "13", 6, now - 120_000))
+        db.historyDao().upsert(historyRow("mar-40", "w:mar", "Cartas desde el Mar", "40", 19, now - day))
+        val vm = show()
+        rule.onNodeWithText("Historial").performClick()
+        until(10_000) { rule.onAllNodesWithTag(HISTORY_ROW_TAG).fetchSemanticsNodes().size == 3 }
+        rule.onNodeWithText("Hoy").assertExists()
+        rule.onNodeWithText("Ayer").assertExists()
+        rule.onNodeWithText("Capítulo 100 · Leído").assertExists()
+        rule.onNodeWithText("Capítulo 13 · Pág. 7/20").assertExists()
+        shot("historial")
+        rule.onNodeWithText("A medias").performClick()
+        until(5_000) { rule.onAllNodesWithTag(HISTORY_ROW_TAG).fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText("Todo").performClick()
+        rule.onNodeWithTag(HISTORY_SEARCH_TAG).performTextInput("cartas")
+        until(5_000) { vm.history.value.query == "cartas" && rule.onAllNodesWithTag(HISTORY_ROW_TAG).fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText("Capítulo 40 · Leído").assertExists()
+        rule.onNodeWithTag(HISTORY_SEARCH_TAG).performTextReplacement("zzz")
+        until(5_000) { rule.onAllNodesWithText("Nada coincide con la búsqueda o el filtro.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun t13_resumenShowsLibraryFactsAndOpensEachGroup() {
+        val vm = show()
+        rule.onNodeWithText("Resumen").performClick()
+        until(10_000) { rule.onAllNodesWithTag(STATS_PENDING_TAG).fetchSemanticsNodes().isNotEmpty() }
+        // Luna 120−100 = 20 y Faro 30−12 = 18; Mar al día; Niebla sin fuente: sin dato (no 0).
+        rule.onNode(hasTestTag(STATS_PENDING_TAG) and hasText("38 capítulos", substring = true)).assertExists()
+        rule.onNode(hasTestTag(STATS_UP_TO_DATE_TAG) and hasText("1 obra", substring = true)).assertExists()
+        rule.onNode(hasTestTag(STATS_UNKNOWN_TAG) and hasText("1 obra", substring = true)).assertExists()
+        rule.onNode(hasTestTag(STATS_DOWNLOADS_TAG) and hasText("3 capítulos", substring = true)).assertExists()
+        rule.onNode(hasTestTag(STATS_DOWNLOADS_TAG) and hasText("8.6 MB", substring = true)).assertExists()
+        shot("resumen")
+        rule.onNodeWithTag(STATS_UNKNOWN_TAG).performClick()
+        until(5_000) { vm.state.value.filters.pending == PendingFilter.UNKNOWN && vm.state.value.resultCount == 1 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ACTIVE_FILTERS_TAG).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Resumen").performClick()
+        until(5_000) { rule.onAllNodesWithText("Fantasía").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(STATS_SCROLL_TAG).performScrollToNode(hasText("Fantasía"))
+        rule.onNodeWithText("Fantasía").performClick()
+        until(5_000) { vm.state.value.filters.genres == setOf("Fantasía") && vm.state.value.resultCount == 2 }
+        rule.onNodeWithText("Resumen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(STATS_SCROLL_TAG).performScrollToNode(hasTestTag(STATS_DOWNLOADS_TAG))
+        rule.onNodeWithTag(STATS_DOWNLOADS_TAG).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag(com.mangamanhwa.app.ui.downloads.DOWNLOADED_WORK_TAG).fetchSemanticsNodes().isNotEmpty() }
     }
 }

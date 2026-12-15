@@ -95,6 +95,9 @@ data class ReadingStats(
     val timeByDay: Map<Long, Long>,
 )
 
+/** Lo descargado y listo para leer sin conexión (M3 §12–13). */
+data class DownloadedSummary(val works: Int = 0, val chapters: Int = 0, val bytes: Long = 0)
+
 /** Última lectura de una obra de la biblioteca (sección "Últimos leídos"). */
 data class LastRead(val entry: LibraryEntity, val progress: ChapterProgressEntity)
 
@@ -808,6 +811,18 @@ class MangaRepository(
     /** M3: capítulos que se pueden leer sin conexión (descargados), por obra. */
     fun observeOfflineChapters(): Flow<Map<String, Int>> =
         db.downloadDao().observeDoneCounts().map { rows -> rows.associate { it.mangaId to it.count } }
+
+    /**
+     * M3 §12–13: lo descargado y listo para leer (obras, capítulos y espacio de sus archivos). No cuenta la caché
+     * de imágenes, lo guardado a medias de capítulos con error ni lo que está en cola.
+     */
+    fun observeDownloadedSummary(): Flow<DownloadedSummary> = db.downloadDao().observeDoneCounts().map { rows ->
+        DownloadedSummary(works = rows.size, chapters = rows.sumOf { it.count }, bytes = rows.sumOf { it.bytes })
+    }
+
+    /** M3 §11: capítulos del historial que constan como terminados. */
+    fun observeCompletedInHistory(): Flow<Set<String>> =
+        db.progressDao().observeCompletedInHistory().map { it.toHashSet() }
 
     /** M3 §8: títulos alternativos y alias de cada obra, ya normalizados (para buscar en la Biblioteca). */
     fun observeAltTitles(): Flow<Map<String, List<String>>> =
