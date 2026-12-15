@@ -455,10 +455,12 @@ class BackupManager(
         var corrections = 0
         var newAutoDownloads = 0
         var bookmarks = 0
+        var workIds: Map<String, String> = emptyMap()
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
             val identity = BackupIdentity(db)
             val ids = identity.map(backup)
+            workIds = ids
             separated = identity.separated
             fun work(id: String) = ids.getValue(id)
             // Copias de antes de la identidad propia: la fuente de cada fila es su id antiguo.
@@ -546,6 +548,8 @@ class BackupManager(
             bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
                 .restore(backup.bookmarks, backup.chapterNotes) { ids[it] ?: it }
         }
+        // Los ajustes del lector de cada obra siguen a su obra aunque en este móvil tenga otra identidad.
+        backup.settings?.let { settings.moveWorkReaderPrefs(it, workIds) }
         // No se empieza ninguna descarga por lo recuperado hasta que el usuario lo confirme (sin avalanchas).
         if (newAutoDownloads > 0) settings.setAutoDownloadsAwaitConfirm(true)
         // Tipos de capítulo corregidos: igual, sin pisar los del móvil.

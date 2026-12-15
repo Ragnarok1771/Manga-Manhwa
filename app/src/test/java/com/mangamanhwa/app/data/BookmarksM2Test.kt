@@ -274,6 +274,46 @@ class BookmarksM2Test {
         assertEquals(1, db.bookmarkDao().all().size)
     }
 
+    // 26 (y §22): los ajustes del lector, generales y de cada obra, van en las copias; los de una obra siguen a
+    // su obra aunque en el otro móvil tenga otra identidad, y lo que ese móvil ya tenía para la obra se respeta.
+    // Lo propio del móvil (caché del lector) no viaja.
+    @Test fun t26_backupsKeepReaderSettings() = runBlocking {
+        val work = repository.works.ensure("md1", "Obra de prueba", null, "ko")
+        settings.setReaderOption(ReaderOption.ORIENTATION, ReaderOrientation.LANDSCAPE.name)
+        settings.setReaderOption(ReaderOption.BRIGHTNESS, "0.4")
+        settings.setReaderOption(ReaderOption.MODE, ReaderMode.PAGED_RTL.name, work)
+        settings.setReaderOption(ReaderOption.FIT, PageFit.WIDTH.name, work)
+        val backups = BackupManager(context, db, settings, manager)
+        val text = backups.encode(backups.build(full = true))
+        assertTrue(text.contains("\"reader_orientation\":\"LANDSCAPE\""))
+        assertTrue(text.contains("\"reader_brightness\":\"0.4\""))
+        assertTrue(text.contains("\"reader_mode_$work\":\"PAGED_RTL\""))
+        assertFalse(text.contains("reader_cache_mb"))
+        val decoded = backups.decode(text)
+
+        // Otro móvil donde la obra ya existe con otra identidad y con su propio ajuste de página.
+        settings.setReaderOption(ReaderOption.ORIENTATION, null)
+        settings.setReaderOption(ReaderOption.MODE, null, work)
+        settings.setReaderOption(ReaderOption.FIT, null, work)
+        val other = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val there = com.mangamanhwa.app.data.works.WorkStore(other).ensure("md1", "Obra de prueba", null, "ko")
+            assertTrue(there != work)
+            settings.setReaderOption(ReaderOption.FIT, PageFit.HEIGHT.name, there)
+            BackupManager(context, other, settings, manager).restoreData(decoded)
+            val layers = settings.readerLayers(listOf(there))
+            assertEquals(ReaderMode.PAGED_RTL.name, layers.work[ReaderOption.MODE])
+            assertEquals(PageFit.HEIGHT.name, layers.work[ReaderOption.FIT])
+            assertEquals(ReaderOrientation.LANDSCAPE.name, layers.general[ReaderOption.ORIENTATION])
+            assertEquals("0.4", layers.general[ReaderOption.BRIGHTNESS])
+            // La clave con la identidad de la copia, que aquí no es de ninguna obra, no se queda suelta.
+            assertTrue(settings.readerLayers(listOf(work)).work.isEmpty())
+        } finally {
+            other.close()
+            ReaderOption.entries.forEach { settings.setReaderOption(it, null) }
+        }
+    }
+
     // Migración 22 → 23: solo añade las dos tablas; lo que había sigue igual.
     @Test fun migration22To23AddsTablesWithoutTouchingData() = runBlocking {
         val name = "migration-v23-test.db"

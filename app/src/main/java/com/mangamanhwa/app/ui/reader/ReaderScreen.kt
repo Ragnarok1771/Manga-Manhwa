@@ -122,6 +122,8 @@ fun ReaderScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var previewBrightness by remember { mutableStateOf<Float?>(null) }
     var endCardShown by remember(state.chapter?.id) { mutableStateOf(false) }
+    // Zoom de la lectura vertical (M2 §16): empieza sin zoom en cada capítulo y al cambiar de modo.
+    val verticalZoom = remember(state.chapter?.id, state.mode) { VerticalZoomState() }
     // M2 §13-14: marcadores y notas.
     var bookmarksOpen by remember { mutableStateOf(false) }
     val toastContext = LocalContext.current
@@ -382,6 +384,7 @@ fun ReaderScreen(
                         onTap = { overlay = !overlay },
                         onEndCardShown = { endCardShown = it },
                         endCard = endCard,
+                        zoom = verticalZoom,
                     )
                     else -> PagedReader(
                         state = state,
@@ -434,6 +437,18 @@ fun ReaderScreen(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (overlay) 132.dp else 24.dp),
                 )
             }
+        }
+
+        // Con zoom en la lectura vertical, siempre a mano cómo quitarlo (además de pellizcar).
+        if (state.mode == ReaderMode.VERTICAL && verticalZoom.zoomed) {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = verticalZoom::reset,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = if (overlay) 132.dp else 24.dp)
+                    .testTag("quitar-zoom"),
+            ) { Text("Quitar zoom (${String.format(java.util.Locale.ROOT, "%.1f", verticalZoom.scale).replace('.', ',')}×)") }
         }
 
         AnimatedVisibility(visible = overlay, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -738,6 +753,7 @@ private fun VerticalReader(
     onRetryPage: (Int) -> Unit,
     onEndCardShown: (Boolean) -> Unit = {},
     endCard: (@Composable () -> Unit)? = null,
+    zoom: VerticalZoomState = remember { VerticalZoomState() },
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.startPage)
     val widthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
@@ -817,6 +833,9 @@ private fun VerticalReader(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
+            // Zoom con dos dedos (M2 §16); sin zoom, la lista va como siempre.
+            .verticalZoom(zoom, listState) { dragged = true }
+            .testTag("lista-vertical")
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap() },
     ) {
         // Clave por posición: si una página recibe una dirección nueva al reintentar, la lista no se mueve.
@@ -985,7 +1004,7 @@ private fun BottomOverlay(
 
 /** Pantalla completa mientras se lee; la pantalla no se apaga sola. */
 @Composable
-private fun ImmersiveMode(showSystemBars: Boolean) {
+internal fun ImmersiveMode(showSystemBars: Boolean) {
     val activity = LocalActivity.current ?: return
     val view = LocalView.current
     DisposableEffect(Unit) {

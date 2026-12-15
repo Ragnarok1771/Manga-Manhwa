@@ -576,6 +576,24 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Tras restaurar (M2 §22): los ajustes del lector de una obra de la copia ([values]) pasan a la obra de
+     * este móvil con la que se ha unido ([ids]: identidad en la copia → identidad aquí). Si esa obra ya tiene
+     * su propio ajuste, se respeta. La clave con la identidad antigua, que ya no es de ninguna obra, se quita.
+     */
+    suspend fun moveWorkReaderPrefs(values: JsonObject, ids: Map<String, String>) = edit { prefs ->
+        val here = ids.values.toSet()
+        ids.forEach { (old, new) ->
+            if (old == new) return@forEach
+            ReaderOption.entries.filter { it.perWork }.forEach { option ->
+                val value = (values[option.workKey(old)] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@forEach
+                val target = stringPreferencesKey(option.workKey(new))
+                if (prefs[target] == null) prefs[target] = value
+                if (old !in here) prefs.remove(stringPreferencesKey(option.workKey(old)))
+            }
+        }
+    }
+
     /** Ajustes que dependen de este móvil y no van en las copias. */
     private val DEVICE_ONLY = setOf("skipped_version", "backup_folder", "reader_cache_mb", "auto_downloads_await_confirm", "welcome_seen")
 

@@ -1,0 +1,175 @@
+package com.mangamanhwa.app.ui.reader
+
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * Zoom de la lectura vertical (M2 §16). Con dos dedos se amplía (hasta [MAX]) alrededor del punto pellizcado;
+ * ampliada, un dedo mueve la vista por la página ampliada y lo que sobra en vertical desplaza la lista (con su
+ * inercia). Sin zoom no hace nada: la lista se desplaza y responde a los toques igual que antes.
+ *
+ * Solo amplía lo que ya se dibuja: no vuelve a cargar ni a decodificar las páginas (mismas imágenes, misma
+ * memoria). Las páginas se cargan a la resolución de la fuente con el ancho de la pantalla como máximo: una
+ * imagen más estrecha que la pantalla (lo habitual en las tiras) se ve ampliada con todo su detalle; una más
+ * ancha que la pantalla se ve con el detalle de ese ancho.
+ */
+@Stable
+class VerticalZoomState {
+    var scale by mutableFloatStateOf(1f)
+        private set
+    var offsetX by mutableFloatStateOf(0f)
+        private set
+    var offsetY by mutableFloatStateOf(0f)
+        private set
+
+    val zoomed: Boolean get() = scale > 1.01f
+
+    fun reset() {
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
+    /**
+     * Pellizco: [factor] de zoom alrededor de [centroid] y [pan] de los dos dedos. Lo que se pase del borde de
+     * arriba o de abajo se devuelve (en píxeles de la lista) para desplazar la lista.
+     */
+    fun transform(factor: Float, pan: Offset, centroid: Offset, size: IntSize): Float {
+        val old = scale
+        val new = (old * factor).coerceIn(1f, MAX)
+        if (new <= 1.001f) {
+            reset()
+            return 0f
+        }
+        // El punto bajo los dedos se queda donde está (con el origen arriba a la izquierda).
+        offsetX = centroid.x - (centroid.x - offsetX) * new / old + pan.x
+        val y = centroid.y - (centroid.y - offsetY) * new / old + pan.y
+        scale = new
+        offsetX = offsetX.coerceIn(minX(size), 0f)
+        return moveY(y, size)
+    }
+
+    /** Un dedo con zoom: mueve la vista; lo que sobra en vertical se devuelve para desplazar la lista. */
+    fun panBy(delta: Offset, size: IntSize): Float {
+        offsetX = (offsetX + delta.x).coerceIn(minX(size), 0f)
+        return moveY(offsetY + delta.y, size)
+    }
+
+    private fun moveY(target: Float, size: IntSize): Float {
+        val clamped = target.coerceIn(-(scale - 1f) * size.height, 0f)
+        val leftover = target - clamped
+        offsetY = clamped
+        // Dedo hacia arriba (leftover negativo): la lista avanza. En píxeles de la lista (sin zoom).
+        return -leftover / scale
+    }
+
+    private fun minX(size: IntSize) = -(scale - 1f) * size.width
+
+    companion object {
+        const val MAX = 3f
+    }
+}
+
+/**
+ * Aplica [zoom] a la lista vertical [list] y le añade los gestos (ver [VerticalZoomState]). Cada vez que estos
+ * gestos desplazan la lista se llama a [onUserScroll]: lo mueve el usuario, como al arrastrar (cuenta para
+ * lo leído igual que sin zoom).
+ */
+@Composable
+fun Modifier.verticalZoom(zoom: VerticalZoomState, list: LazyListState, onUserScroll: () -> Unit = {}): Modifier {
+    val scope = rememberCoroutineScope()
+    val decay = rememberSplineBasedDecay<Float>()
+    val slop = LocalViewConfiguration.current.touchSlop
+    // La inercia en curso (se para al volver a tocar).
+    val fling = androidx.compose.runtime.remember { arrayOfNulls<Job>(1) }
+    val userScroll by androidx.compose.runtime.rememberUpdatedState(onUserScroll)
+    fun scroll(spill: Float) {
+        if (spill == 0f) return
+        userScroll()
+        list.dispatchRawDelta(spill)
+    }
+    return this
+        .pointerInput(zoom, list) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                fling[0]?.cancel()
+                var pinched = false
+                var panning = false
+                var travel = Offset.Zero
+                val velocity = VelocityTracker()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.size >= 2) {
+                        // Dos dedos: zoom (la lista no se entera).
+                        pinched = true
+                        val spill = zoom.transform(event.calculateZoom(), event.calculatePan(), event.calculateCentroid(useCurrent = true), size)
+                        scroll(spill)
+                        event.changes.forEach { it.consume() }
+                    } else if (pressed.size == 1 && zoom.zoomed && !pinched) {
+                        val change = pressed.first()
+                        val delta = change.positionChange()
+                        if (!panning) {
+                            travel += delta
+                            if (travel.getDistance() > slop) panning = true
+                        }
+                        if (panning) {
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            val spill = zoom.panBy(delta, size)
+                            scroll(spill)
+                            change.consume()
+                        }
+                    } else if (pinched) {
+                        // Al levantar uno de los dos dedos no se empieza a mover la vista de golpe.
+                        event.changes.forEach { it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+                if (panning) {
+                    val speed = velocity.calculateVelocity().y
+                    if (kotlin.math.abs(speed) > 50f) {
+                        fling[0] = scope.launch {
+                            var last = 0f
+                            AnimationState(0f, speed).animateDecay(decay) {
+                                val step = value - last
+                                last = value
+                                val spill = zoom.panBy(Offset(0f, step), size)
+                                scroll(spill)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            scaleX = zoom.scale
+            scaleY = zoom.scale
+            translationX = zoom.offsetX
+            translationY = zoom.offsetY
+            transformOrigin = TransformOrigin(0f, 0f)
+        }
+}

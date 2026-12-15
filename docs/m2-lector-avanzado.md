@@ -343,6 +343,67 @@ están, gana el cambiado más tarde. Una copia anterior, sin marcadores, se rest
 
 **Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono.
 
+### 4.7 Orientación, zoom, brillo, pantalla completa y ajustes en las copias (§15-§17, §22)
+
+**Orientación (§15).** Automática (la del móvil), Vertical u Horizontal; general o por obra. Solo se aplica a
+la ventana de Shiori mientras el lector está abierto: al salir del lector vuelve la de antes, y la
+orientación del sistema (el bloqueo de rotación del móvil) no se toca. Girar el móvil no recrea la pantalla
+(la actividad atiende el giro ella misma), así que no se pierde la posición; en doble página «en
+horizontal» se pasa de una a dos páginas sin saltar de página (§4.3).
+
+**Zoom y ajuste (§16).**
+
+- **Páginas:** zoom con dos dedos y doble toque, como antes, y los cuatro ajustes (pantalla, ancho, alto,
+  tamaño original). Ninguno deforma la página: se mantiene la proporción.
+- **Vertical (nuevo):** con dos dedos se amplía, hasta 3×, alrededor del punto pellizcado. Ampliada, un
+  dedo mueve la vista por la página; al llegar arriba o abajo, el gesto sigue desplazando la lista, con su
+  inercia. Ese avance cuenta como lectura del usuario, igual que arrastrar sin zoom (el capítulo se marca
+  como leído con el mismo criterio). Abajo a la derecha aparece «Quitar zoom (2,0×)» para volver a la vista normal; al cambiar de
+  capítulo o de modo se vuelve a la vista normal. Sin zoom, desplazar y tocar funcionan exactamente igual que antes.
+- **Límite del zoom vertical:** amplía lo que ya está dibujado; no vuelve a cargar ni a decodificar las
+  imágenes (misma memoria, ninguna descarga más). Las páginas se cargan a su resolución, con el ancho de la
+  pantalla como máximo. Una imagen más estrecha que la pantalla (lo habitual en las tiras) se ve ampliada
+  con todo su detalle. Una más ancha se ve con el detalle de ese ancho, y al ampliarla puede verse algo
+  menos nítida que el original. No se ha cambiado la resolución con la que se cargan las páginas.
+
+**Brillo y pantalla completa (§17).**
+
+- **Brillo:** el del sistema o uno propio, con vista previa al mover el deslizador. Solo afecta a la
+  ventana del lector; el brillo del sistema no cambia, y al salir vuelve el del sistema.
+- **Pantalla completa:** las barras del sistema se ven con el menú del lector o están siempre ocultas. Aun
+  ocultas, se pueden mostrar deslizando desde el borde, y salir del lector (atrás o gesto) funciona
+  siempre. Al salir se vuelven a mostrar. Mientras se lee, la pantalla no se apaga sola.
+
+**Tres niveles y copias (§22).**
+
+- **Niveles:** Solo ahora, Esta obra y General, como en §4.2.
+- **Desde Ajustes:** Ajustes → Lector → «Doble página, ajuste, orientación, brillo y pantalla completa»
+  abre los mismos ajustes en su nivel general. El modo de lectura general sigue en su lista de siempre: es
+  la misma preferencia, no un duplicado.
+- **Copias de seguridad:** los ajustes generales y los de cada obra van en las copias completas, como el
+  resto de ajustes. La caché del lector es propia de cada móvil y no viaja. «Solo ahora» no se guarda.
+- **Restaurar en otro móvil:** si la obra tiene allí otra identidad (porque ya existía), sus ajustes se
+  pasan a esa obra. Si esa obra ya tenía un ajuste propio, se respeta.
+
+**Pruebas.**
+
+- `ReaderViewM2Test`:
+  - orientación solo mientras se lee y vuelta a la de antes (8);
+  - zoom vertical: pellizco, desplazamiento y toques sin zoom, mover ampliado y quitar zoom, y las cuentas
+    del zoom (9);
+  - brillo propio y del sistema, y vuelta al salir (10);
+  - pantalla completa (11).
+- `BookmarksM2Test.t26_backupsKeepReaderSettings`: ajustes generales y por obra en la copia, traslado a
+  otra identidad, se respeta lo del móvil y la caché no viaja (26).
+- `ReaderModesM2Test`: niveles y valores por defecto (6).
+
+**Niveles.**
+
+- **Implementado y probado automáticamente:** todo lo anterior. Los gestos se han probado con toques
+  simulados en Robolectric.
+- **Pendiente en el teléfono:** el pellizco real en una tira larga, el giro con doble página, y el brillo y
+  las barras en Android 16.
+
 ## 5. Incidencia: error de hilo en `ReaderBlackPagesTest` (complemento §6)
 
 **Qué pasó.** Una vez, en la revisión de M1.2, `pagesComeBackAfterScrollingAwayInBothDirections` falló con
