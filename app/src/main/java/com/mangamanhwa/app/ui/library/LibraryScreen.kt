@@ -38,7 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LinkOff
@@ -166,7 +166,7 @@ private fun LibraryTab(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (selecting) 96.dp else 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag(LIBRARY_GRID_TAG),
                 ) {
                     item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
                         SearchField(state.filters.query, viewModel::setQuery)
@@ -981,7 +981,7 @@ private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) 
         if (list) {
             Box(Modifier.testTag(CARD_OFFLINE_TAG)) { Pill(if (offline == 1) "1 descargado" else "$offline descargados", background, content, size) }
         } else {
-            Box(Modifier.testTag(CARD_OFFLINE_TAG)) { IconPill(Icons.Filled.DownloadDone, text, background, content, size) }
+            Box(Modifier.testTag(CARD_OFFLINE_TAG)) { IconPill(Icons.Filled.DownloadForOffline, text, background, content, size) }
         }
     }
 }
@@ -1007,6 +1007,7 @@ private const val TITLE_LINES = 2
 /** Para las pruebas de alineación de las tarjetas. */
 internal const val CARD_ACTION_TAG = "card-action"
 internal const val CARD_PENDING_TAG = "card-pending"
+internal const val LIBRARY_GRID_TAG = "library-grid"
 internal const val CARD_OFFLINE_TAG = "card-offline"
 internal const val CARD_STATUS_TAG = "card-status"
 
