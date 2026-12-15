@@ -38,8 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.mangamanhwa.app.data.bookmarks.BookmarkEntity
 import com.mangamanhwa.app.data.bookmarks.BookmarkStore
 import com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity
-import java.text.DateFormat
-import java.util.Date
 
 /** Lo que se edita en el diálogo de nota: la de un marcador o la de un capítulo. */
 private sealed interface NoteTarget {
@@ -238,4 +236,8 @@ fun NoteDialog(title: String, subtitle: String?, initial: String, onSave: (Strin
     )
 }
 
-private fun dateText(at: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
+/** «15 dic 2026, 6:45», en español como el resto de fechas de la app (no según el idioma del sistema). */
+private val DATE_TEXT = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, H:mm", java.util.Locale.forLanguageTag("es"))
+
+private fun dateText(at: Long): String =
+    DATE_TEXT.format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()))

@@ -143,6 +143,13 @@ Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: d
 
 <sub>Explorar · Ficha de una obra · Descargas (con descarga automática) · Centro de tutoriales</sub>
 
+<img src="docs/img/capturas/lector-zoom.webp" width="160" alt="Lector vertical ampliado">
+<img src="docs/img/capturas/lector-doble.webp" width="160" alt="Doble página">
+<img src="docs/img/capturas/lector-ajustes.webp" width="160" alt="Ajustes del lector">
+<img src="docs/img/capturas/lector-fin.webp" width="160" alt="Tarjeta de fin del capítulo">
+
+<sub>Zoom en la lectura vertical · Doble página · Ajustes del lector · Fin del capítulo</sub>
+
 </div>
 
 ## Documentación

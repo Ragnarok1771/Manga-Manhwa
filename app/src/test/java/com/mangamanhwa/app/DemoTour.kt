@@ -6,9 +6,12 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -212,25 +215,28 @@ class DemoTour {
         shot("lector")
 
         // M2: ajustes del lector, marcador con nota, zoom vertical y tarjeta de fin.
-        rule.onRoot().performTouchInput { click(center) }
-        settle(800)
+        showReaderMenu()
         rule.onNodeWithTag("boton-marcador").performClick()
         settle(800)
+        showReaderMenu()
         rule.onNodeWithContentDescription("Modo de lectura").performClick()
         settle(600)
         rule.onNodeWithText("Ajustes del lector…").performClick()
         settle(1200)
         shot("lector-ajustes")
-        back(); settle(1000)
+        closeSheet("ajustes-lector")
+        showReaderMenu()
         rule.onNodeWithContentDescription("Modo de lectura").performClick()
         settle(600)
         rule.onNodeWithText("Marcadores y notas…").performClick()
         settle(1200)
         shot("lector-marcadores")
-        back(); settle(1000)
+        closeSheet("marcadores")
         // Ocultar el menú y ampliar con dos dedos.
-        rule.onRoot().performTouchInput { click(center) }
-        settle(800)
+        if (rule.onAllNodesWithContentDescription("Modo de lectura").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onRoot().performTouchInput { click(center) }
+            settle(800)
+        }
         rule.onNodeWithTag("lista-vertical").performTouchInput {
             pinch(center - Offset(20f, 0f), center - Offset(220f, 0f), center + Offset(20f, 0f), center + Offset(220f, 0f))
         }
@@ -240,12 +246,12 @@ class DemoTour {
         settle(800)
         // Hasta el final del capítulo.
         repeat(30) {
-            if (rule.onAllNodesWithTag("fin-capitulo").fetchSemanticsNodes().isEmpty()) {
+            if (rule.onAllNodesWithTag("fin-capitulo", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
                 rule.onNodeWithTag("lista-vertical").performTouchInput { swipeUp() }
                 settle(300)
             }
         }
-        rule.onNodeWithTag("fin-capitulo").performScrollTo()
+        rule.onNodeWithTag("fin-capitulo", useUnmergedTree = true).performScrollTo()
         settle(2500)
         shot("lector-fin")
         back(); settle(1500)
@@ -254,16 +260,22 @@ class DemoTour {
         // Doble página en un manga (páginas de derecha a izquierda).
         rule.onAllNodesWithText(server.works[3].title).onFirst().performClick()
         settle(3000)
-        rule.onAllNodesWithText("Continuar", substring = true).onFirst().performClick()
+        rule.onAllNodesWithText("Leer Cap.", substring = true).onFirst().performClick()
         settle(4000)
+        showReaderMenu()
         rule.onNodeWithContentDescription("Modo de lectura").performClick()
         settle(600)
         rule.onNodeWithText("Ajustes del lector…").performClick()
         settle(1200)
         rule.onNodeWithText("Dos páginas siempre").performScrollTo().performClick()
         settle(800)
-        back(); settle(800)
-        rule.onRoot().performTouchInput { click(center) }
+        closeSheet("ajustes-lector")
+        // La portada va sola: deslizar hacia la derecha (manga) pasa al primer par.
+        rule.onRoot().performTouchInput { swipeRight() }
+        settle(2000)
+        if (rule.onAllNodesWithContentDescription("Modo de lectura").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onRoot().performTouchInput { click(center) }
+        }
         settle(2500)
         shot("lector-doble")
         back(); settle(1500)
@@ -293,6 +305,24 @@ class DemoTour {
 
         println("Peticiones sin respuesta simulada: ${server.unknown.distinct()}")
         scenario.close()
+    }
+
+    /** Cierra una hoja inferior deslizándola hacia abajo (el «atrás» de la actividad cerraría el lector). */
+    private fun closeSheet(tag: String) {
+        repeat(3) {
+            if (rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+                rule.onNodeWithTag(tag, useUnmergedTree = true).performTouchInput { swipeDown() }
+                settle(800)
+            }
+        }
+    }
+
+    /** Muestra el menú del lector si está oculto (un toque en el centro lo muestra u oculta). */
+    private fun showReaderMenu() {
+        if (rule.onAllNodesWithContentDescription("Modo de lectura").fetchSemanticsNodes().isEmpty()) {
+            rule.onRoot().performTouchInput { click(center) }
+            settle(800)
+        }
     }
 
     /** Pestaña de la barra inferior (el mismo texto puede estar también en el título). */

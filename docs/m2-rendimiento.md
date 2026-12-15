@@ -88,9 +88,37 @@ las dos versiones. 11 rondas de cada una, alternadas.
 Aquí M2 salía unos 25 ms más lento al abrir un capítulo y al volver a él. Es el retraso de §1.2: se
 corrigió, y en §1.1 (con el cambio) ya no aparece.
 
-## 2. Descargas
+## 2. Descargas (`DownloadBenchmark`)
 
-Ver §2 de este documento tras la medición (`DownloadBenchmark`).
+**Qué se mide.** La misma medición de M1.2 con un proveedor simulado: 12 páginas por capítulo, una espera
+por imagen y un enlace compartido de ancho limitado. Se hicieron 3 rondas de cada versión, alternadas. Lo
+que cambia M2 en las descargas: cada imagen se comprueba por su contenido (sin decodificarla), un capítulo
+solo se completa con todas sus imágenes válidas, y lo ya bajado de un intento fallido se guarda aparte.
+
+En M2, las imágenes simuladas son imágenes JPEG válidas, porque la comprobación rechaza bytes que no lo
+son. En v1.0.120 eran bytes con cabecera JPEG. El tamaño es el mismo.
+
+| Medición | v1.0.120 (cap./min) | M2 (cap./min) |
+|---|---|---|
+| Manual · 10 capítulos | 95,2–96,4 | 95,8–97,0 |
+| Manual · 30 capítulos | 98,7–98,8 | 99,3–99,6 |
+| Automática · 3 obras × 10 | 98,3–99,0 | 98,6–100,0 |
+| Con el lector abierto (1 imagen a la vez) | 49,9–50,2 | 50,1–50,2 |
+| Lector abierto y precarga | 47,9–48,4 | 47,9–48,3 |
+| 1 fallo cada 25 peticiones | 58,6–58,8 | 58,8–59,4 |
+| 2 capítulos ya precargados por el lector | 112,8–114,1 | 115,3–115,9 |
+
+- **Velocidad:** la misma. La comprobación de las imágenes no se nota.
+- **Peticiones, reintentos e imágenes a la vez:** iguales (3 a la vez, 1 con el lector abierto).
+- **Base de datos:** las mismas consultas, escrituras y comprobaciones de espacio.
+- **Página visible del lector mientras se descarga:** 91–95 ms en las dos versiones.
+- **Memoria.** Tras terminar y liberar la basura, queda **0 MB** ocupados en las dos versiones: nada se
+  retiene. El pico durante la descarga sí es algo mayor en M2. En 30 capítulos son 27–31 MB, frente a
+  20–22 MB en v1.0.120. Es memoria temporal que el recolector aún no ha liberado, no memoria que la app
+  guarde. No se ha encontrado de dónde sale: las cuentas de peticiones y de base de datos son idénticas, y la
+  comprobación de cada imagen solo lee su cabecera y su final, sin copiarla. Puede deberse en parte a las
+  imágenes de prueba distintas. Se deja anotado como dato y no como problema resuelto; en el teléfono no se
+  ha medido.
 
 ## 3. Lo que no se ha medido
 

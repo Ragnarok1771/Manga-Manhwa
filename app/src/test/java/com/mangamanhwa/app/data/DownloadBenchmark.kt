@@ -200,6 +200,7 @@ class DownloadBenchmark {
         val spaceChecks: Int,
         val workRequests: Int,
         val peakHeapMb: Long,
+        val retainedMb: Long,
         val visibleMs: Long?,
         val cacheHits: Int,
         val listsAhead: Int,
@@ -283,6 +284,9 @@ class DownloadBenchmark {
             side.forEach { it.cancelAndJoin() }
         }
         val total = (System.nanoTime() - started) / 1_000_000
+        // Lo que queda ocupado tras liberar la basura (distingue memoria retenida de basura pendiente).
+        repeat(2) { System.gc(); Thread.sleep(100) }
+        val retained = (rt.totalMemory() - rt.freeMemory() - baseHeap).coerceAtLeast(0)
         val done = env.db.downloadDao().all().count { it.downloadState == DownloadState.DONE }
         assertEquals("$name: todos los capítulos descargados", chapters * works, done)
         val s = env.downloads.stats
@@ -303,6 +307,7 @@ class DownloadBenchmark {
             spaceChecks = s.spaceChecks.get(),
             workRequests = DownloadWorker.requested.get(),
             peakHeapMb = peak / (1024 * 1024),
+            retainedMb = retained / (1024 * 1024),
             visibleMs = synchronized(visible) { if (visible.isEmpty()) null else visible.average().toLong() },
             cacheHits = s.cacheHits.get(),
             listsAhead = s.listsAhead.get(),
@@ -339,13 +344,13 @@ class DownloadBenchmark {
             measure("Automática · 10 · 2 ya precargados por el lector", 10, auto = true, cachedChapters = 2),
         )
         val sb = StringBuilder()
-        sb.appendLine("| Medición | Cap. | Total (s) | Hasta 1.ª imagen (ms) | Listas (ms) | Transferencia (ms, suma) | Escritura CBZ (ms) | Velocidad (MB/s) | Cap./min | Peticiones | Reintentos | Simultáneas | Consultas BD | Escrituras BD | Relecturas de la lista | Comprobaciones de espacio | Trabajos pedidos | Memoria pico (MB) | Página visible (ms) | Desde la caché | Listas adelantadas |")
-        sb.appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        sb.appendLine("| Medición | Cap. | Total (s) | Hasta 1.ª imagen (ms) | Listas (ms) | Transferencia (ms, suma) | Escritura CBZ (ms) | Velocidad (MB/s) | Cap./min | Peticiones | Reintentos | Simultáneas | Consultas BD | Escrituras BD | Relecturas de la lista | Comprobaciones de espacio | Trabajos pedidos | Memoria pico (MB) | Retenida tras GC (MB) | Página visible (ms) | Desde la caché | Listas adelantadas |")
+        sb.appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         results.forEach { r ->
             sb.appendLine(
                 "| ${r.name} | ${r.chapters} | ${"%.2f".format(r.totalMs / 1000.0)} | ${r.startMs} | ${r.listMs} | ${r.fetchMs} | ${r.writeMs} | " +
                     "${"%.2f".format(r.mbPerS)} | ${"%.1f".format(r.chaptersPerMin)} | ${r.requests} | ${r.retries} | ${r.maxParallel} | " +
-                    "${r.dbStatements} | ${r.dbWrites} | ${r.listEmissions} | ${r.spaceChecks} | ${r.workRequests} | ${r.peakHeapMb} | ${r.visibleMs ?: "—"} | ${r.cacheHits} | ${r.listsAhead} |",
+                    "${r.dbStatements} | ${r.dbWrites} | ${r.listEmissions} | ${r.spaceChecks} | ${r.workRequests} | ${r.peakHeapMb} | ${r.retainedMb} | ${r.visibleMs ?: "—"} | ${r.cacheHits} | ${r.listsAhead} |",
             )
         }
         val header = """

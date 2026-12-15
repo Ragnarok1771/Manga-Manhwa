@@ -78,6 +78,13 @@ Todas las filas: **Teléfono: pendiente** · **Emulador: no** (salvo que la app 
 
 Ver `m2-rendimiento.md` (`ReaderM2Benchmark` y `DownloadBenchmark`, v1.0.120 frente a M2, rondas alternadas). Nivel: **Simulado**. Ninguna medición se ha hecho en el teléfono.
 
+## Tutoriales y capturas
+
+| Requisito | Pruebas | Nivel |
+|---|---|---|
+| Tutoriales del lector (zoom, doble página, ajustes, final, marcadores, notas, finalización) con imágenes que existen | `TutorialsTest` (cada imagen citada está en los recursos; cada destino abre una pantalla real) | Auto-JVM |
+| Capturas reales con datos ficticios | `DemoTour` con `-Dscreenshots` (la app de verdad, en Robolectric, con obras y páginas de ejemplo): `lector-zoom`, `lector-doble`, `lector-ajustes`, `lector-fin`, `lector-marcadores`, además de las anteriores | Auto-UI (no son del teléfono) |
+
 ## Regresiones anteriores que siguen abiertas
 
 No se dan por resueltas solo porque no se hayan reproducido. Tienen pruebas automáticas que pasan, pero

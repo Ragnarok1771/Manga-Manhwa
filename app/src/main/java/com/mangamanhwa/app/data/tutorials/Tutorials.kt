@@ -399,6 +399,7 @@ object Tutorials {
             p("Al cambiar de capítulo o de modo se vuelve a la vista normal.")
             p("Con zoom, el capítulo solo cuenta como visto hasta el final cuando ves el borde inferior de su última página en la vista ampliada.")
             tip("El zoom amplía la imagen tal como ya se ve, sin volver a descargarla. Una página más ancha que la pantalla puede verse algo menos nítida al ampliarla.")
+            image("lector-zoom", "Lectura vertical ampliada, con «Quitar zoom» (páginas de ejemplo).")
         }
         topic("doble-pagina", "Doble página", "Dos páginas a la vez en los modos de páginas") {
             steps(
@@ -408,6 +409,7 @@ object Tutorials {
             )
             p("La portada va sola, una página ancha (una doble ya unida) va sola y, si sobra una al final, también. De derecha a izquierda, la primera página del par va a la derecha.")
             p("Se elige en Ajustes del lector (menú del Modo de lectura). Solo se aplica a los modos de páginas, no al vertical.")
+            image("lector-doble", "Dos páginas a la vez, de derecha a izquierda (páginas de ejemplo).")
         }
         topic("ajustes", "Ajustes del lector", "Ajuste, orientación, brillo y pantalla completa") {
             p("En el lector, menú del Modo de lectura › Ajustes del lector…:")
@@ -419,6 +421,7 @@ object Tutorials {
             )
             p("Arriba eliges dónde se guarda cada cambio: «Solo esta obra», «Todas las obras» o «Solo ahora» (mientras el lector siga abierto). Cada ajuste dice de dónde sale su valor y se puede quitar para volver al siguiente nivel. Brillo y pantalla completa no se guardan por obra.")
             p("Los valores para todas las obras también están en Ajustes › Lector. Van en las copias de seguridad.")
+            image("lector-ajustes", "Ajustes del lector (datos de ejemplo).")
             go(SETTINGS_READER)
         }
         topic("controles", "Controles", "La barra superior y la inferior") {
@@ -433,6 +436,7 @@ object Tutorials {
                 "Si no hay más, dice si estás al día o si la obra está finalizada (solo si la fuente lo dice).",
                 "También ofrece «Capítulo anterior» y «Volver a la ficha».",
             )
+            image("lector-fin", "Tarjeta de fin en la lectura vertical (datos de ejemplo).")
         }
         topic("marcadores", "Marcadores", "Guardar una página para volver a ella") {
             steps(
@@ -442,6 +446,7 @@ object Tutorials {
             )
             p("En la ficha de la obra, «Marcadores y notas» aparece cuando hay alguno. Cada marcador puede llevar una nota, se edita y se borra uno a uno.")
             p("Un marcador se queda en la fuente donde lo creaste: si lees la obra en otra fuente, se abre en la suya. Crear o abrir un marcador no marca nada como leído ni cambia el progreso.")
+            image("lector-marcadores", "Marcadores y notas con un marcador de ejemplo.")
         }
         topic("notas", "Notas de capítulo", "Apuntes privados") {
             p("En Marcadores y notas…, «Nota del capítulo» escribe o cambia la nota del capítulo abierto; dejarla vacía la borra. En la ficha se ven todas las notas de la obra.")

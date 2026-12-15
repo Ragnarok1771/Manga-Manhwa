@@ -348,6 +348,9 @@ están, gana el cambiado más tarde. Una copia anterior, sin marcadores, se rest
 
 `BookmarksSheetTest` cubre la hoja (abrir, marcar, nota, borrar con confirmación) y el diálogo de nota.
 
+La fecha de cada marcador se escribe siempre en español («15 dic 2026, 6:51»): antes salía con el idioma
+del sistema de pruebas («Dec 15, 2026»), visto al hacer las capturas.
+
 **Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono.
 
 ### 4.7 Orientación, zoom, brillo, pantalla completa y ajustes en las copias (§15-§17, §22)
@@ -463,3 +466,23 @@ de que la página cancelada termine antes del último fotograma.
 **Estado.** Causa identificada con la traza y corregida en la prueba. Se sigue vigilando en las
 ejecuciones siguientes. Las demás pruebas de Compose usan todavía la v1; no han dado este error y no se
 cambian sin una causa.
+
+## 6. Incidencia: fallo intermitente de `ExtensionStabilityTest` (no es del lector)
+
+**Qué pasó.** En la primera ejecución completa final de M2 (702 pruebas), falló una:
+`ExtensionStabilityTest.oldOrLateCrashesDoNotStartSafeMode` (comprueba que dos cierres recientes, que no
+fueron al abrir la app, no activan el modo seguro). La prueba es de la etapa A (v1.0.54) y nadie la ha
+cambiado en M2.
+
+**Repeticiones.** La clase sola, 3 veces seguidas: 31 de 31 cada vez. La suite completa, 2 veces más: 702
+pruebas, 0 fallos. Es decir, 1 fallo en 3 ejecuciones completas y ninguno aislada.
+
+**Causa probable, sin confirmar.** El modo seguro y el registro de cierres son globales del proceso, y
+cada prueba con la app de Robolectric vuelve a instalar el registro de cierres encima del anterior. Si un
+hilo que quedó de otra prueba lanza una excepción no capturada justo mientras corre esta, se anota como
+un tercer cierre con el reloj simulado de la prueba y el modo seguro se activa. No ha quedado traza de esa
+excepción (el informe de esa clase se sobrescribió al repetirla), así que **no está comprobado**.
+
+**Qué se ha hecho.** Nada en la app ni en la prueba: cambiar la prueba sin saber la causa podría ocultar
+un problema real. Queda **pendiente**: si vuelve a fallar, guardar el informe XML de esa ejecución para ver
+la excepción y el hilo.
