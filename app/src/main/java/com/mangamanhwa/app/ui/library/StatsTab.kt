@@ -59,6 +59,8 @@ const val STATS_PENDING_TAG = "stats-pending"
 const val STATS_UP_TO_DATE_TAG = "stats-up-to-date"
 const val STATS_UNKNOWN_TAG = "stats-unknown"
 const val STATS_DOWNLOADS_TAG = "stats-downloads"
+const val STATS_RATED_TAG = "stats-rated"
+const val STATS_UNRATED_TAG = "stats-unrated"
 const val STATS_SCROLL_TAG = "stats-scroll"
 
 /**
@@ -127,6 +129,27 @@ internal fun StatsTab(
                     footnote = "${plural(downloads.works, "obra", "obras")} · ${com.mangamanhwa.app.ui.downloads.formatSize(downloads.bytes)}",
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     onClick = onOpenDownloads,
+                )
+            }
+            // M3 §13: valoraciones propias (la principal de cada obra). La media es solo de las valoradas.
+            val ratings = summary.ratings ?: RatingSummary()
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile(
+                    "Valoradas",
+                    plural(ratings.rated, "obra", "obras"),
+                    Modifier.weight(1f).testTag(STATS_RATED_TAG),
+                    footnote = ratings.average?.let { "media: ${com.mangamanhwa.app.data.ratings.formatScore(it)}" } ?: "aún sin media",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onShowGroup(LibraryGroup.Rating(RatingFilter.RATED)) },
+                )
+                StatTile(
+                    "Sin valorar",
+                    plural(ratings.unrated, "obra", "obras"),
+                    Modifier.weight(1f).testTag(STATS_UNRATED_TAG),
+                    footnote = "no cuentan en la media",
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onShowGroup(LibraryGroup.Rating(RatingFilter.UNRATED)) },
                 )
             }
         }

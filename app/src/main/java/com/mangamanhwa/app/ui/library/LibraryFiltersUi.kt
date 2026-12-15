@@ -53,6 +53,7 @@ internal fun MoreFiltersRow(
     onPub: (PubStatus?) -> Unit,
     onPending: (PendingFilter) -> Unit,
     onDownloads: (DownloadFilter) -> Unit,
+    onRating: (RatingFilter) -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -70,6 +71,7 @@ internal fun MoreFiltersRow(
             filters.pub?.let { add("Publicación: ${it.label}" to { onPub(null) }) }
             if (filters.pending != PendingFilter.ANY) add(filters.pending.chip to { onPending(PendingFilter.ANY) })
             if (filters.downloads != DownloadFilter.ANY) add(filters.downloads.chip to { onDownloads(DownloadFilter.ANY) })
+            if (filters.rating != RatingFilter.ANY) add(filters.rating.chip to { onRating(RatingFilter.ANY) })
             filters.genres.sorted().forEach { genre -> add(genre to { onGenre(genre, false) }) }
         }
         if (chips.isNotEmpty()) {
@@ -98,6 +100,7 @@ internal fun MoreFiltersSheet(
     onPub: (PubStatus?) -> Unit,
     onPending: (PendingFilter) -> Unit,
     onDownloads: (DownloadFilter) -> Unit,
+    onRating: (RatingFilter) -> Unit = {},
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -134,6 +137,19 @@ internal fun MoreFiltersSheet(
             }
             Text(
                 "Según la numeración de su fuente: del siguiente al tuyo hasta el último que se conoce.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Section("Tu valoración")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RatingFilter.entries.forEach { option ->
+                    val label = if (option == RatingFilter.ANY) option.label else "${option.label} (${counts.byRating[option] ?: 0})"
+                    Choice(label, filters.rating == option) { onRating(option) }
+                }
+            }
+            Text(
+                "Con la valoración principal de cada obra en Shiori (no la de MyAnimeList). «Sin valorar» no cuenta como nota baja.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

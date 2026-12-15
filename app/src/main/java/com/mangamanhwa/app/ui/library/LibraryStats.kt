@@ -32,6 +32,8 @@ data class StatsSummary(
     val timeByDay: Map<LocalDate, Long> = emptyMap(),
     /** Capítulos por leer que se conocen (M3 §13); null mientras no se ha calculado. */
     val pending: PendingSummary? = null,
+    /** Valoradas, sin valorar y media de las valoradas (con la valoración principal de cada obra). */
+    val ratings: RatingSummary? = null,
     /** Lo descargado (los mismos números que la pestaña Descargas). */
     val downloads: com.mangamanhwa.app.data.DownloadedSummary? = null,
 )
@@ -65,6 +67,22 @@ sealed interface LibraryGroup {
     data class Kind(val kind: KindFilter) : LibraryGroup
     data class Genre(val genre: String) : LibraryGroup
     data class Pending(val pending: PendingFilter) : LibraryGroup
+    data class Rating(val rating: RatingFilter) : LibraryGroup
+}
+
+/**
+ * Valoraciones propias en el Resumen (M3 §13): solo las obras con nota cuentan para la media; las sin valorar
+ * van aparte (no son un 0). [average] con dos decimales; null si no hay ninguna valorada.
+ */
+data class RatingSummary(val rated: Int = 0, val unrated: Int = 0, val average: Double? = null) {
+    companion object {
+        fun of(items: List<LibraryItem>): RatingSummary {
+            val scores = items.mapNotNull { it.score }
+            val average = if (scores.isEmpty()) null else scores.fold(java.math.BigDecimal.ZERO) { acc, x -> acc + java.math.BigDecimal.valueOf(x) }
+                .divide(java.math.BigDecimal(scores.size), 2, java.math.RoundingMode.HALF_UP).toDouble()
+            return RatingSummary(scores.size, items.size - scores.size, average)
+        }
+    }
 }
 
 /**

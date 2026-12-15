@@ -31,7 +31,12 @@ data class LibraryItem(
     /** Capítulos descargados que se pueden leer sin conexión. */
     val offlineChapters: Int = 0,
     val pub: PubStatus = PubStatus.UNKNOWN,
+    /** Valoración propia de Shiori (M3 §14–18); null = sin valorar. */
+    val rating: com.mangamanhwa.app.data.ratings.WorkRating? = null,
 ) {
+    /** La nota de la obra (la de la valoración principal); null = sin valorar (que no es 0). */
+    val score: Double? get() = rating?.effective
+
     val status: ReadingStatus get() = ReadingStatus.from(entry.status)
 
     /** Viene de MyAnimeList y aún no tiene dónde leerse. */
@@ -119,6 +124,26 @@ enum class PendingFilter(val label: String, val chip: String) {
     }
 }
 
+/** Valoración propia (M3 §15). «Sin valorar» es aparte: nunca cuenta como una nota baja. */
+enum class RatingFilter(val label: String, val chip: String, private val min: Double?, private val below: Double?) {
+    ANY("Cualquiera", "", null, null),
+    RATED("Valoradas", "Valoradas", null, null),
+    UNRATED("Sin valorar", "Sin valorar", null, null),
+    FROM_9("9 o más", "Nota 9 o más", 9.0, null),
+    FROM_8("8 o más", "Nota 8 o más", 8.0, null),
+    FROM_7("7 o más", "Nota 7 o más", 7.0, null),
+    FROM_5("5 o más", "Nota 5 o más", 5.0, null),
+    BELOW_5("Menos de 5", "Nota menor de 5", null, 5.0),
+    ;
+
+    fun accepts(score: Double?): Boolean = when (this) {
+        ANY -> true
+        RATED -> score != null
+        UNRATED -> score == null
+        else -> score != null && (min == null || score >= min) && (below == null || score < below)
+    }
+}
+
 /** Capítulos descargados (para leer sin conexión). */
 enum class DownloadFilter(val label: String, val chip: String) {
     ANY("Cualquiera", ""),
@@ -147,6 +172,7 @@ enum class LibrarySort(val label: String, val naturalAscending: Boolean, private
     LAST_RELEASE("Último capítulo conocido", false, "Último capítulo más antiguo", "Último capítulo más reciente"),
     PENDING("Capítulos pendientes", false, "Menos capítulos pendientes", "Más capítulos pendientes"),
     PROGRESS("Progreso", false, "Menos avanzados", "Más avanzados"),
+    RATING("Tu valoración", false, "Peor valoradas primero", "Mejor valoradas primero"),
     ;
 
     fun text(ascending: Boolean): String = if (ascending) asc else desc
@@ -169,6 +195,7 @@ data class LibraryFilters(
     val pub: PubStatus? = null,
     val pending: PendingFilter = PendingFilter.ANY,
     val downloads: DownloadFilter = DownloadFilter.ANY,
+    val rating: RatingFilter = RatingFilter.ANY,
 ) {
     val isAscending: Boolean get() = ascending ?: sort.naturalAscending
 
@@ -176,7 +203,8 @@ data class LibraryFilters(
 
     /** Filtros de "Más filtros" que están puestos (para el número del botón). */
     val extraCount: Int
-        get() = genres.size + listOf(pub != null, pending != PendingFilter.ANY, downloads != DownloadFilter.ANY).count { it }
+        get() = genres.size +
+            listOf(pub != null, pending != PendingFilter.ANY, downloads != DownloadFilter.ANY, rating != RatingFilter.ANY).count { it }
 
     /** Hay algún filtro puesto (la búsqueda y el orden no cuentan: tienen su propio botón). */
     val anyFilter: Boolean get() = status != null || kind != KindFilter.ALL || extraCount > 0
@@ -191,6 +219,7 @@ data class LibraryFilters(
             (pub == null || item.pub == pub) &&
             pending.accepts(item.pending) &&
             downloads.accepts(item.offlineChapters) &&
+            rating.accepts(item.score) &&
             item.matches(normQuery)
 }
 
@@ -220,6 +249,8 @@ fun libraryComparator(filters: LibraryFilters, today: LocalDate, zone: ZoneId): 
         LibrarySort.LAST_RELEASE -> known { it.lastReleaseAt }
         LibrarySort.PENDING -> known { it.pending }
         LibrarySort.PROGRESS -> known { it.progressFraction }
+        // «Sin valorar» va al final en los dos sentidos (no es un 0).
+        LibrarySort.RATING -> known { it.score }
     }
     return primary.thenBy { it.normTitle }.thenBy { it.entry.mangaId }
 }
@@ -247,6 +278,7 @@ data class LibraryCounts(
     val byPub: Map<PubStatus, Int> = emptyMap(),
     val byPending: Map<PendingFilter, Int> = emptyMap(),
     val byDownloads: Map<DownloadFilter, Int> = emptyMap(),
+    val byRating: Map<RatingFilter, Int> = emptyMap(),
 ) {
     companion object {
         fun of(all: List<LibraryItem>): LibraryCounts = LibraryCounts(
@@ -256,6 +288,7 @@ data class LibraryCounts(
             byPub = all.groupingBy { it.pub }.eachCount(),
             byPending = PendingFilter.entries.associateWith { f -> all.count { f.accepts(it.pending) } },
             byDownloads = DownloadFilter.entries.associateWith { f -> all.count { f.accepts(it.offlineChapters) } },
+            byRating = RatingFilter.entries.associateWith { f -> all.count { f.accepts(it.score) } },
         )
 
         /** Cada género con sus obras (sin distinguir mayúsculas), de más a menos obras y después por nombre. */

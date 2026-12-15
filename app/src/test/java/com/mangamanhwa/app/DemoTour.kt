@@ -150,6 +150,14 @@ class DemoTour {
         // Otra con descarga automática cuyo capítulo pendiente queda en cola (se ve «Automática»).
         val kirin = byTitle.getValue(server.works[5].title)
         autos.enable(workIds.getValue(5), kirin.id, repo.chapters(kirin.id))
+        // Valoraciones propias (M3 §14–18): una avanzada en la primera, rápidas en otras dos; el resto sin valorar.
+        run {
+            val c = com.mangamanhwa.app.data.ratings.RatingCriterion.entries
+            val scores = c.zip(listOf(9.0, 8.5, 8.0, 9.5, 7.5, 8.0, 9.0)).toMap()
+            repo.ratings.setAdvanced(workIds.getValue(0), scores, com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT)
+            repo.ratings.setQuick(workIds.getValue(1), 7.5)
+            workIds[3]?.let { repo.ratings.setQuick(it, 9.0) }
+        }
         // Capítulos nuevos de hoy (etiqueta «NUEVO») en dos obras.
         val dao = container.database.libraryDao()
         listOf(0, 7).forEach { i ->
@@ -212,6 +220,15 @@ class DemoTour {
         rule.onAllNodesWithText(server.works[0].title).onFirst().performClick()
         settle(3000)
         shot("ficha")
+        // Tu valoración: la fila de la ficha y la hoja (pestaña Avanzada, con el desglose).
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_ROW_TAG).performClick()
+        settle(1000)
+        shot("ficha-valoracion", rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_SHEET_TAG))
+        rule.onNodeWithText("Rápida").performClick()
+        settle(600)
+        shot("ficha-valoracion-rapida", rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_SHEET_TAG))
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_CLOSE_TAG).performClick()
+        settle(1000)
         rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Publicación"))
         settle(600)
         rule.onNodeWithText("Publicación").performClick()

@@ -87,6 +87,7 @@ class LibraryViewModel(
         val offline: Map<String, Int>,
         val altTitles: Map<String, List<String>>,
         val pub: Map<String, com.mangamanhwa.app.data.calendar.PubStatus>,
+        val ratings: Map<String, com.mangamanhwa.app.data.ratings.WorkRating>,
     )
 
     private val facts = combine(
@@ -94,7 +95,8 @@ class LibraryViewModel(
         repository.observeOfflineChapters(),
         repository.observeAltTitles(),
         repository.observePubStatuses(),
-    ) { read, offline, titles, pub -> Facts(read, offline, titles, pub) }
+        repository.ratings.observeAll(),
+    ) { read, offline, titles, pub, ratings -> Facts(read, offline, titles, pub, ratings) }
 
     private val items = combine(
         repository.observeLibrary(),
@@ -114,6 +116,7 @@ class LibraryViewModel(
                 readInShiori = f.readUpTo[id] ?: 0.0,
                 offlineChapters = f.offline[id] ?: 0,
                 pub = f.pub[id] ?: com.mangamanhwa.app.data.calendar.PubStatus.UNKNOWN,
+                rating = f.ratings[id],
             )
         }
     }.map { it to LibraryCounts.of(it) }
@@ -194,7 +197,7 @@ class LibraryViewModel(
         computeStats(
             all.map { it.entry }, readingStats, s.statusOrder, installedAt, day.date, day.zone,
             formatOf = { formats[it.mangaId] },
-        ).copy(pending = PendingSummary.of(all), downloads = downloads)
+        ).copy(pending = PendingSummary.of(all), downloads = downloads, ratings = RatingSummary.of(all))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Abre la Biblioteca con solo ese grupo (desde el Resumen): sin búsqueda ni otros filtros. */
@@ -204,6 +207,7 @@ class LibraryViewModel(
             is LibraryGroup.Kind -> LibraryFilters(kind = group.kind)
             is LibraryGroup.Genre -> LibraryFilters(genres = setOf(group.genre))
             is LibraryGroup.Pending -> LibraryFilters(pending = group.pending)
+            is LibraryGroup.Rating -> LibraryFilters(rating = group.rating)
         }
     }
 
@@ -219,6 +223,7 @@ class LibraryViewModel(
     fun setPub(pub: com.mangamanhwa.app.data.calendar.PubStatus?) = filters.update { it.copy(pub = pub) }
     fun setPending(pending: PendingFilter) = filters.update { it.copy(pending = pending) }
     fun setDownloads(downloads: DownloadFilter) = filters.update { it.copy(downloads = downloads) }
+    fun setRating(rating: RatingFilter) = filters.update { it.copy(rating = rating) }
 
     /** Quita todos los filtros (la búsqueda y el orden se quedan como están). */
     fun clearFilters() = filters.update { it.cleared() }

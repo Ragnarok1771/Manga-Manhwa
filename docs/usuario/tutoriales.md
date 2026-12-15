@@ -1,6 +1,6 @@
 # Tutoriales de Shiori
 
-Shiori incluye un **centro de tutoriales** con 123 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
+Shiori incluye un **centro de tutoriales** con 127 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
 
 - En **Inicio**, el botón del birrete (🎓) de arriba.
 - En **Ajustes › Tutoriales y ayuda** (la primera opción).
@@ -58,17 +58,21 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 
 ### Biblioteca
 
-*Tus obras, estados e historial*
+*Tus obras, estados, historial y valoraciones*
 
 1. **Añadir y quitar obras** — Guardar una obra con su estado
 2. **Estados de lectura** — Leyendo, Pausado, Plan para leer, Completado y Abandonado
 3. **Cuadrículas, listas y tarjetas** — 2, 3 o 4 columnas, o lista, y qué dice cada tarjeta
-4. **Búsqueda y filtros** — Por título o alias, estado, formato, género, publicación, pendientes y descargas
+4. **Búsqueda y filtros** — Por título o alias, estado, formato, género, publicación, pendientes, descargas y valoración
 5. **Ordenamiento** — Cómo ordenar tus obras
 6. **Historial** — Lo que has leído, por días
 7. **Resumen** — Tu biblioteca en números y accesos a cada grupo
-8. **Progreso** — Capítulos leídos y por dónde vas
-9. **Actualización de capítulos** — Buscar capítulos nuevos
+8. **Valoración rápida** — Una nota de 1 a 10 desde la ficha
+9. **Valoración avanzada** — Siete criterios con su peso y el desglose
+10. **Pesos de la valoración avanzada** — Cambiarlos, restablecerlos y recalcular
+11. **Shiori y MyAnimeList: diferencias** — Tu nota en Shiori no es la de MyAnimeList
+12. **Progreso** — Capítulos leídos y por dónde vas
+13. **Actualización de capítulos** — Buscar capítulos nuevos
 
 ### Fuentes y comparaciones
 

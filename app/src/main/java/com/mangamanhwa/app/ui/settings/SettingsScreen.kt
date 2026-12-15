@@ -106,7 +106,7 @@ object SettingsRequests {
 private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
     APPEARANCE("Apariencia", "Colores de toda la app, con rueda de color", Icons.Outlined.Palette),
     READER("Lector", "Modo de lectura, capítulos leídos y ahorro de datos", Icons.AutoMirrored.Outlined.MenuBook),
-    LIBRARY("Biblioteca", "Orden de las secciones y avisos de capítulos", Icons.Outlined.CollectionsBookmark),
+    LIBRARY("Biblioteca", "Orden de las secciones, avisos de capítulos y pesos de las valoraciones", Icons.Outlined.CollectionsBookmark),
     CALENDAR("Calendario y avisos", "Qué obras se siguen, fechas estimadas y frecuencia el día previsto", Icons.Outlined.CalendarMonth),
     DOWNLOADS("Descargas", "Capítulos guardados para leer sin internet", Icons.Outlined.Download),
     AUTO_DOWNLOADS("Descargas automáticas", "Modalidad y conexión de las obras que la tengan activada", Icons.Outlined.DownloadForOffline),
@@ -506,6 +506,27 @@ private fun LibraryPage(settings: Settings, repo: SettingsRepository) {
     // También se puede cambiar desde la propia biblioteca; se recuerda y va en las copias de seguridad.
     com.mangamanhwa.app.data.LibraryLayout.entries.forEach { layout ->
         RadioRow(layout.label, null, settings.libraryLayout == layout) { scope.launch { repo.setLibraryLayout(layout) } }
+    }
+    Section("Valoraciones")
+    // M3 §17: pesos de la valoración avanzada. Las valoraciones ya guardadas conservan los suyos.
+    val weights = com.mangamanhwa.app.data.ratings.RatingWeights.decode(settings.ratingWeights)
+        ?: com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT
+    var weightsDialog by remember { mutableStateOf(false) }
+    ActionRow(
+        "Pesos de la valoración avanzada" + if (weights.isDefault) " (originales)" else " (cambiados)",
+        com.mangamanhwa.app.data.ratings.RatingCriterion.entries.joinToString(" · ") { "${it.label} ${weights.of(it)} %" },
+    ) { weightsDialog = true }
+    if (weightsDialog) {
+        com.mangamanhwa.app.ui.ratings.WeightsDialog(
+            current = weights,
+            preview = null,
+            previewBefore = null,
+            onSave = { w ->
+                weightsDialog = false
+                scope.launch { repo.setRatingWeights(if (w.isDefault) null else w.encode()) }
+            },
+            onDismiss = { weightsDialog = false },
+        )
     }
 }
 

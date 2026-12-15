@@ -104,6 +104,23 @@ fun DetailScreen(
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val chapterNotes by viewModel.chapterNotes.collectAsStateWithLifecycle()
     var bookmarksOpen by remember { mutableStateOf(false) }
+    val rating by viewModel.rating.collectAsStateWithLifecycle()
+    val ratingWeights by viewModel.ratingWeights.collectAsStateWithLifecycle()
+    var ratingOpen by remember { mutableStateOf(false) }
+    if (ratingOpen) {
+        com.mangamanhwa.app.ui.ratings.RatingSheet(
+            rating = rating,
+            currentWeights = ratingWeights,
+            onQuick = viewModel::setQuickRating,
+            onClearQuick = viewModel::clearQuickRating,
+            onSaveAdvanced = viewModel::setAdvancedRating,
+            onClearAdvanced = viewModel::clearAdvancedRating,
+            onPrimary = viewModel::setRatingPrimary,
+            onApplyWeights = viewModel::applyCurrentWeights,
+            onSaveWeights = viewModel::saveRatingWeights,
+            onDismiss = { ratingOpen = false },
+        )
+    }
     if (bookmarksOpen) {
         com.mangamanhwa.app.ui.bookmarks.BookmarksSheet(
             bookmarks = bookmarks,
@@ -304,6 +321,13 @@ fun DetailScreen(
                 }
                 if (state.suggestion != null) {
                     item { SuggestionCard(state, onAccept = viewModel::acceptSuggestion, onDismiss = viewModel::dismissSuggestion) }
+                }
+                item(key = "valoracion") {
+                    com.mangamanhwa.app.ui.ratings.RatingRow(
+                        rating = rating,
+                        malScore = state.malLink?.takeIf { state.showMalScore && it.malId > 0 }?.malScore,
+                        onClick = { ratingOpen = true },
+                    )
                 }
                 if (state.malConnected && state.status != null) {
                     item {

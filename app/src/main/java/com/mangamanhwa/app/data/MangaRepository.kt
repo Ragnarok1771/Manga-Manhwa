@@ -142,6 +142,8 @@ class MangaRepository(
 
     /** Marcadores y notas de capítulo (M2 §13-14): locales, sin red. */
     val bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
+    /** M3 §14–18: valoraciones propias (locales; nunca se envían a MyAnimeList). */
+    val ratings = com.mangamanhwa.app.data.ratings.RatingStore(db)
 
     /** Formato de cada obra que no depende de la fuente (correcciones manuales y el guardado en su identidad). */
     val formats = FormatStore(db, works)

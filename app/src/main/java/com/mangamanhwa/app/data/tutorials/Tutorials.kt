@@ -270,7 +270,7 @@ object Tutorials {
         }
     }
 
-    private fun library() = category("biblioteca", "Biblioteca", "Tus obras, estados e historial", TutorialIcon.LIBRARY) {
+    private fun library() = category("biblioteca", "Biblioteca", "Tus obras, estados, historial y valoraciones", TutorialIcon.LIBRARY) {
         topic("anadir", "Añadir y quitar obras", "Guardar una obra con su estado") {
             steps(
                 "Abre la ficha de una obra y pulsa «Guardar en la biblioteca».",
@@ -294,38 +294,39 @@ object Tutorials {
         }
         topic(
             "visualizacion", "Cuadrículas, listas y tarjetas", "2, 3 o 4 columnas, o lista, y qué dice cada tarjeta",
-            revision = 2,
-            changes = "Las tarjetas dicen ahora cuántos capítulos te quedan por leer y si tienes capítulos descargados.",
+            revision = 3,
+            changes = "Las tarjetas muestran también tu valoración en Shiori (★ y la nota).",
         ) {
             p("Usa el botón de visualización de la Biblioteca o Ajustes › Biblioteca › Visualización para elegir cuadrícula de 2, 3 (de serie) o 4 columnas, o lista.")
             steps(
                 "Arriba de la portada: el formato, «NUEVO» si hay capítulos nuevos hoy y «SIN FUENTE» si aún no tiene dónde leerse.",
-                "Abajo de la portada: «N por leer» (los capítulos que te quedan según la numeración de su fuente) y el icono de descarga si tienes capítulos descargados para leer sin conexión.",
+                "Abajo de la portada: tu valoración en Shiori (★ 8,5) si la tiene, «N por leer» (los capítulos que te quedan según la numeración de su fuente) y el icono de descarga si tienes capítulos descargados para leer sin conexión.",
                 "Debajo: el título, por dónde vas y el botón para continuar.",
             )
             tip("Si no se sabe cuántos capítulos tiene la obra (por ejemplo, porque aún no tiene fuente), no se pone «por leer»: no se sabe, que no es lo mismo que 0.")
             image("biblioteca", "Biblioteca en cuadrícula (obras de ejemplo).")
         }
         topic(
-            "filtros", "Búsqueda y filtros", "Por título o alias, estado, formato, género, publicación, pendientes y descargas",
-            revision = 2,
-            changes = "La búsqueda encuentra también los títulos alternativos y alias, y hay más filtros: géneros, estado de publicación, capítulos pendientes y descargas, que se pueden combinar y quitar de una vez.",
+            "filtros", "Búsqueda y filtros", "Por título o alias, estado, formato, género, publicación, pendientes, descargas y valoración",
+            revision = 3,
+            changes = "Nuevo filtro «Tu valoración»: valoradas, sin valorar o por nota.",
         ) {
             p("La búsqueda encuentra la obra por su título, por sus títulos alternativos (los de MyAnimeList y los de sus fuentes) y por los alias que le hayas puesto. Da igual las tildes y las mayúsculas.")
             steps(
                 "Arriba: estado (con cuántas obras hay en cada uno) y formato (Manga, Manhwa, Manhua u Otros, el mismo que se ve en la tarjeta).",
-                "«Más filtros»: géneros (las que tienen todos los elegidos), estado de publicación, capítulos pendientes (con pendientes, al día o sin datos) y descargas (con o sin capítulos descargados).",
+                "«Más filtros»: géneros (las que tienen todos los elegidos), estado de publicación, capítulos pendientes (con pendientes, al día o sin datos), descargas (con o sin capítulos descargados) y tu valoración (valoradas, sin valorar, 9 o más, 8 o más, 7 o más, 5 o más o menos de 5).",
                 "Los filtros puestos se ven debajo de «Más filtros», cada uno con su X para quitarlo.",
                 "«Quitar filtros» los quita todos; la búsqueda y el orden se quedan como estaban.",
             )
+            p("El filtro de valoración usa tu valoración en Shiori, no la de MyAnimeList. Una obra sin valorar no entra en «menos de 5»: sin valorar no es una nota baja.")
             tip("Filtrar no busca nada en internet: usa lo guardado en el teléfono. Y los filtros +18 y de calidad de Explorar nunca esconden obras de tu Biblioteca.")
             image("biblioteca-filtros", "«Más filtros» con un filtro elegido (obras de ejemplo).")
             go(LIBRARY)
         }
         topic(
             "orden", "Ordenamiento", "Cómo ordenar tus obras",
-            revision = 2,
-            changes = "Hay más criterios (última lectura, último capítulo conocido, capítulos pendientes y progreso), cada uno en las dos direcciones, y el orden elegido se recuerda.",
+            revision = 3,
+            changes = "Nuevo criterio «Tu valoración»: mejor o peor valoradas primero, con las sin valorar al final.",
         ) {
             p("En el botón de orden elige el criterio y, debajo, la dirección (por ejemplo, «Título A–Z» o «Título Z–A»):")
             steps(
@@ -333,8 +334,9 @@ object Tutorials {
                 "Título, Fecha en que se añadió y Última lectura.",
                 "Último capítulo conocido: por la fecha del último capítulo en español.",
                 "Capítulos pendientes y Progreso (cuánto llevas leído).",
+                "Tu valoración: la de Shiori de cada obra (mejor o peor valoradas primero).",
             )
-            p("Lo que no se sabe (una obra que nunca has leído, o sin datos de capítulos) va siempre al final, en las dos direcciones. Con empate, se ordenan por título.")
+            p("Lo que no se sabe (una obra que nunca has leído, sin datos de capítulos o sin valorar) va siempre al final, en las dos direcciones. Con empate, se ordenan por título.")
             p("El orden elegido se recuerda y va en las copias de seguridad. El orden de las secciones de estado (por ejemplo, poner Plan para leer antes que Leyendo) se cambia aparte, en Ajustes › Biblioteca › Orden de las secciones.")
             go(SETTINGS_LIBRARY)
         }
@@ -355,18 +357,63 @@ object Tutorials {
             image("historial", "Historial con búsqueda y filtros (obras de ejemplo).")
             go(LIBRARY)
         }
-        topic("resumen", "Resumen", "Tu biblioteca en números y accesos a cada grupo") {
+        topic(
+            "resumen", "Resumen", "Tu biblioteca en números y accesos a cada grupo",
+            revision = 2,
+            changes = "Cuenta también las obras valoradas, su media y las que están sin valorar.",
+        ) {
             p("Biblioteca › Resumen cuenta lo guardado en el teléfono, sin conexión. Cada obra cuenta una vez aunque la leas en varias fuentes o esté vinculada a MyAnimeList.")
             steps(
-                "Tu biblioteca: capítulos por leer (y en cuántas obras), obras al día, obras sin dato (no se sabe su último capítulo; no cuentan como 0) y lo descargado, con lo que ocupa.",
+                "Tu biblioteca: capítulos por leer (y en cuántas obras), obras al día, obras sin dato (no se sabe su último capítulo; no cuentan como 0), lo descargado, con lo que ocupa, y las obras valoradas (con su media) y sin valorar (no cuentan en la media).",
                 "Capítulos leídos, tiempo leyendo, días leyendo, rachas y qué parte de lo que empiezas terminas.",
                 "Mapa de actividad del último año: toca un día para ver cuánto leíste.",
                 "Por estado, por formato y géneros favoritos: el formato es el mismo que el de las tarjetas.",
             )
-            p("Toca un dato para ver esas obras: los pendientes, un estado, un formato o un género abren la Biblioteca con ese filtro puesto (quítalo con «Quitar filtros»); lo descargado abre Descargas.")
+            p("Toca un dato para ver esas obras: los pendientes, las valoradas o sin valorar, un estado, un formato o un género abren la Biblioteca con ese filtro puesto (quítalo con «Quitar filtros»); lo descargado abre Descargas.")
             tip("Lo descargado no incluye la caché temporal de imágenes ni lo que está en cola o con error.")
             image("resumen", "Resumen (obras de ejemplo).")
             go(LIBRARY)
+        }
+        topic("valoracion-rapida", "Valoración rápida", "Una nota de 1 a 10 desde la ficha") {
+            p("En la ficha de la obra, toca «Sin valorar en Shiori · Valorar» (o tu nota, si ya la tiene). En la pestaña «Rápida»:")
+            steps(
+                "Mueve el deslizador o usa − y +: va de 1 a 10 en medios puntos (7, 7,5, 8…).",
+                "Pulsa «Guardar». La nota sale al momento en la ficha, en la tarjeta de la Biblioteca y en el Resumen.",
+                "Para cambiarla, elige otra y guarda. «Quitar» la borra (pide confirmación) y la obra vuelve a «Sin valorar».",
+            )
+            p("No hace falta terminar la obra para valorarla, ni tener cuenta ni conexión. «Sin valorar» no es un 0: no cuenta en la media ni como nota baja.")
+            image("ficha-valoracion-rapida", "Valoración rápida (obra de ejemplo).")
+        }
+        topic("valoracion-avanzada", "Valoración avanzada", "Siete criterios con su peso y el desglose") {
+            p("En la misma hoja, pestaña «Avanzada», puntúa cada criterio de 1 a 10 en medios puntos. La nota es la media con el peso de cada uno:")
+            steps(
+                "Historia 25 %, Personajes 20 %, Desarrollo narrativo 15 %, Arte 15 %, Construcción del mundo 10 %, Ritmo 10 % e Impacto emocional 5 % (los pesos originales; se pueden cambiar).",
+                "Debajo, el desglose: cada criterio, su puntuación, su peso y lo que aporta, y la nota final, con hasta dos decimales (por ejemplo, 8,58).",
+                "Un criterio sin puntuar no cuenta como 0: mientras falte alguno, la valoración es un borrador («Borrador: falta Arte») y no da nota. Se puede guardar y completar otro día.",
+                "«Quitar» junto a un criterio lo deja sin puntuar; «Quitar» abajo borra la avanzada entera (pide confirmación).",
+            )
+            p("Si una obra tiene rápida y avanzada, arriba eliges cuál es la principal: esa es la que usan la Biblioteca, el orden, los filtros y el Resumen. Nunca se suman ni se promedian. Si la principal no tiene nota (por ejemplo, la avanzada es un borrador), se usa la otra, y la hoja lo explica.")
+            image("ficha-valoracion", "Valoración avanzada con sus criterios (obra de ejemplo).")
+        }
+        topic("valoracion-pesos", "Pesos de la valoración avanzada", "Cambiarlos, restablecerlos y recalcular") {
+            p("Los pesos se cambian en Ajustes › Biblioteca › Pesos de la valoración avanzada, o con «Pesos…» en la hoja de valoración.")
+            steps(
+                "Cambia cada peso con − y + o con su deslizador. Un criterio con peso 0 no cuenta.",
+                "Deben sumar exactamente 100 %: si no, se indica cuánto falta o sobra y «Guardar» no se activa.",
+                "Desde la hoja de una obra, se ve cómo quedaría su nota con los pesos nuevos.",
+                "«Restablecer los originales» vuelve a 25/20/15/15/10/10/5.",
+            )
+            p("Cada valoración avanzada guarda los pesos con los que la hiciste: cambiar los pesos generales no cambia las ya guardadas. Solo se usan en las nuevas. Para recalcular una obra con los pesos actuales, abre su hoja y pulsa «Usar los pesos actuales en esta obra».")
+            image("valoracion-pesos", "Pesos que suman 100 y su efecto en la nota (ejemplo).")
+            go(SETTINGS_LIBRARY)
+        }
+        topic("valoracion-mal", "Shiori y MyAnimeList: diferencias", "Tu nota en Shiori no es la de MyAnimeList") {
+            steps(
+                "Tu valoración en Shiori: la que pones en la ficha. Solo está en el teléfono y en tus copias de seguridad; no se envía a ningún sitio.",
+                "Tu valoración en MyAnimeList: si tienes cuenta conectada y la obra vinculada, la ficha la muestra aparte («Tu nota en MyAnimeList: 7/10»). Shiori nunca la cambia ni la copia a la de Shiori.",
+                "La puntuación de la comunidad de MyAnimeList no se usa como tu valoración.",
+            )
+            p("Si cambias la fuente de la obra o la vinculas a otra ficha, tu valoración se queda: es de la obra, no de la fuente.")
         }
         topic("progreso", "Progreso", "Capítulos leídos y por dónde vas") {
             p("Shiori guarda el capítulo, la página y la posición dentro de la página. En la ficha, cada capítulo muestra si está leído o por qué página vas.")
@@ -838,7 +885,7 @@ object Tutorials {
             p("Las extensiones se vuelven a descargar de sus repositorios y se comprueba su firma.")
         }
         topic("contenido", "Qué incluye y qué no", "Lo que va en una copia") {
-            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes (también los del lector, generales y de cada obra), tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, marcadores y notas, y el progreso de estos tutoriales.")
+            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes (también los del lector, generales y de cada obra), tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, marcadores y notas, tus valoraciones (con los pesos de cada una y los generales) y el progreso de estos tutoriales.")
             p("No incluye: la sesión de MyAnimeList ni ninguna contraseña, los archivos de las extensiones ni los capítulos descargados.")
         }
     }

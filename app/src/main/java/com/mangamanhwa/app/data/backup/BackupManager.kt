@@ -99,6 +99,11 @@ data class ShioriBackup(
      */
     val bookmarks: List<com.mangamanhwa.app.data.bookmarks.BookmarkEntity> = emptyList(),
     val chapterNotes: List<com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity> = emptyList(),
+    /**
+     * Valoraciones propias (M3 §14–18), también sin cambiar el número de formato: una copia sin ellas no quita
+     * ninguna valoración del móvil (falta el campo = no hay nada que restaurar, no «borrar»).
+     */
+    val ratings: List<com.mangamanhwa.app.data.ratings.WorkRatingEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -195,6 +200,7 @@ class BackupManager(
             publicationEvents = runCatching { db.publicationEventDao().all() }.getOrDefault(emptyList()),
             bookmarks = runCatching { db.bookmarkDao().all() }.getOrDefault(emptyList()),
             chapterNotes = runCatching { db.bookmarkDao().allNotes() }.getOrDefault(emptyList()),
+            ratings = runCatching { db.ratingDao().all() }.getOrDefault(emptyList()),
         )
     }
 
@@ -455,6 +461,7 @@ class BackupManager(
         var corrections = 0
         var newAutoDownloads = 0
         var bookmarks = 0
+        var ratings = 0
         var workIds: Map<String, String> = emptyMap()
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
@@ -547,6 +554,8 @@ class BackupManager(
             // Marcadores y notas: se añaden los que falten; de los que ya están, gana el cambiado más tarde.
             bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
                 .restore(backup.bookmarks, backup.chapterNotes) { ids[it] ?: it }
+            // Valoraciones: igual (gana la cambiada más tarde; ninguna se borra).
+            ratings = com.mangamanhwa.app.data.ratings.RatingStore(db).restore(backup.ratings) { ids[it] ?: it }
         }
         // Los ajustes del lector de cada obra siguen a su obra aunque en este móvil tenga otra identidad.
         backup.settings?.let { settings.moveWorkReaderPrefs(it, workIds) }
@@ -556,7 +565,7 @@ class BackupManager(
         corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks, ratings)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -730,6 +739,8 @@ data class RestoreReport(
     val corrections: Int = 0,
     /** Marcadores y notas añadidos o actualizados desde la copia. */
     val bookmarks: Int = 0,
+    /** Valoraciones propias añadidas o actualizadas desde la copia. */
+    val ratings: Int = 0,
 ) {
     fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
@@ -744,6 +755,7 @@ data class RestoreReport(
             if (it == 1) "1 corrección tuya (tipo de capítulo o fuente) recuperada" else "$it correcciones tuyas (tipos de capítulo y fuentes) recuperadas"
         },
         bookmarks.takeIf { it > 0 }?.let { if (it == 1) "1 marcador o nota recuperado" else "$it marcadores y notas recuperados" },
+        ratings.takeIf { it > 0 }?.let { if (it == 1) "1 valoración tuya recuperada" else "$it valoraciones tuyas recuperadas" },
     )
 }
 

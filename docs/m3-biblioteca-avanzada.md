@@ -266,7 +266,7 @@ Sin cambios en la base de datos (v23): consultas nuevas de solo lectura, una par
 | §13 Descargado | Obras, capítulos y espacio de lo terminado (lo mismo que la pestaña Descargas) | No cuenta caché, cola ni errores |
 | §13 Formatos y géneros | Mismo formato y mismos géneros que la Biblioteca (sin palabras de formato como «Webtoon» y sin repetidos por mayúsculas) | Así, tocar uno abre exactamente esas obras |
 | §13 Accesos | Pendientes, al día, sin dato, estados, formatos y géneros abren la Biblioteca con solo ese filtro; lo descargado abre Descargas | — |
-| §13 Valoradas, sin valorar y media | Llegan con las valoraciones (M3-4) | No se muestra lo que aún no existe |
+| §13 Valoradas, sin valorar y media | Añadidas en M3-4 (ver 2.4) | Antes de M3-4 no se mostraban: no existían |
 | §13 Rachas, tiempo y mapa | Se conservan como estaban (aprobados desde v1.0.19), sin ampliarlos | Las estadísticas avanzadas son de M7 |
 
 Corrección visual de paso: en «Tiempo leyendo», «menos de 1 min» no cabía y se veía «menos de 1»; ahora dice «< 1 min» y
@@ -275,6 +275,28 @@ las cifras del Resumen pueden ocupar dos líneas.
 Pruebas: `LibraryHistoryResumenM3Test` (6) y dos más en `LibraryScreenM3Test` (pantallas de Historial y Resumen con
 capturas). Tutoriales: «Historial» pasa a revisión 2 y «Resumen» es un tema nuevo (123 temas); capturas `historial`
 y `resumen` con obras de ejemplo.
+
+## 2.4 Valoraciones rápidas y avanzadas (M3-4, §14–§18)
+
+Base de datos v24: la migración 23 → 24 solo **añade** la tabla `work_ratings` (una fila por obra, con su identidad de
+Shiori); no cambia ni borra nada. Los pesos generales son un ajuste (`rating_weights`; sin él, los originales).
+
+| Punto | Qué se hizo | Decisión y motivo |
+|---|---|---|
+| §14 Propia y aparte | La valoración de Shiori es local; la ficha muestra aparte «Tu nota en MyAnimeList» si existe | Ninguna operación toca `mal_links` (prueba); la puntuación de la comunidad no se guarda en Shiori, así que no se muestra ni se usa |
+| §15 Rápida | 1–10 en medios puntos (deslizador y − / +), crear, cambiar y quitar con confirmación | «Sin valorar» es la ausencia de fila, nunca 0 |
+| §16 Avanzada | Siete criterios con los pesos de la especificación; media ponderada en decimal exacto, 2 decimales, mitad hacia arriba | Puntuaciones en medios puntos y pesos enteros: la suma es exacta (sin errores de coma flotante) |
+| §16 Borrador | Si falta un criterio con peso > 0, no hay nota; se puede guardar y completar después | Un criterio sin puntuar no cuenta como 0 |
+| §17 Pesos | Ajustes › Biblioteca y «Pesos…» en la hoja: suma exacta 100 % para guardar, «Restablecer los originales», efecto en la nota de la obra abierta | Peso 0 = el criterio no cuenta |
+| §17 Pesos históricos | Cada valoración guarda los pesos con que se hizo; editarla los conserva; «Usar los pesos actuales en esta obra» recalcula solo esa | Un cambio general no altera valoraciones existentes |
+| §18 Principal | La primera que se crea es la principal; se puede cambiar; si la principal no tiene nota (borrador o quitada), se usa la otra y la hoja lo dice | Nunca se suman ni se promedian; quitar una deja la otra como principal |
+| §15 Biblioteca | Filtro «Tu valoración» (valoradas, sin valorar, 9+, 8+, 7+, 5+, menos de 5), orden «Tu valoración» (sin valorar al final en los dos sentidos), ★ en la tarjeta y Valoradas / Sin valorar / media en el Resumen | Todas las valoraciones se leen de una vez (`observeAll`), nunca por tarjeta |
+| §22 Copias | Las valoraciones van en la copia (campo nuevo `ratings`, mismo formato); al restaurar gana la más reciente; copias anteriores siguen restaurando sin tocar las del móvil | Puntuaciones que no se entienden se ignoran |
+
+Pruebas: `RatingsM3Test` (12: §24.7, 8, 14–21, 24, 25, 28–30) y `RatingUiM3Test` (5, interfaz con capturas). Tutoriales:
+cuatro temas nuevos (Valoración rápida, Valoración avanzada, Pesos, Shiori y MyAnimeList: diferencias) y revisión
+nueva de «Cuadrículas, listas y tarjetas», «Búsqueda y filtros», «Ordenamiento» y «Resumen» (127 temas). Capturas
+nuevas `ficha-valoracion`, `ficha-valoracion-rapida` y `valoracion-pesos`; `ficha`, `biblioteca` y `resumen` rehechas.
 
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
 
@@ -288,3 +310,7 @@ y `resumen` con obras de ejemplo.
 - Historial: un capítulo terminado dice «Leído» y uno a medias su página; borrar el historial no cambia los leídos
   de la ficha ni el Resumen.
 - Resumen: los números de «Tu biblioteca» cuadran con las tarjetas, y tocar uno abre esas obras.
+- Valoraciones: valorar una obra en la ficha la muestra al momento en su tarjeta, en el orden «Tu valoración» y en el
+  Resumen; con MyAnimeList conectado, la nota de allí sigue igual en MyAnimeList.
+- Pesos: con unos que no suman 100, «Guardar» no se activa; una valoración avanzada ya guardada no cambia al cambiar
+  los pesos generales.

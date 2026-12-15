@@ -974,6 +974,44 @@ class DetailViewModel(
         viewModelScope.launch { repository.bookmarks.delete(id) }
     }
 
+    // ---- Tu valoración en Shiori (M3 §14–18): solo local; nunca toca MyAnimeList ni otras obras ----
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val rating: StateFlow<com.mangamanhwa.app.data.ratings.WorkRating?> =
+        repository.works.observeWorkId(mangaId)
+            .flatMapLatest { workId -> workId?.let { repository.ratings.observe(it) } ?: flowOf(null) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Los pesos generales de la avanzada (los originales si no se han cambiado). */
+    val ratingWeights: StateFlow<com.mangamanhwa.app.data.ratings.RatingWeights> =
+        (settings?.settings?.map { com.mangamanhwa.app.data.ratings.RatingWeights.decode(it.ratingWeights) ?: com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT }
+            ?: flowOf(com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT)
+
+    /** La obra de Shiori para valorar: si aún no existe (una ficha que no está en la biblioteca), se crea. */
+    private suspend fun ratingWorkId(): String? = repository.works.workIdOf(mangaId)
+        ?: state.value.manga?.let { m -> runCatching { repository.works.ensure(m.id, m.title, m.coverUrl, m.originalLanguage) }.getOrNull() }
+
+    private fun withRatingWork(block: suspend (String) -> Unit) {
+        viewModelScope.launch { ratingWorkId()?.let { runCatching { block(it) } } }
+    }
+
+    fun setQuickRating(value: Double) = withRatingWork { repository.ratings.setQuick(it, value) }
+    fun clearQuickRating() = withRatingWork { repository.ratings.clearQuick(it) }
+    fun setAdvancedRating(scores: Map<com.mangamanhwa.app.data.ratings.RatingCriterion, Double>) =
+        withRatingWork { repository.ratings.setAdvanced(it, scores, ratingWeights.value) }
+    fun clearAdvancedRating() = withRatingWork { repository.ratings.clearAdvanced(it) }
+    fun setRatingPrimary(mode: com.mangamanhwa.app.data.ratings.RatingMode) = withRatingWork { repository.ratings.setPrimary(it, mode) }
+
+    /** Recalcula la avanzada de esta obra con los pesos generales actuales (solo cuando se pide). */
+    fun applyCurrentWeights() = withRatingWork { repository.ratings.applyWeights(it, ratingWeights.value) }
+
+    /** Cambia los pesos generales (solo si suman 100). Las valoraciones ya guardadas conservan los suyos. */
+    fun saveRatingWeights(weights: com.mangamanhwa.app.data.ratings.RatingWeights) {
+        if (!weights.isValid) return
+        viewModelScope.launch { settings?.setRatingWeights(if (weights.isDefault) null else weights.encode()) }
+    }
+
     fun setBookmarkNote(id: String, note: String?) {
         viewModelScope.launch { repository.bookmarks.setNote(id, note) }
     }

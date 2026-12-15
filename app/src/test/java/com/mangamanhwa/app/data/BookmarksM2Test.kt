@@ -330,9 +330,9 @@ class BookmarksM2Test {
             }
             close()
         }
-        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_22_23).build()
+        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24).build()
         try {
-            assertEquals(23, migrated.openHelper.readableDatabase.version)
+            assertEquals(24, migrated.openHelper.readableDatabase.version)
             assertTrue(migrated.progressDao().get("c1")!!.completed)
             assertTrue(migrated.bookmarkDao().all().isEmpty())
             BookmarkStore(migrated).add("w:1", "md1", "c1", "1", null, 2, 4)

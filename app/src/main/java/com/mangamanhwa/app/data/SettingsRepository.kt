@@ -59,6 +59,8 @@ data class Settings(
     val librarySort: String? = null,
     /** M3 §9: dirección del orden (null = la natural del criterio). */
     val librarySortAscending: Boolean? = null,
+    /** M3 §17: pesos de la valoración avanzada para las valoraciones nuevas (null = los originales). */
+    val ratingWeights: String? = null,
     /** Visualización de Descargas (independiente de la Biblioteca; por defecto, lista). */
     val downloadsLayout: LibraryLayout = LibraryLayout.LIST,
     /** Cuándo se da un capítulo por leído (sin tiempo mínimo en ningún caso). */
@@ -278,6 +280,7 @@ class SettingsRepository(private val context: Context) {
         val libraryLayout = stringPreferencesKey("library_layout")
         val librarySort = stringPreferencesKey("library_sort")
         val librarySortAscending = booleanPreferencesKey("library_sort_ascending")
+        val ratingWeights = stringPreferencesKey("rating_weights")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
         val completion = stringPreferencesKey("chapter_completion")
         val prefetchChapters = stringPreferencesKey("prefetch_chapters")
@@ -349,6 +352,7 @@ class SettingsRepository(private val context: Context) {
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
         librarySort = this[Keys.librarySort],
         librarySortAscending = this[Keys.librarySortAscending],
+        ratingWeights = this[Keys.ratingWeights],
         downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
         completion = CompletionMode.from(this[Keys.completion]),
         mal = MalOptions(
@@ -479,6 +483,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLibrarySort(sort: String, ascending: Boolean) = edit {
         it[Keys.librarySort] = sort
         it[Keys.librarySortAscending] = ascending
+    }
+
+    /**
+     * M3 §17: pesos de la valoración avanzada (codificados con `RatingWeights.encode`); null vuelve a los
+     * originales. Solo cambian las valoraciones que se hagan después: cada valoración guarda los suyos.
+     */
+    suspend fun setRatingWeights(encoded: String?) = edit {
+        if (encoded == null) it.remove(Keys.ratingWeights) else it[Keys.ratingWeights] = encoded
     }
 
     suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }

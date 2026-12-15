@@ -198,6 +198,7 @@ private fun LibraryTab(
                             onPub = viewModel::setPub,
                             onPending = viewModel::setPending,
                             onDownloads = viewModel::setDownloads,
+                            onRating = viewModel::setRating,
                         )
                     }
                     item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
@@ -309,6 +310,7 @@ private fun LibraryTab(
             onPub = viewModel::setPub,
             onPending = viewModel::setPending,
             onDownloads = viewModel::setDownloads,
+            onRating = viewModel::setRating,
             onClear = viewModel::clearFilters,
             onDismiss = { showMoreFilters = false },
         )
@@ -534,6 +536,7 @@ private fun SectionHeader(status: ReadingStatus, count: Int, collapsed: Boolean,
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun LibraryCard(
     item: LibraryItem,
@@ -581,9 +584,10 @@ internal fun LibraryCard(
                 CardPills(format, newLabelCount(entry), item.withoutSource, PillSize.forColumns(layout.columns))
             }
             // M3 §10: abajo, lo que queda por leer y si se puede leer sin conexión.
-            Row(
+            // En una fila que pasa a la siguiente si no cabe (con 4 columnas no se corta nada).
+            androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(pills.gap),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(pills.gap),
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(pills.inset),
             ) {
                 CardFacts(item, pills)
@@ -979,6 +983,12 @@ private fun IconPill(
 private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) {
     val background = MaterialTheme.colorScheme.inverseSurface
     val content = MaterialTheme.colorScheme.inverseOnSurface
+    // M3 §15: la valoración propia (la principal); sin valorar no se pone nada (no es un 0).
+    item.score?.let { score ->
+        Box(Modifier.testTag(CARD_RATING_TAG)) {
+            Pill("★ ${com.mangamanhwa.app.data.ratings.formatScore(score)}", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, size)
+        }
+    }
     item.pending?.takeIf { it > 0 }?.let { n ->
         Box(Modifier.testTag(CARD_PENDING_TAG)) { Pill("$n por leer", background, content, size) }
     }
@@ -1016,6 +1026,7 @@ internal const val CARD_ACTION_TAG = "card-action"
 internal const val CARD_PENDING_TAG = "card-pending"
 internal const val LIBRARY_GRID_TAG = "library-grid"
 internal const val CARD_OFFLINE_TAG = "card-offline"
+internal const val CARD_RATING_TAG = "card-rating"
 internal const val CARD_STATUS_TAG = "card-status"
 
 /** Barra de la búsqueda de capítulos nuevos: cuántas obras lleva, cuántas fallaron y Cancelar. */
