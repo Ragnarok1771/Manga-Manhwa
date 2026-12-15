@@ -374,23 +374,78 @@ object Tutorials {
                 "Páginas de derecha a izquierda (manga).",
                 "Páginas de izquierda a derecha.",
                 "Scroll vertical continuo (manhwa y manhua).",
-                "Automático: según el tipo de obra.",
+                "Automático: según el formato comprobado de la obra; si no se sabe, por la forma de sus páginas y, si no, por su idioma original.",
             )
-            p("Cámbialo en el lector con el botón de Modo de lectura (se recuerda por obra), o el de serie en Ajustes › Lector.")
+            p("Cámbialo en el lector con el botón de Modo de lectura. Con «Automático» elegido, ese menú dice por qué ha elegido lo que ha elegido (por ejemplo, «la obra es un manga»).")
+            p("El modo se guarda para la obra que lees; el de serie se elige en Ajustes › Lector.")
             image("lector", "Lector vertical (páginas de ejemplo).")
             go(SETTINGS_READER)
         }
         topic("gestos", "Gestos", "Tocar, deslizar y ampliar") {
             steps(
                 "Toca el centro para mostrar u ocultar los controles.",
-                "Por páginas: toca el lado hacia el que avanzas (izquierda en manga, derecha de izquierda a derecha) o desliza.",
+                "Por páginas: toca el lado hacia el que avanzas (izquierda en manga, derecha de izquierda a derecha) o desliza. El otro lado retrocede.",
                 "Por páginas: amplía con dos dedos o con doble toque.",
-                "Vertical: desliza para avanzar.",
+                "Vertical: desliza para avanzar. Amplía con dos dedos (hasta 3 veces).",
             )
+            p("Un toque o un deslizamiento en el borde nunca cambia de capítulo: al final llegas a la tarjeta de fin y desde ella eliges.")
+        }
+        topic("zoom", "Zoom en la lectura vertical", "Ampliar una tira larga") {
+            steps(
+                "Pellizca con dos dedos sobre lo que quieras ver más grande.",
+                "Ampliada, mueve la vista con un dedo. Al llegar arriba o abajo sigues avanzando por el capítulo.",
+                "Para volver a la vista normal, aleja con dos dedos o pulsa «Quitar zoom» abajo a la derecha.",
+            )
+            p("Al cambiar de capítulo o de modo se vuelve a la vista normal.")
+            p("Con zoom, el capítulo solo cuenta como visto hasta el final cuando ves el borde inferior de su última página en la vista ampliada.")
+            tip("El zoom amplía la imagen tal como ya se ve, sin volver a descargarla. Una página más ancha que la pantalla puede verse algo menos nítida al ampliarla.")
+        }
+        topic("doble-pagina", "Doble página", "Dos páginas a la vez en los modos de páginas") {
+            steps(
+                "Una página: como siempre.",
+                "Dos páginas en horizontal: dos a la vez solo con el móvil girado.",
+                "Dos páginas siempre.",
+            )
+            p("La portada va sola, una página ancha (una doble ya unida) va sola y, si sobra una al final, también. De derecha a izquierda, la primera página del par va a la derecha.")
+            p("Se elige en Ajustes del lector (menú del Modo de lectura). Solo se aplica a los modos de páginas, no al vertical.")
+        }
+        topic("ajustes", "Ajustes del lector", "Ajuste, orientación, brillo y pantalla completa") {
+            p("En el lector, menú del Modo de lectura › Ajustes del lector…:")
+            steps(
+                "Ajuste de la página (modos de páginas): a la pantalla, al ancho, al alto o tamaño original. Nunca se deforma.",
+                "Orientación: automática (la del móvil), vertical u horizontal. Solo mientras el lector está abierto.",
+                "Brillo: el del sistema o uno propio con su barra. Solo en el lector; el brillo del móvil no cambia.",
+                "Pantalla completa: las barras del sistema se ven con el menú del lector o están siempre ocultas (desliza desde el borde para verlas).",
+            )
+            p("Arriba eliges dónde se guarda cada cambio: «Solo esta obra», «Todas las obras» o «Solo ahora» (mientras el lector siga abierto). Cada ajuste dice de dónde sale su valor y se puede quitar para volver al siguiente nivel. Brillo y pantalla completa no se guardan por obra.")
+            p("Los valores para todas las obras también están en Ajustes › Lector. Van en las copias de seguridad.")
+            go(SETTINGS_READER)
         }
         topic("controles", "Controles", "La barra superior y la inferior") {
-            p("Arriba: Atrás, título y capítulo (con «Final» al llegar al final), Capítulos, Pantalla completa y Modo de lectura (con «Calidad de esta página»).")
-            p("Abajo: Capítulo anterior, número de página, Capítulo siguiente y la barra para saltar a una página. Al llegar al final aparece «Fin del capítulo» con «Siguiente».")
+            p("Arriba: Atrás, título y capítulo, Capítulos, marcador de la página, Pantalla completa (esconde las barras) y el menú del Modo de lectura, con «Marcadores y notas…», «Ajustes del lector…» y «Calidad de esta página».")
+            p("Abajo: Capítulo anterior, número de página, Capítulo siguiente y la barra para saltar a una página.")
+        }
+        topic("final", "Final del capítulo", "La tarjeta de fin") {
+            p("Tras la última página aparece la tarjeta «Fin del capítulo»: en vertical, debajo de la última imagen; por páginas, como una página más, sin taparla (un toque hacia atrás vuelve a la última).")
+            steps(
+                "Si el capítulo ya consta como leído, lo dice; si no, ofrece «Marcar como leído».",
+                "Dice cómo está el siguiente capítulo: descargado, precargado, precargándose o si se cargará al abrirlo, y ofrece «Siguiente capítulo».",
+                "Si no hay más, dice si estás al día o si la obra está finalizada (solo si la fuente lo dice).",
+                "También ofrece «Capítulo anterior» y «Volver a la ficha».",
+            )
+        }
+        topic("marcadores", "Marcadores", "Guardar una página para volver a ella") {
+            steps(
+                "En el lector, toca el icono del marcador de la barra superior: guarda la página que ves (en vertical, también la altura dentro de la página).",
+                "Tócalo otra vez en esa página para quitarlo.",
+                "Menú del Modo de lectura › Marcadores y notas… muestra la lista: toca uno para abrirlo en su página.",
+            )
+            p("En la ficha de la obra, «Marcadores y notas» aparece cuando hay alguno. Cada marcador puede llevar una nota, se edita y se borra uno a uno.")
+            p("Un marcador se queda en la fuente donde lo creaste: si lees la obra en otra fuente, se abre en la suya. Crear o abrir un marcador no marca nada como leído ni cambia el progreso.")
+        }
+        topic("notas", "Notas de capítulo", "Apuntes privados") {
+            p("En Marcadores y notas…, «Nota del capítulo» escribe o cambia la nota del capítulo abierto; dejarla vacía la borra. En la ficha se ven todas las notas de la obra.")
+            p("Son texto privado, de hasta 4000 caracteres, solo en tu móvil y en tus copias de seguridad. No se envían a MyAnimeList ni a ninguna fuente.")
         }
         topic("ordenar", "Ordenar y localizar capítulos", "En la ficha") {
             p("En la ficha, el botón de orden cambia entre «del 1 al último» y «del último al 1» (se recuerda por obra; admite decimales, especiales y volúmenes). «Ir al capítulo actual» te lleva a él.")
@@ -706,7 +761,7 @@ object Tutorials {
             p("Las extensiones se vuelven a descargar de sus repositorios y se comprueba su firma.")
         }
         topic("contenido", "Qué incluye y qué no", "Lo que va en una copia") {
-            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes, tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, y el progreso de estos tutoriales.")
+            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes (también los del lector, generales y de cada obra), tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, marcadores y notas, y el progreso de estos tutoriales.")
             p("No incluye: la sesión de MyAnimeList ni ninguna contraseña, los archivos de las extensiones ni los capítulos descargados.")
         }
     }
@@ -728,7 +783,7 @@ object Tutorials {
             )
         }
         topic("lector", "Preferencias del lector", "Modo, leídos y datos") {
-            p("En Ajustes › Lector: modo de lectura de serie, cuándo marcar capítulos como leídos, precarga y ahorro de datos (imágenes más ligeras).")
+            p("En Ajustes › Lector: modo de lectura de serie, cuándo marcar capítulos como leídos, precarga y ahorro de datos (imágenes más ligeras). «Doble página, ajuste, orientación, brillo y pantalla completa» abre los ajustes del lector para todas las obras.")
             go(SETTINGS_READER)
         }
         topic("almacenamiento", "Almacenamiento", "Caché y descargas") {

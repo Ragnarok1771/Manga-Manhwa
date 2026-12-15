@@ -1,6 +1,6 @@
 # Tutoriales de Shiori
 
-Shiori incluye un **centro de tutoriales** con 114 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
+Shiori incluye un **centro de tutoriales** con 122 temas en 12 categorías. Está dentro de la app y funciona sin conexión:
 
 - En **Inicio**, el botón del birrete (🎓) de arriba.
 - En **Ajustes › Tutoriales y ayuda** (la primera opción).
@@ -90,16 +90,22 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 
 1. **Lectura horizontal y vertical** — Páginas o scroll continuo
 2. **Gestos** — Tocar, deslizar y ampliar
-3. **Controles** — La barra superior y la inferior
-4. **Ordenar y localizar capítulos** — En la ficha
-5. **Selector de capítulos** — Saltar de capítulo sin salir del lector
-6. **Modos de finalización** — Cuándo un capítulo cuenta como leído
-7. **Restauración de la posición** — Volver exactamente donde estabas
-8. **Precarga** — El siguiente capítulo, listo antes de llegar
-9. **Caché** — Espacio temporal de imágenes
-10. **Recuperación de errores** — Una página que no carga
-11. **Buscar alternativa** — Leer ese capítulo en otra fuente
-12. **Ampliar búsqueda** — Cuando no hay alternativa en tus fuentes
+3. **Zoom en la lectura vertical** — Ampliar una tira larga
+4. **Doble página** — Dos páginas a la vez en los modos de páginas
+5. **Ajustes del lector** — Ajuste, orientación, brillo y pantalla completa
+6. **Controles** — La barra superior y la inferior
+7. **Final del capítulo** — La tarjeta de fin
+8. **Marcadores** — Guardar una página para volver a ella
+9. **Notas de capítulo** — Apuntes privados
+10. **Ordenar y localizar capítulos** — En la ficha
+11. **Selector de capítulos** — Saltar de capítulo sin salir del lector
+12. **Modos de finalización** — Cuándo un capítulo cuenta como leído
+13. **Restauración de la posición** — Volver exactamente donde estabas
+14. **Precarga** — El siguiente capítulo, listo antes de llegar
+15. **Caché** — Espacio temporal de imágenes
+16. **Recuperación de errores** — Una página que no carga
+17. **Buscar alternativa** — Leer ese capítulo en otra fuente
+18. **Ampliar búsqueda** — Cuando no hay alternativa en tus fuentes
 
 ### Descargas
 

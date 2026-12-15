@@ -59,7 +59,7 @@ Compara cuántos capítulos tiene cada fuente, sus huecos y el último capítulo
 <td valign="top">
 
 **📖 Lector personalizable**<br>
-Páginas (manga) o scroll vertical continuo (manhwa y manhua), zoom, precarga y regreso exacto a donde lo dejaste.
+Páginas (manga) o scroll vertical continuo (manhwa y manhua), doble página, zoom también en vertical, orientación, brillo y pantalla completa, marcadores y notas, precarga y regreso exacto a donde lo dejaste.
 
 </td>
 </tr>
@@ -109,7 +109,7 @@ Automáticas en la carpeta que elijas y restauración que junta datos sin borrar
 <td valign="top">
 
 **🎓 Tutoriales completos**<br>
-114 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
+122 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
 
 </td>
 <td valign="top">
