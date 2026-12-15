@@ -125,6 +125,9 @@ fun ReaderScreen(
     var endCardShown by remember(state.chapter?.id) { mutableStateOf(false) }
     // Zoom de la lectura vertical (M2 §16): empieza sin zoom en cada capítulo y al cambiar de modo.
     val verticalZoom = remember(state.chapter?.id, state.mode) { VerticalZoomState() }
+    // Y el de los modos de páginas y la doble página (M3 §2): el de lo que se ve.
+    val pagedZoom = remember(state.chapter?.id, state.mode) { PagedZoomState() }
+    val zoomScope = rememberCoroutineScope()
     // M2 §13-14: marcadores y notas.
     var bookmarksOpen by remember { mutableStateOf(false) }
     val toastContext = LocalContext.current
@@ -404,6 +407,7 @@ fun ReaderScreen(
                         onSpreadShown = { first, last -> viewModel.onPageChanged(last, lastVisible = last, firstVisible = first) },
                         onEndCardShown = { endCardShown = it },
                         endCard = endCard,
+                        zoom = pagedZoom,
                     )
                 }
                 }
@@ -440,16 +444,19 @@ fun ReaderScreen(
             }
         }
 
-        // Con zoom en la lectura vertical, siempre a mano cómo quitarlo (además de pellizcar).
-        if (state.mode == ReaderMode.VERTICAL && verticalZoom.zoomed) {
+        // Con zoom, en cualquier modo, siempre a mano cómo quitarlo (además de pellizcar), también con el
+        // menú oculto. Vuelve al tamaño normal sin cambiar de página ni tocar el progreso (M3 §2).
+        val vertical = state.mode == ReaderMode.VERTICAL
+        if (if (vertical) verticalZoom.zoomed else pagedZoom.zoomed) {
+            val factor = if (vertical) verticalZoom.scale else pagedZoom.scale
             androidx.compose.material3.FilledTonalButton(
-                onClick = verticalZoom::reset,
+                onClick = { if (vertical) verticalZoom.reset() else zoomScope.launch { pagedZoom.reset() } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 16.dp, bottom = if (overlay) 132.dp else 24.dp)
                     .testTag("quitar-zoom"),
-            ) { Text("Quitar zoom (${String.format(java.util.Locale.ROOT, "%.1f", verticalZoom.scale).replace('.', ',')}×)") }
+            ) { Text(zoomButtonText(factor)) }
         }
 
         AnimatedVisibility(visible = overlay, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -508,6 +515,8 @@ internal fun PagedReader(
     onEndCardShown: (Boolean) -> Unit = {},
     /** Tarjeta del final (M2 §11): una página más después de la última. null: sin ella. */
     endCard: (@Composable () -> Unit)? = null,
+    /** Zoom de la página o el par que se ve (M3 §2-3). */
+    zoom: PagedZoomState = remember { PagedZoomState() },
 ) {
     val count = state.pages.size
     // Páginas que al cargar resultaron panorámicas (más anchas que altas): solo cuentan en doble página.
@@ -542,6 +551,14 @@ internal fun PagedReader(
             val spread = list.getOrNull(index) ?: return@collect
             anchor = spread.first()
             if (onSpreadShown != null) onSpreadShown(spread.first(), spread.last()) else onPageChanged(spread.last())
+        }
+    }
+    // Solo tiene zoom lo que se ve, y cuenta la página asentada (no la que se cruza a mitad de un paso, que
+    // reactivaría el paginador y cortaría la animación): lo que se deja atrás vuelve a su tamaño (M3 §2).
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { index ->
+            zoom.current = index
+            zoom.resetOthers()
         }
     }
     // La tarjeta del final, al quedarse en ella (no al rozarla): es pasar de la última página.
@@ -586,12 +603,25 @@ internal fun PagedReader(
             }
         }
         val onWide: (Int) -> Unit = { page -> if (page !in wide) wide[page] = Unit }
+        // Con zoom, el paginador no se mueve: el arrastre es para la imagen y pasar de página es un gesto
+        // aparte (M3 §3). Nunca cambia de capítulo: después de la última página va la tarjeta del final.
+        val zoomedSwipe = Modifier.zoomedPageSwipe(zoom) { towardsLeft ->
+            val forward = towardsLeft != rightToLeft
+            val last = spreadsNow.value.lastIndex
+            val current = pagerState.currentPage
+            when {
+                forward && current >= last -> if (hasCard) scope.launch { pagerState.animateScrollToPage(last + 1) } else onPastEnd()
+                forward -> scope.launch { pagerState.animateScrollToPage(current + 1) }
+                current > 0 -> scope.launch { pagerState.animateScrollToPage(current - 1) }
+            }
+        }
         HorizontalPager(
             state = pagerState,
             reverseLayout = rightToLeft,
             // En doble página cada página del visor son dos imágenes: se prepara una menos a cada lado.
             beyondViewportPageCount = if (double) 1 else 2,
-            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !zoom.zoomed,
+            modifier = Modifier.fillMaxSize().then(zoomedSwipe),
         ) { index ->
             val spread = spreadsNow.value.getOrNull(index)
             when {
@@ -605,6 +635,8 @@ internal fun PagedReader(
                     Box(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) { endCard?.invoke() }
                 }
                 spread.size == 1 -> SinglePage(
+                    index = index,
+                    zoom = zoom,
                     page = spread[0],
                     url = state.pages[spread[0]],
                     retry = pageRetry[spread[0]],
@@ -617,6 +649,8 @@ internal fun PagedReader(
                     onTap = onTap,
                 )
                 else -> DoubleSpread(
+                    index = index,
+                    zoom = zoom,
                     pages = Spreads.leftToRight(spread, rightToLeft),
                     urls = state.pages,
                     pageRetry = pageRetry,
@@ -670,6 +704,8 @@ private fun rememberPageRequest(
 /** Una página sola, con zoom (telephoto) y el ajuste elegido. */
 @Composable
 private fun SinglePage(
+    index: Int,
+    zoom: PagedZoomState,
     page: Int,
     url: String,
     retry: PageRetry?,
@@ -682,6 +718,11 @@ private fun SinglePage(
 ) {
     val (model, failedState) = rememberPageRequest(page, url, retry?.token ?: 0, onPageFailed, onPageLoaded, onWide)
     val failed by failedState
+    val zoomable = rememberZoomableState()
+    DisposableEffect(index, zoomable) {
+        zoom.register(index, zoomable)
+        onDispose { zoom.unregister(index, zoomable) }
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // Se ve mientras carga la imagen (que se dibuja encima al llegar).
         if (!failed) {
@@ -696,6 +737,7 @@ private fun SinglePage(
             contentScale = PageFits.scale(fit),
             alignment = PageFits.alignment(fit),
             modifier = Modifier.fillMaxSize(),
+            state = me.saket.telephoto.zoomable.rememberZoomableImageState(zoomable),
             onClick = onTap,
         )
         if (failed) PageFailedBox(page, retry, onRetry = { onRetryPage(page) })
@@ -708,6 +750,8 @@ private fun SinglePage(
  */
 @Composable
 private fun DoubleSpread(
+    index: Int,
+    zoom: PagedZoomState,
     pages: List<Int>,
     urls: List<String>,
     pageRetry: Map<Int, PageRetry>,
@@ -717,9 +761,13 @@ private fun DoubleSpread(
     onWide: (Int) -> Unit,
     onTap: (androidx.compose.ui.geometry.Offset) -> Unit,
 ) {
-    val zoom = rememberZoomableState()
-    LaunchedEffect(zoom) { zoom.setContentLocation(ZoomableContentLocation.SameAsLayoutBounds) }
-    Row(Modifier.fillMaxSize().zoomable(zoom, onClick = onTap)) {
+    val zoomable = rememberZoomableState()
+    LaunchedEffect(zoomable) { zoomable.setContentLocation(ZoomableContentLocation.SameAsLayoutBounds) }
+    DisposableEffect(index, zoomable) {
+        zoom.register(index, zoomable)
+        onDispose { zoom.unregister(index, zoomable) }
+    }
+    Row(Modifier.fillMaxSize().zoomable(zoomable, onClick = onTap)) {
         pages.forEachIndexed { i, page ->
             val retry = pageRetry[page]
             val (model, failedState) = rememberPageRequest(page, urls[page], retry?.token ?: 0, onPageFailed, onPageLoaded, onWide)
@@ -1268,3 +1316,8 @@ private fun FrameMonitor(metrics: ReaderMetrics) {
         }
     }
 }
+
+/** «Quitar zoom (2,0×)», o sin el número si aún no se sabe. */
+internal fun zoomButtonText(factor: Float?): String =
+    if (factor == null || factor <= 1.01f) "Quitar zoom"
+    else "Quitar zoom (${String.format(java.util.Locale.ROOT, "%.1f", factor).replace('.', ',')}×)"
