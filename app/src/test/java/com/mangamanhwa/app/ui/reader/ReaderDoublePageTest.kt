@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -172,4 +174,55 @@ class ReaderDoublePageTest {
         // Ninguna imagen se pidió dos veces a la red.
         assertTrue(requests.entries.joinToString { "${it.key}=${it.value}" }, requests.values.all { it.get() == 1 })
     }
+
+    /**
+     * Pruebas 1 y 2 de §23: una página a la vez. De derecha a izquierda (manga), se avanza con un toque a la
+     * izquierda o deslizando hacia la derecha; de izquierda a derecha, al revés. El otro lado retrocede.
+     */
+    private fun directionWorks(rightToLeft: Boolean) {
+        val urls = (0 until 4).map { page(it) }
+        val jump = mutableStateOf<Int?>(null)
+        val pages = CopyOnWriteArrayList<Int>()
+        val state = ReaderState(pages = urls, mode = if (rightToLeft) ReaderMode.PAGED_RTL else ReaderMode.PAGED_LTR, loading = false)
+        rule.setContent {
+            Box(Modifier.fillMaxSize().background(Color.Black).testTag("paged")) {
+                PagedReader(
+                    state = state,
+                    pageRetry = emptyMap(),
+                    onPageFailed = { _, _ -> },
+                    onPageLoaded = {},
+                    onRetryPage = {},
+                    rightToLeft = rightToLeft,
+                    jumpRequest = jump.value,
+                    onJumpHandled = { jump.value = null },
+                    onPageChanged = { pages += it },
+                    onToggleOverlay = {},
+                    onPastEnd = {},
+                    double = false,
+                )
+            }
+        }
+        val node = rule.onNodeWithTag("paged")
+        fun on(i: Int) {
+            rule.waitUntil(15_000) { pixel(0.5f) == palette[i] }
+            rule.waitForIdle()
+            assertEquals(i, pages.last())
+        }
+        on(0)
+        // Toque en el lado de avanzar.
+        node.performTouchInput { if (rightToLeft) click(centerLeft.copy(x = 20f)) else click(centerRight.copy(x = width - 20f)) }
+        on(1)
+        // Deslizar en el sentido de avanzar.
+        node.performTouchInput { if (rightToLeft) swipeRight() else swipeLeft() }
+        on(2)
+        // El otro lado retrocede.
+        node.performTouchInput { if (rightToLeft) click(centerRight.copy(x = width - 20f)) else click(centerLeft.copy(x = 20f)) }
+        on(1)
+        node.performTouchInput { if (rightToLeft) swipeLeft() else swipeRight() }
+        on(0)
+    }
+
+    @Test fun t01_rightToLeftTapsAndSwipes() = directionWorks(rightToLeft = true)
+
+    @Test fun t02_leftToRightTapsAndSwipes() = directionWorks(rightToLeft = false)
 }

@@ -358,7 +358,12 @@ horizontal» se pasa de una a dos páginas sin saltar de página (§4.3).
 - **Vertical (nuevo):** con dos dedos se amplía, hasta 3×, alrededor del punto pellizcado. Ampliada, un
   dedo mueve la vista por la página; al llegar arriba o abajo, el gesto sigue desplazando la lista, con su
   inercia. Ese avance cuenta como lectura del usuario, igual que arrastrar sin zoom (el capítulo se marca
-  como leído con el mismo criterio). Abajo a la derecha aparece «Quitar zoom (2,0×)» para volver a la vista normal; al cambiar de
+  como leído con el mismo criterio).
+- **Zoom y capítulo leído:** con zoom, la posición guardada, la última página vista y «se ve el final del
+  capítulo» se calculan con lo que muestra la vista ampliada, no con toda la lista. Ampliar la parte de arriba
+  de la última página, o llegar al borde de la imagen ampliada, no da el capítulo por terminado: hace falta
+  ver el borde inferior de la última página. Antes de este cambio, con la última página entera en la
+  pantalla, bastaba ampliarla para que contara como vista entera. Sin zoom, las cuentas son las de siempre. Abajo a la derecha aparece «Quitar zoom (2,0×)» para volver a la vista normal; al cambiar de
   capítulo o de modo se vuelve a la vista normal. Sin zoom, desplazar y tocar funcionan exactamente igual que antes.
 - **Límite del zoom vertical:** amplía lo que ya está dibujado; no vuelve a cargar ni a decodificar las
   imágenes (misma memoria, ninguna descarga más). Las páginas se cargan a su resolución, con el ancho de la
@@ -392,7 +397,10 @@ horizontal» se pasa de una a dos páginas sin saltar de página (§4.3).
   - zoom vertical: pellizco, desplazamiento y toques sin zoom, mover ampliado y quitar zoom, y las cuentas
     del zoom (9);
   - brillo propio y del sistema, y vuelta al salir (10);
-  - pantalla completa (11).
+  - pantalla completa (11);
+  - con zoom solo cuenta lo que muestra la vista ampliada: posición, última página y final (9 y 16).
+- `ReaderDoublePageTest`: una página a la vez, de derecha a izquierda y de izquierda a derecha, con toques y
+  deslizando, en los dos sentidos (1 y 2).
   La prueba del zoom encontró un fallo de la primera versión (subida a la rama en `56de259`, no publicada).
   Los gestos y la capa ampliada estaban en la misma lista, y tras ampliar los toques ya no llegaban a los
   gestos del zoom: un dedo movía la lista, no la vista ampliada. Ahora los gestos van en una caja que no se

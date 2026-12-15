@@ -786,25 +786,34 @@ private fun VerticalReader(
     // al reintentar): antes se leía la del momento de abrirlo y, si era la última, su final no se
     // detectaba nunca (revisión v1.0.89 §11).
     val pagesNow by androidx.compose.runtime.rememberUpdatedState(state.pages)
+    val zoomNow by androidx.compose.runtime.rememberUpdatedState(zoom)
     LaunchedEffect(listState) {
         snapshotFlow {
             val pages = pagesNow
             val lastIndex = pages.lastIndex
             val info = listState.layoutInfo
-            val first = listState.firstVisibleItemIndex.coerceAtMost(lastIndex)
-            val size = info.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
-            // Posición dentro de la página en pasos de 1 % (no hace falta más precisión).
-            val offset = if (size > 0) (listState.firstVisibleItemScrollOffset * 100 / size).coerceIn(0, 99) * 10 else 0
-            val pagesInView = info.visibleItemsInfo.filter { it.index <= lastIndex }
-            val lastVisible = pagesInView.maxOfOrNull { it.index } ?: first
             // El final es ver el borde inferior de la última página ya cargada (o que no pudo cargar), no
             // que la última sea la primera visible: con varias páginas cortas a la vista, o con una sola
             // imagen muy larga, eso no pasa (Anexo I §5).
-            val lastItem = pagesInView.firstOrNull { it.index == lastIndex }
             val lastSettled = pages.getOrNull(lastIndex)?.let { pageInfo[it] != null } == true ||
                 pageRetry[lastIndex]?.failure != null
-            val endVisible = lastItem != null && lastSettled &&
-                lastItem.offset + lastItem.size <= info.viewportEndOffset + END_TOLERANCE_PX
+            // Con zoom (M2 §16) cuenta lo que se ve en la vista ampliada, no toda la lista.
+            val seen = seenView(
+                items = info.visibleItemsInfo.map { SeenItem(it.index, it.offset, it.size) },
+                viewportStart = info.viewportStartOffset,
+                viewportEnd = info.viewportEndOffset,
+                firstIndex = listState.firstVisibleItemIndex,
+                firstScroll = listState.firstVisibleItemScrollOffset,
+                lastIndex = lastIndex,
+                lastSettled = lastSettled,
+                scale = zoomNow.scale,
+                offsetY = zoomNow.offsetY,
+                tolerance = END_TOLERANCE_PX,
+            )
+            val first = seen.first
+            val offset = seen.offset
+            val lastVisible = seen.lastVisible
+            val endVisible = seen.endVisible
             ReaderView(
                 page = if (endVisible) lastIndex else first,
                 offset = if (endVisible && first != lastIndex) 0 else offset,

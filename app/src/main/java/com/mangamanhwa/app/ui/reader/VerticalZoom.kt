@@ -180,3 +180,58 @@ fun Modifier.verticalZoomLayer(zoom: VerticalZoomState): Modifier =
             translationY = zoom.offsetY
             transformOrigin = TransformOrigin(0f, 0f)
         }
+
+/** Una página de la lista vertical a la vista: su posición y su alto, en píxeles de la lista. */
+internal data class SeenItem(val index: Int, val offset: Int, val size: Int)
+
+/**
+ * Lo que se ve de la lista vertical: la primera página y la altura dentro de ella (en milésimas, en pasos del
+ * 1 %), la última página visible y si se ve el final del capítulo (el borde inferior de la última página).
+ */
+internal data class SeenView(val first: Int, val offset: Int, val lastVisible: Int, val endVisible: Boolean)
+
+/**
+ * Calcula [SeenView]. Sin zoom, con toda la lista a la vista (igual que siempre). Con zoom ([scale] > 1),
+ * con lo que se ve en la vista ampliada: así no se da por visto el final del capítulo (ni se guarda una
+ * posición) que la vista ampliada no muestra, por ejemplo al estar ampliada la parte de arriba de la última
+ * página. [items] son las páginas que la lista tiene a la vista; [tolerance], los píxeles de margen para el
+ * final.
+ */
+internal fun seenView(
+    items: List<SeenItem>,
+    viewportStart: Int,
+    viewportEnd: Int,
+    firstIndex: Int,
+    firstScroll: Int,
+    lastIndex: Int,
+    lastSettled: Boolean,
+    scale: Float,
+    offsetY: Float,
+    tolerance: Int,
+): SeenView {
+    val zoomed = scale > 1.01f
+    val pages = items.filter { it.index <= lastIndex }
+    val first: Int
+    val offset: Int
+    val inView: List<SeenItem>
+    val bottom: Float
+    if (!zoomed) {
+        first = firstIndex.coerceAtMost(lastIndex)
+        val size = items.firstOrNull { it.index == first }?.size ?: 0
+        offset = if (size > 0) (firstScroll * 100 / size).coerceIn(0, 99) * 10 else 0
+        inView = pages
+        bottom = viewportEnd.toFloat()
+    } else {
+        // La vista ampliada muestra de la lista desde top hasta bottom (sin zoom: de viewportStart a viewportEnd).
+        val top = viewportStart - offsetY / scale
+        bottom = top + (viewportEnd - viewportStart) / scale
+        inView = pages.filter { it.offset < bottom && it.offset + it.size > top }
+        val at = inView.firstOrNull { it.offset <= top && it.offset + it.size > top } ?: inView.firstOrNull()
+        first = (at?.index ?: firstIndex).coerceAtMost(lastIndex)
+        offset = if (at != null && at.size > 0) (((top - at.offset) * 100 / at.size).toInt()).coerceIn(0, 99) * 10 else 0
+    }
+    val lastVisible = inView.maxOfOrNull { it.index } ?: first
+    val lastItem = inView.firstOrNull { it.index == lastIndex }
+    val endVisible = lastItem != null && lastSettled && lastItem.offset + lastItem.size <= bottom + tolerance
+    return SeenView(first, offset, lastVisible, endVisible)
+}

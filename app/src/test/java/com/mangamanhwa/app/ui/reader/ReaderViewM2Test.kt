@@ -215,4 +215,35 @@ class ReaderViewM2Test {
         assertEquals(0f, z.offsetX, 0f)
         assertEquals(0f, z.offsetY, 0f)
     }
+
+    // 9 y 16: con zoom, lo leído y el final del capítulo son lo que se ve en la vista ampliada. Ampliar la
+    // parte de arriba de la última página no da el capítulo por terminado; sin zoom, todo como antes.
+    @Test fun t09_zoomOnlyCountsWhatTheZoomedViewShows() {
+        fun seen(items: List<SeenItem>, scale: Float = 1f, offsetY: Float = 0f, firstIndex: Int = 0, firstScroll: Int = 0, lastIndex: Int = 1) =
+            seenView(items, 0, 1600, firstIndex, firstScroll, lastIndex, lastSettled = true, scale = scale, offsetY = offsetY, tolerance = 8)
+
+        // Sin zoom: las mismas cuentas que antes (primera página, altura en ella, última visible, final).
+        val two = listOf(SeenItem(0, -100, 1000), SeenItem(1, 900, 1000))
+        assertEquals(SeenView(first = 0, offset = 100, lastVisible = 1, endVisible = false), seen(two, firstScroll = 100))
+        val endInView = listOf(SeenItem(0, -500, 1000), SeenItem(1, 500, 1000))
+        assertTrue(seen(endInView, firstScroll = 500).endVisible)
+
+        // La última página (de 1000 px) cabe entera en la pantalla, pero ampliada 3× solo se ve su parte de
+        // arriba: no es el final.
+        val last = listOf(SeenItem(1, 0, 1000))
+        assertTrue(seen(last, firstIndex = 1).endVisible)
+        val top = seen(last, scale = 3f, offsetY = 0f, firstIndex = 1)
+        assertFalse(top.endVisible)
+        assertEquals(SeenView(first = 1, offset = 0, lastVisible = 1, endVisible = false), top)
+        // Bajando la vista ampliada hasta ver el borde inferior de la página, sí.
+        val bottom = seen(last, scale = 3f, offsetY = -1800f, firstIndex = 1)
+        assertTrue(bottom.endVisible)
+        assertEquals(600, bottom.offset)
+
+        // Con zoom, la última página visible es la que se ve ampliada, no la que hay más abajo en la lista.
+        val zoomedTop = seen(two, scale = 3f, offsetY = 0f, firstScroll = 100)
+        assertEquals(0, zoomedTop.lastVisible)
+        assertEquals(100, zoomedTop.offset)
+        assertFalse(zoomedTop.endVisible)
+    }
 }
