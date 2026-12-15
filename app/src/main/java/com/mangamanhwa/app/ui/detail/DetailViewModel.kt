@@ -1009,9 +1009,10 @@ class DetailViewModel(
     fun openRemoval() {
         _removal.value = RemovalUi(previousStatus = state.value.status)
         viewModelScope.launch {
-            val workId = repository.works.workIdOf(mangaId) ?: return@launch
-            val data = runCatching { remover.data(workId) }.getOrNull()
-            _removal.update { it?.copy(data = data) }
+            // Sin identidad o sin poder leer lo que hay, no se ofrece nada a medias: se cierra la ventana.
+            val workId = repository.works.workIdOf(mangaId)
+            val data = workId?.let { runCatching { remover.data(it) }.getOrNull() }
+            if (data == null) _removal.value = null else _removal.update { it?.copy(data = data) }
         }
     }
 

@@ -144,6 +144,7 @@ class MangaRepository(
     val bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
     /** M3 §14–18: valoraciones propias (locales; nunca se envían a MyAnimeList). */
     val ratings = com.mangamanhwa.app.data.ratings.RatingStore(db)
+    /** M3 §19: reseñas propias (locales y privadas; nunca se envían). */
     val reviews = com.mangamanhwa.app.data.reviews.ReviewStore(db)
 
     /** Quitar obras de Shiori, de MyAnimeList o borrar sus datos (M3 §21). */
@@ -900,7 +901,6 @@ class MangaRepository(
         return workId
     }
 
-    /** Quita la obra de la biblioteca. Su identidad, su progreso y su vínculo con MyAnimeList se conservan. */
     /**
      * Quita obras solo de la Biblioteca (M3 §21): todo lo tuyo se conserva, y si estaban en tu lista de
      * MyAnimeList, «Importar mi lista» no las vuelve a traer hasta que las añadas tú.

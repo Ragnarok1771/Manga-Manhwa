@@ -355,8 +355,8 @@ class MalSync(
     }
 
     /**
-     * M3 §21: se puede quitar [workId] de la lista de la cuenta conectada (vinculada a esa cuenta, y en su lista
-     * según la última sincronización o sin saberlo). null si no: sin cuenta, sin vínculo o de otra cuenta.
+     * M3 §21: el vínculo de [workId] si se puede quitar de la lista de la cuenta conectada (vinculada a esa cuenta;
+     * si ya no estaba en la lista, quitarla no hace daño). null si no: sin cuenta, sin vínculo o de otra cuenta.
      */
     suspend fun removableLink(workId: String): MalLinkEntity? {
         if (!client.connected) return null
