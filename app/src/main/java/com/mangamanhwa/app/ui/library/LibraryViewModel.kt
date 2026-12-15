@@ -6,10 +6,7 @@ import com.mangamanhwa.app.data.MangaRepository
 import com.mangamanhwa.app.data.ReadingStatus
 import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.kindOf
-import com.mangamanhwa.app.data.local.ChapterProgressEntity
 import com.mangamanhwa.app.data.local.HistoryEntity
-import com.mangamanhwa.app.data.local.LibraryEntity
-import com.mangamanhwa.app.ui.explore.normalizeTitle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,52 +20,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-enum class LibrarySort(val label: String) {
-    UPDATED("Actualizados recientemente"),
-    TITLE("Título A–Z"),
-    ADDED("Añadidos recientemente"),
-}
-
-enum class KindFilter(val label: String, val kind: String?) {
-    ALL("Todos los formatos", null),
-    MANGA("Manga", "Manga"),
-    MANHWA("Manhwa", "Manhwa"),
-    MANHUA("Manhua", "Manhua"),
-    OTHER("Otros", "Otros"),
-}
-
-data class LibraryItem(
-    val entry: LibraryEntity,
-    val progress: ChapterProgressEntity?,
-    /** Capítulos leídos según MyAnimeList (0 si no está vinculada). */
-    val malRead: Int = 0,
-) {
-    val status: ReadingStatus get() = ReadingStatus.from(entry.status)
-
-    /** Viene de MyAnimeList y aún no tiene dónde leerse. */
-    val withoutSource: Boolean get() = entry.sourceId == null
-
-    /** "Cap. 12 · Pág. 5/30", "Cap. 12 · Leído", "Cap. 40 · MyAnimeList" o "Sin empezar". */
-    val progressText: String
-        get() {
-            val p = progress ?: return if (malRead > 0) "Cap. $malRead · MyAnimeList" else "Sin empezar"
-            val chapter = "Cap. ${p.chapterNumber ?: "?"}"
-            return when {
-                p.completed -> "$chapter · Leído"
-                p.totalPages > 0 -> "$chapter · Pág. ${p.lastPage + 1}/${p.totalPages}"
-                else -> chapter
-            }
-        }
-}
-
 data class LibrarySection(val status: ReadingStatus, val items: List<LibraryItem>)
-
-data class LibraryFilters(
-    val query: String = "",
-    val status: ReadingStatus? = null,
-    val kind: KindFilter = KindFilter.ALL,
-    val sort: LibrarySort = LibrarySort.UPDATED,
-)
 
 data class LibraryUiState(
     val loaded: Boolean = false,
@@ -76,6 +28,8 @@ data class LibraryUiState(
     val sections: List<LibrarySection> = emptyList(),
     val totalInLibrary: Int = 0,
     val order: List<ReadingStatus> = ReadingStatus.DEFAULT_ORDER,
+    /** Cuántas obras hay de cada opción de los filtros (en toda la Biblioteca). */
+    val counts: LibraryCounts = LibraryCounts(),
 ) {
     val resultCount: Int get() = sections.sumOf { it.items.size }
 }
@@ -98,13 +52,42 @@ class LibraryViewModel(
     /** null = no se está gestionando la lista; si no, las obras marcadas. */
     val selection: StateFlow<Set<String>?> = _selection.asStateFlow()
 
+    /** Lo que se sabe de cada obra aparte de su fila (todo en bloque: ninguna consulta por tarjeta). */
+    private class Facts(
+        val readUpTo: Map<String, Double>,
+        val offline: Map<String, Int>,
+        val altTitles: Map<String, List<String>>,
+        val pub: Map<String, com.mangamanhwa.app.data.calendar.PubStatus>,
+    )
+
+    private val facts = combine(
+        repository.observeReadUpTo(),
+        repository.observeOfflineChapters(),
+        repository.observeAltTitles(),
+        repository.observePubStatuses(),
+    ) { read, offline, titles, pub -> Facts(read, offline, titles, pub) }
+
     private val items = combine(
         repository.observeLibrary(),
         repository.observeLatestProgress(),
         repository.observeMalRead(),
-    ) { library, progress, malRead ->
-        library.map { LibraryItem(it, progress[it.mangaId], malRead[it.mangaId] ?: 0) }
-    }
+        facts,
+        combine(repository.formats.manual, repository.formats.saved) { manual, saved -> manual to saved },
+    ) { library, progress, malRead, f, (manual, saved) ->
+        library.map { entry ->
+            val id = entry.mangaId
+            LibraryItem(
+                entry = entry,
+                progress = progress[id],
+                malRead = malRead[id] ?: 0,
+                format = libraryFormat(id, entry.originalLanguage, manual, saved),
+                altTitles = f.altTitles[id].orEmpty(),
+                readInShiori = f.readUpTo[id] ?: 0.0,
+                offlineChapters = f.offline[id] ?: 0,
+                pub = f.pub[id] ?: com.mangamanhwa.app.data.calendar.PubStatus.UNKNOWN,
+            )
+        }
+    }.map { it to LibraryCounts.of(it) }
 
     /** Cuadrícula de 2, 3 o 4 columnas, o lista (se recuerda y va en las copias de seguridad). */
     val layout: StateFlow<com.mangamanhwa.app.data.LibraryLayout> = settings.settings
@@ -118,29 +101,16 @@ class LibraryViewModel(
     /** Formatos guardados en la identidad de las obras (y las correcciones manuales). */
     val formats get() = repository.formats
 
-    val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings, com.mangamanhwa.app.data.Today.day) { all, f, s, day ->
-        val query = normalizeTitle(f.query)
-        val visible = all.filter { item ->
-            (f.status == null || item.status == f.status) &&
-                (f.kind.kind == null || (kindOf(item.entry.originalLanguage) ?: "Otros") == f.kind.kind) &&
-                (query.isEmpty() || normalizeTitle(item.entry.title).contains(query))
-        }
-        val comparator: Comparator<LibraryItem> = when (f.sort) {
-            // Las que tienen la etiqueta "NUEVO" hoy primero; luego lo último leído o cambiado.
-            LibrarySort.UPDATED -> compareByDescending<LibraryItem> { com.mangamanhwa.app.data.NewLabel.count(it.entry, day.date, day.zone) > 0 }
-                .thenByDescending { maxOf(it.entry.updatedAt, it.progress?.updatedAt ?: 0) }
-            LibrarySort.TITLE -> compareBy { normalizeTitle(it.entry.title) }
-            LibrarySort.ADDED -> compareByDescending { it.entry.addedAt }
-        }
-        val grouped = visible.groupBy { it.status }
+    val state: StateFlow<LibraryUiState> = combine(items, filters, settings.settings, com.mangamanhwa.app.data.Today.day) { (all, counts), f, s, day ->
+        // El orden se guarda en los ajustes (se recuerda y va en las copias); los filtros, solo mientras se usa.
+        val current = f.copy(sort = LibrarySort.from(s.librarySort), ascending = s.librarySortAscending)
         LibraryUiState(
             loaded = true,
-            filters = f,
-            sections = s.statusOrder.mapNotNull { status ->
-                grouped[status]?.sortedWith(comparator)?.let { LibrarySection(status, it) }
-            },
+            filters = current,
+            sections = organizeLibrary(all, current, s.statusOrder, day.date, day.zone),
             totalInLibrary = all.size,
             order = s.statusOrder,
+            counts = counts,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
 
@@ -164,7 +134,24 @@ class LibraryViewModel(
     fun setQuery(query: String) = filters.update { it.copy(query = query) }
     fun setStatusFilter(status: ReadingStatus?) = filters.update { it.copy(status = status) }
     fun setKind(kind: KindFilter) = filters.update { it.copy(kind = kind) }
-    fun setSort(sort: LibrarySort) = filters.update { it.copy(sort = sort) }
+    fun setGenre(genre: String, on: Boolean) = filters.update { it.copy(genres = if (on) it.genres + genre else it.genres - genre) }
+    fun setPub(pub: com.mangamanhwa.app.data.calendar.PubStatus?) = filters.update { it.copy(pub = pub) }
+    fun setPending(pending: PendingFilter) = filters.update { it.copy(pending = pending) }
+    fun setDownloads(downloads: DownloadFilter) = filters.update { it.copy(downloads = downloads) }
+
+    /** Quita todos los filtros (la búsqueda y el orden se quedan como están). */
+    fun clearFilters() = filters.update { it.cleared() }
+
+    /** Cambia de criterio con su dirección natural (se recuerda). */
+    fun setSort(sort: LibrarySort) {
+        viewModelScope.launch { settings.setLibrarySort(sort.name, sort.naturalAscending) }
+    }
+
+    /** Invierte la dirección del criterio actual (se recuerda). */
+    fun setAscending(ascending: Boolean) {
+        val sort = state.value.filters.sort
+        viewModelScope.launch { settings.setLibrarySort(sort.name, ascending) }
+    }
 
     fun setStatus(mangaId: String, status: ReadingStatus) {
         viewModelScope.launch { repository.setStatus(listOf(mangaId), status) }
@@ -258,6 +245,17 @@ class LibraryViewModel(
     private var waiting = false
 
     fun cancelUpdate() = repository.cancelLibraryUpdate()
+}
+
+/** Formato que se enseña en la biblioteca: el corregido o guardado en la obra y, si no, por su idioma original. */
+internal fun libraryFormat(
+    id: String,
+    originalLanguage: String?,
+    manual: Map<String, com.mangamanhwa.app.data.WorkFormat>,
+    saved: Map<String, Pair<com.mangamanhwa.app.data.WorkFormat, Boolean>>,
+): String? {
+    val known = com.mangamanhwa.app.data.FormatStore.resolve(id, null, manual, saved)
+    return if (known.known) known.label else kindOf(originalLanguage)
 }
 
 /** Agrupa el historial por día y, dentro de cada día, por obra (lo más reciente primero). */

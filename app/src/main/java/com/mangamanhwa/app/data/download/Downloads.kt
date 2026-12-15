@@ -95,6 +95,9 @@ internal class DownloadPaused(val state: DownloadState) : Exception(state.label)
  * Un capítulo descargado (o en cola). Guarda lo necesario para mostrar la obra y el capítulo
  * sin internet. Las páginas van en un único archivo comprimido (.cbz) dentro de la app.
  */
+/** Cuántos capítulos de una obra cumplen algo (ver [DownloadDao.observeDoneCounts]). */
+data class MangaCount(val mangaId: String, val count: Int)
+
 @Entity(tableName = "downloads", indices = [Index("mangaId")])
 data class DownloadEntity(
     @PrimaryKey val chapterId: String,
@@ -198,6 +201,10 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads")
     suspend fun all(): List<DownloadEntity>
+
+    /** M3: capítulos descargados y listos para leer sin conexión, por obra (una sola consulta para la Biblioteca). */
+    @Query("SELECT mangaId, COUNT(*) AS count FROM downloads WHERE state = 'DONE' GROUP BY mangaId")
+    fun observeDoneCounts(): Flow<List<MangaCount>>
 
     /** Pausa del usuario (M1.2): lo pendiente queda en pausa (lo descargado y lo fallido, igual). */
     @Query("UPDATE downloads SET state = 'PAUSED_USER', pagesDone = 0 WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED_NETWORK', 'PAUSED_SPACE')")

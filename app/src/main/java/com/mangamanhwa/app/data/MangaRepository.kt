@@ -795,6 +795,27 @@ class MangaRepository(
     fun observeMalRead(): Flow<Map<String, Int>> =
         db.malLinkDao().observeLinked().map { list -> list.filter { it.malChaptersRead > 0 }.associate { it.mangaId to it.malChaptersRead } }
 
+    /** M3: hasta qué capítulo se ha terminado de leer cada obra en Shiori (lo de [readUpTo], todas a la vez). */
+    fun observeReadUpTo(): Flow<Map<String, Double>> = db.progressDao().observeCompletedNumbers().map { rows ->
+        val out = HashMap<String, Double>()
+        rows.forEach { row ->
+            val n = row.chapterNumber?.toDoubleOrNull() ?: return@forEach
+            if (n > (out[row.mangaId] ?: 0.0)) out[row.mangaId] = n
+        }
+        out
+    }
+
+    /** M3: capítulos que se pueden leer sin conexión (descargados), por obra. */
+    fun observeOfflineChapters(): Flow<Map<String, Int>> =
+        db.downloadDao().observeDoneCounts().map { rows -> rows.associate { it.mangaId to it.count } }
+
+    /** M3 §8: títulos alternativos y alias de cada obra, ya normalizados (para buscar en la Biblioteca). */
+    fun observeAltTitles(): Flow<Map<String, List<String>>> =
+        db.workTitleDao().observeAll().map { rows -> rows.groupBy({ it.workId }, { it.norm }) }
+
+    /** M3 §8: estado de publicación de cada obra (sin una consulta por obra). */
+    fun observePubStatuses(): Flow<Map<String, com.mangamanhwa.app.data.calendar.PubStatus>> = tracking.observePubStatuses()
+
     fun observeLatestProgress(): Flow<Map<String, ChapterProgressEntity>> =
         db.progressDao().observeLatestPerManga().map { list ->
             list.groupBy { it.mangaId }.mapValues { (_, v) -> v.maxBy { it.updatedAt } }

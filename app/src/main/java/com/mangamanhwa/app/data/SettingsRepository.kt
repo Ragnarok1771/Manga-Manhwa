@@ -55,6 +55,10 @@ data class Settings(
     val quality: QualityFilters = QualityFilters(),
     /** Cómo se ve la biblioteca: cuadrícula de 2, 3 o 4 columnas, o lista. */
     val libraryLayout: LibraryLayout = LibraryLayout.GRID3,
+    /** M3 §9: criterio de orden de la Biblioteca (nombre de `LibrarySort`; null = el de siempre). */
+    val librarySort: String? = null,
+    /** M3 §9: dirección del orden (null = la natural del criterio). */
+    val librarySortAscending: Boolean? = null,
     /** Visualización de Descargas (independiente de la Biblioteca; por defecto, lista). */
     val downloadsLayout: LibraryLayout = LibraryLayout.LIST,
     /** Cuándo se da un capítulo por leído (sin tiempo mínimo en ningún caso). */
@@ -272,6 +276,8 @@ class SettingsRepository(private val context: Context) {
         val hideUnchecked = booleanPreferencesKey("hide_unchecked")
         val hideUnknownFormat = booleanPreferencesKey("hide_unknown_format")
         val libraryLayout = stringPreferencesKey("library_layout")
+        val librarySort = stringPreferencesKey("library_sort")
+        val librarySortAscending = booleanPreferencesKey("library_sort_ascending")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
         val completion = stringPreferencesKey("chapter_completion")
         val prefetchChapters = stringPreferencesKey("prefetch_chapters")
@@ -341,6 +347,8 @@ class SettingsRepository(private val context: Context) {
             hideUnknownFormat = this[Keys.hideUnknownFormat] ?: false,
         ),
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
+        librarySort = this[Keys.librarySort],
+        librarySortAscending = this[Keys.librarySortAscending],
         downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
         completion = CompletionMode.from(this[Keys.completion]),
         mal = MalOptions(
@@ -466,6 +474,12 @@ class SettingsRepository(private val context: Context) {
         it[Keys.hideUnknownFormat] = filters.hideUnknownFormat
     }
     suspend fun setLibraryLayout(layout: LibraryLayout) = edit { it[Keys.libraryLayout] = layout.name }
+
+    /** M3 §9: orden de la Biblioteca (se recuerda y va en las copias de seguridad, como la visualización). */
+    suspend fun setLibrarySort(sort: String, ascending: Boolean) = edit {
+        it[Keys.librarySort] = sort
+        it[Keys.librarySortAscending] = ascending
+    }
 
     suspend fun setDownloadsLayout(layout: LibraryLayout) = edit { it[Keys.downloadsLayout] = layout.name }
     suspend fun setCompletion(mode: CompletionMode) = edit { it[Keys.completion] = mode.name }

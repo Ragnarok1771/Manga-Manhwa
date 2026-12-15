@@ -82,6 +82,9 @@ data class WorkRefEntity(
     val addedAt: Long,
 )
 
+/** Ver [WorkDao.observeMalStatuses]. */
+data class MalStatusRow(val workId: String, val priority: Int, val addedAt: Long, val status: String?, val fetchedAt: Long?)
+
 @Dao
 interface WorkDao {
     @Query("SELECT * FROM works WHERE id = :id")
@@ -107,6 +110,16 @@ interface WorkDao {
 
     @Query("SELECT * FROM work_refs")
     suspend fun allRefs(): List<WorkRefEntity>
+
+    /**
+     * M3 §8: las referencias de MyAnimeList de todas las obras con el estado de publicación que dio
+     * MyAnimeList (null si aún no se ha consultado), para el estado de publicación de toda la Biblioteca.
+     */
+    @Query(
+        "SELECT r.workId AS workId, r.priority AS priority, r.addedAt AS addedAt, m.status AS status, m.fetchedAt AS fetchedAt " +
+            "FROM work_refs r LEFT JOIN mal_meta m ON r.ref = 'mal:' || m.malId WHERE r.provider = 'mal'",
+    )
+    fun observeMalStatuses(): Flow<List<MalStatusRow>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRef(ref: WorkRefEntity): Long

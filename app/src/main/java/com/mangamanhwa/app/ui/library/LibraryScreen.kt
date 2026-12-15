@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LinkOff
@@ -143,10 +144,9 @@ private fun LibraryTab(
     val updateMessage by viewModel.updateMessage.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val layout by viewModel.layout.collectAsStateWithLifecycle()
-    val savedFormats by viewModel.formats.saved.collectAsStateWithLifecycle()
-    val manualFormats by viewModel.formats.manual.collectAsStateWithLifecycle()
     val collapsed = remember { mutableStateListOf<ReadingStatus>() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showMoreFilters by remember { mutableStateOf(false) }
     val selecting = selection != null
     BackHandler(enabled = selecting) { viewModel.endSelection() }
 
@@ -178,6 +178,19 @@ private fun LibraryTab(
                             onStatus = viewModel::setStatusFilter,
                             onKind = viewModel::setKind,
                             onSort = viewModel::setSort,
+                            counts = state.counts,
+                            onAscending = viewModel::setAscending,
+                        )
+                    }
+                    item(key = "more_filters", span = { GridItemSpan(maxLineSpan) }) {
+                        MoreFiltersRow(
+                            filters = state.filters,
+                            onOpen = { showMoreFilters = true },
+                            onClear = viewModel::clearFilters,
+                            onGenre = viewModel::setGenre,
+                            onPub = viewModel::setPub,
+                            onPending = viewModel::setPending,
+                            onDownloads = viewModel::setDownloads,
                         )
                     }
                     item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
@@ -206,6 +219,8 @@ private fun LibraryTab(
                                 } else {
                                     "No hay obras con estos filtros."
                                 },
+                                actionLabel = if (state.totalInLibrary > 0 && state.filters.anyFilter) "Quitar filtros" else null,
+                                onAction = viewModel::clearFilters,
                                 icon = Icons.AutoMirrored.Outlined.LibraryBooks,
                                 modifier = Modifier.height(320.dp),
                             )
@@ -231,7 +246,7 @@ private fun LibraryTab(
                                     item = item,
                                     layout = layout,
                                     coverHeight = coverHeight,
-                                    format = libraryFormat(id, item.entry.originalLanguage, manualFormats, savedFormats),
+                                    format = item.format,
                                     order = state.order,
                                     selected = selection?.contains(id),
                                     onClick = {
@@ -276,6 +291,20 @@ private fun LibraryTab(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+    }
+
+    if (showMoreFilters) {
+        MoreFiltersSheet(
+            filters = state.filters,
+            counts = state.counts,
+            resultCount = state.resultCount,
+            onGenre = viewModel::setGenre,
+            onPub = viewModel::setPub,
+            onPending = viewModel::setPending,
+            onDownloads = viewModel::setDownloads,
+            onClear = viewModel::clearFilters,
+            onDismiss = { showMoreFilters = false },
+        )
     }
 
     if (confirmDelete) {
@@ -326,6 +355,9 @@ internal fun LibraryFilterBar(
     onStatus: (ReadingStatus?) -> Unit,
     onKind: (KindFilter) -> Unit,
     onSort: (LibrarySort) -> Unit,
+    /** Cuántas obras hay de cada opción (se ven en los menús). */
+    counts: LibraryCounts = LibraryCounts(),
+    onAscending: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -333,7 +365,10 @@ internal fun LibraryFilterBar(
                 label = filters.status?.label ?: "Todos los estados",
                 selected = filters.status != null,
                 options = listOf<ReadingStatus?>(null) + statusOrder,
-                optionLabel = { it?.label ?: "Todos los estados" },
+                optionLabel = { status ->
+                    if (status == null) "Todos los estados (${counts.byStatus.values.sum()})" else "${status.label} (${counts.byStatus[status] ?: 0})"
+                },
+                isCurrent = { it == filters.status },
                 onSelect = onStatus,
                 fillHeight = true,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("filter_status"),
@@ -342,21 +377,45 @@ internal fun LibraryFilterBar(
                 label = filters.kind.label,
                 selected = filters.kind != KindFilter.ALL,
                 options = KindFilter.entries,
-                optionLabel = { it.label },
+                optionLabel = { "${it.label} (${counts.byKind[it] ?: 0})" },
+                isCurrent = { it == filters.kind },
                 onSelect = onKind,
                 fillHeight = true,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("filter_kind"),
             )
         }
         FilterSelector(
-            label = filters.sort.label,
+            label = filters.sortText,
             selected = false,
             options = LibrarySort.entries,
             optionLabel = { it.label },
+            isCurrent = { it == filters.sort },
             onSelect = onSort,
             leadingIcon = Icons.AutoMirrored.Filled.Sort,
             centered = true,
             modifier = Modifier.fillMaxWidth().testTag("filter_sort"),
+            // Debajo de los criterios, las dos direcciones del elegido (con su texto: "Título A–Z", "Título Z–A").
+            footer = { close ->
+                androidx.compose.material3.HorizontalDivider()
+                listOf(true, false).sortedBy { it != filters.sort.naturalAscending }.forEach { ascending ->
+                    val current = ascending == filters.isAscending
+                    DropdownMenuItem(
+                        text = { Text(filters.sort.text(ascending), fontWeight = if (current) FontWeight.Bold else null) },
+                        leadingIcon = {
+                            Icon(
+                                if (ascending) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = { if (current) Icon(Icons.Filled.CheckCircle, contentDescription = "Elegido") },
+                        modifier = Modifier.testTag(if (ascending) "sort_ascending" else "sort_descending"),
+                        onClick = {
+                            close()
+                            if (!current) onAscending(ascending)
+                        },
+                    )
+                }
+            },
         )
     }
 }
@@ -370,6 +429,10 @@ private fun <T> FilterSelector(
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    /** La opción elegida (en negrita y con una marca). */
+    isCurrent: (T) -> Boolean = { false },
+    /** Lo que va debajo de las opciones en el menú (recibe cómo cerrarlo). */
+    footer: (@Composable (close: () -> Unit) -> Unit)? = null,
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     centered: Boolean = false,
     /** Ocupa todo el alto que le den (los dos de la misma fila, igual de altos). */
@@ -410,14 +473,21 @@ private fun <T> FilterSelector(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
+                val current = isCurrent(option)
                 DropdownMenuItem(
-                    text = { Text(optionLabel(option)) },
+                    text = { Text(optionLabel(option), fontWeight = if (current) FontWeight.Bold else null) },
+                    trailingIcon = if (current) {
+                        { Icon(Icons.Filled.CheckCircle, contentDescription = "Elegido") }
+                    } else {
+                        null
+                    },
                     onClick = {
                         expanded = false
                         onSelect(option)
                     },
                 )
             }
+            footer?.invoke { expanded = false }
         }
     }
 }
@@ -503,6 +573,14 @@ internal fun LibraryCard(
             ) {
                 CardPills(format, newLabelCount(entry), item.withoutSource, PillSize.forColumns(layout.columns))
             }
+            // M3 §10: abajo, lo que queda por leer y si se puede leer sin conexión.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(pills.gap),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(pills.inset),
+            ) {
+                CardFacts(item, pills)
+            }
             if (selected != null) {
                 Box(
                     Modifier
@@ -582,17 +660,6 @@ private fun FixedLinesText(
     }
 }
 
-/** Formato que se enseña en la biblioteca: el corregido o guardado en la obra y, si no, por su idioma original. */
-private fun libraryFormat(
-    id: String,
-    originalLanguage: String?,
-    manual: Map<String, com.mangamanhwa.app.data.WorkFormat>,
-    saved: Map<String, Pair<com.mangamanhwa.app.data.WorkFormat, Boolean>>,
-): String? {
-    val known = com.mangamanhwa.app.data.FormatStore.resolve(id, null, manual, saved)
-    return if (known.known) known.label else kindOf(originalLanguage)
-}
-
 /** Elegir cómo se ve la biblioteca sin ir a Ajustes. */
 @Composable
 internal fun LayoutPicker(layout: com.mangamanhwa.app.data.LibraryLayout, onChange: (com.mangamanhwa.app.data.LibraryLayout) -> Unit) {
@@ -668,12 +735,18 @@ private fun LibraryListRow(
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
+            ) {
                 format?.let { Pill(it, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
                 newBadgeText(newLabelCount(entry))?.let { Pill(it, NewBadgeColor, com.mangamanhwa.app.ui.theme.contentOn(NewBadgeColor)) }
                 if (item.withoutSource) {
                     Pill("SIN FUENTE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                 }
+                CardFacts(item, PillSize.REGULAR, list = true)
             }
             Text(item.progressText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             if (selected == null) {
@@ -877,11 +950,39 @@ private fun CardPills(format: String?, newCount: Int, withoutSource: Boolean, si
 }
 
 @Composable
-private fun IconPill(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, background: Color, content: Color) {
-    Surface(color = background, shape = RoundedCornerShape(PillSize.TINY.corner), shadowElevation = 1.dp, modifier = Modifier.testTag(PILL_TAG)) {
+private fun IconPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    background: Color,
+    content: Color,
+    size: PillSize = PillSize.TINY,
+) {
+    Surface(color = background, shape = RoundedCornerShape(size.corner), shadowElevation = 1.dp, modifier = Modifier.testTag(PILL_TAG)) {
         // Del alto de la letra de las demás etiquetas, para que crezca igual con la letra grande del sistema.
-        val side = with(androidx.compose.ui.platform.LocalDensity.current) { (MaterialTheme.typography.labelSmall.lineHeight * PillSize.TINY.scale).toDp() }
-        Icon(icon, contentDescription = description, tint = content, modifier = Modifier.padding(horizontal = PillSize.TINY.horizontal, vertical = PillSize.TINY.vertical).size(side))
+        val side = with(androidx.compose.ui.platform.LocalDensity.current) { (MaterialTheme.typography.labelSmall.lineHeight * size.scale).toDp() }
+        Icon(icon, contentDescription = description, tint = content, modifier = Modifier.padding(horizontal = size.horizontal, vertical = size.vertical).size(side))
+    }
+}
+
+/**
+ * M3 §10: capítulos por leer (solo si se sabe y hay alguno: desconocido no es 0) y si hay capítulos
+ * descargados para leer sin conexión. En la cuadrícula, la descarga es un icono; en la lista, texto.
+ */
+@Composable
+private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) {
+    val background = MaterialTheme.colorScheme.inverseSurface
+    val content = MaterialTheme.colorScheme.inverseOnSurface
+    item.pending?.takeIf { it > 0 }?.let { n ->
+        Box(Modifier.testTag(CARD_PENDING_TAG)) { Pill("$n por leer", background, content, size) }
+    }
+    val offline = item.offlineChapters
+    if (offline > 0) {
+        val text = if (offline == 1) "1 capítulo descargado" else "$offline capítulos descargados"
+        if (list) {
+            Box(Modifier.testTag(CARD_OFFLINE_TAG)) { Pill(if (offline == 1) "1 descargado" else "$offline descargados", background, content, size) }
+        } else {
+            Box(Modifier.testTag(CARD_OFFLINE_TAG)) { IconPill(Icons.Filled.DownloadDone, text, background, content, size) }
+        }
     }
 }
 
@@ -905,6 +1006,8 @@ private const val TITLE_LINES = 2
 
 /** Para las pruebas de alineación de las tarjetas. */
 internal const val CARD_ACTION_TAG = "card-action"
+internal const val CARD_PENDING_TAG = "card-pending"
+internal const val CARD_OFFLINE_TAG = "card-offline"
 internal const val CARD_STATUS_TAG = "card-status"
 
 /** Barra de la búsqueda de capítulos nuevos: cuántas obras lleva, cuántas fallaron y Cancelar. */

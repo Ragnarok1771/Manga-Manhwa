@@ -247,6 +247,9 @@ interface LibraryDao {
     suspend fun markSeenUpTo(mangaId: String, number: Double)
 }
 
+/** Un capítulo terminado: de qué obra y qué número tiene (texto, como lo da la fuente). */
+data class CompletedNumber(val mangaId: String, val chapterNumber: String?)
+
 @Dao
 interface ProgressDao {
     @Query("SELECT * FROM chapter_progress WHERE mangaId = :mangaId")
@@ -274,6 +277,10 @@ interface ProgressDao {
 
     @Query("SELECT * FROM chapter_progress WHERE mangaId = :mangaId AND completed = 1")
     suspend fun completedFor(mangaId: String): List<ChapterProgressEntity>
+
+    /** M3: el número de cada capítulo terminado, de todas las obras a la vez (no una consulta por tarjeta). */
+    @Query("SELECT mangaId, chapterNumber FROM chapter_progress WHERE completed = 1")
+    fun observeCompletedNumbers(): Flow<List<CompletedNumber>>
 
     @Query("SELECT * FROM chapter_progress")
     suspend fun getAllProgress(): List<ChapterProgressEntity>

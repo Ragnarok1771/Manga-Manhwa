@@ -42,6 +42,10 @@ interface WorkTitleDao {
     @Query("SELECT * FROM work_titles")
     suspend fun all(): List<WorkTitleEntity>
 
+    /** M3 §8: todos los títulos alternativos y alias, para buscar en la Biblioteca sin una consulta por obra. */
+    @Query("SELECT * FROM work_titles")
+    fun observeAll(): kotlinx.coroutines.flow.Flow<List<WorkTitleEntity>>
+
     @Upsert
     suspend fun upsert(title: WorkTitleEntity)
 

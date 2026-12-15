@@ -485,6 +485,39 @@ class PublicationTracker(
     }
 
     /**
+     * M3 §8: el estado de publicación de todas las obras a la vez y al día (lo mismo que [pubStatus] para cada
+     * una, sin una consulta por obra). Las que no aparecen no tienen nada guardado: [PubStatus.UNKNOWN].
+     */
+    fun observePubStatuses(): kotlinx.coroutines.flow.Flow<Map<String, PubStatus>> = kotlinx.coroutines.flow.combine(
+        dao.observeAll(),
+        db.workDao().observeMalStatuses(),
+        db.externalMetaDao().observeAll(),
+    ) { tracking, mal, catalogs -> pubStatuses(tracking, mal, catalogs) }
+
+    /**
+     * De MyAnimeList cuenta la primera referencia de la obra (como en [malMeta]); lo demás, igual que en
+     * [pubStatus].
+     */
+    internal fun pubStatuses(
+        tracking: List<WorkTrackingEntity>,
+        mal: List<com.mangamanhwa.app.data.works.MalStatusRow>,
+        catalogs: List<com.mangamanhwa.app.data.meta.ExternalMetaEntity>,
+    ): Map<String, PubStatus> {
+        val byWork = tracking.associateBy { it.workId }
+        val malByWork = mal.groupBy { it.workId }.mapValues { (_, rows) ->
+            rows.sortedWith(compareByDescending<com.mangamanhwa.app.data.works.MalStatusRow> { it.priority }.thenBy { it.addedAt }).first()
+        }
+        val claims = catalogs.groupBy { it.workId }.mapValues { (_, rows) -> rows.mapNotNull { it.claim() } }
+        return (byWork.keys + malByWork.keys + claims.keys).associateWith { workId ->
+            val t = byWork[workId]
+            val malClaim = PubStatus.fromMal(malByWork[workId]?.status)?.let { StatusClaim(Origin.MAL, it, Confidence.HIGH) }
+            PubStatusResolver.resolveAll(
+                t?.manualStatus, listOfNotNull(malClaim) + claims[workId].orEmpty(), t?.sourceStatus, Origin.from(t?.sourceOrigin),
+            ).status
+        }
+    }
+
+    /**
      * Capítulos de la obra original: de MyAnimeList; si no lo da, de otro catálogo con la identidad
      * confirmada que la dé por terminada (para saber si la traducción está completa).
      */
