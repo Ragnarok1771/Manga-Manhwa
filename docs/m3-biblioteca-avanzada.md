@@ -206,6 +206,22 @@ Dependencias entre subbloques: las valoraciones (M3-4) alimentan filtros, orden,
 M3-3), así que esos se preparan para «Sin valorar» desde el principio y se completan cuando existan. Las copias
 (M3-5) incluyen todo lo nuevo al final.
 
+### 2.1 Medición de partida de la Biblioteca (§23)
+
+Antes de tocar la Biblioteca se midió la versión v1.0.132 con bibliotecas simuladas (obras inventadas, sin red):
+cuánto tarda la lista en estar calculada, desde la base de datos hasta lo que se pinta, sin dibujarla. Mediana
+de 5 ejecuciones. Es JVM con Robolectric, no un teléfono: sirve para comparar antes y después, no para prometer
+tiempos. Prueba bajo demanda: `LibraryBenchmark` (`-Dperf=<archivo.md>`).
+
+| Obras | Abrir (ms) | Buscar (ms) | Filtrar por estado (ms) | Ordenar por título (ms) | Listas calculadas al abrir |
+|---|---|---|---|---|---|
+| 100 | 10.0 | 0.3 | 0.2 | 0.6 | 2 |
+| 500 | 17.0 | 0.6 | 0.3 | 2.6 | 2 |
+| 2000 | 25.7 | 1.6 | 0.5 | 9.4 | 2 |
+
+Buscar, filtrar y ordenar se hacen en memoria (sin consultas por tarjeta ni a internet). Ordenar por título es
+lo más costoso porque normaliza el título en cada comparación.
+
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
 
 - Con zoom en manga (derecha a izquierda) y en doble página: «Quitar zoom» aparece y vuelve a la vista normal
