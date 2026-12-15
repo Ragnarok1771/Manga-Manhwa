@@ -104,6 +104,8 @@ data class ShioriBackup(
      * ninguna valoración del móvil (falta el campo = no hay nada que restaurar, no «borrar»).
      */
     val ratings: List<com.mangamanhwa.app.data.ratings.WorkRatingEntity> = emptyList(),
+    /** Reseñas propias (M3 §19), igual: una copia sin ellas no quita ninguna reseña del móvil. */
+    val reviews: List<com.mangamanhwa.app.data.reviews.WorkReviewEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -201,6 +203,7 @@ class BackupManager(
             bookmarks = runCatching { db.bookmarkDao().all() }.getOrDefault(emptyList()),
             chapterNotes = runCatching { db.bookmarkDao().allNotes() }.getOrDefault(emptyList()),
             ratings = runCatching { db.ratingDao().all() }.getOrDefault(emptyList()),
+            reviews = runCatching { db.reviewDao().all() }.getOrDefault(emptyList()),
         )
     }
 
@@ -462,6 +465,7 @@ class BackupManager(
         var newAutoDownloads = 0
         var bookmarks = 0
         var ratings = 0
+        var reviews = 0
         var workIds: Map<String, String> = emptyMap()
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
@@ -556,6 +560,7 @@ class BackupManager(
                 .restore(backup.bookmarks, backup.chapterNotes) { ids[it] ?: it }
             // Valoraciones: igual (gana la cambiada más tarde; ninguna se borra).
             ratings = com.mangamanhwa.app.data.ratings.RatingStore(db).restore(backup.ratings) { ids[it] ?: it }
+            reviews = com.mangamanhwa.app.data.reviews.ReviewStore(db).restore(backup.reviews) { ids[it] ?: it }
         }
         // Los ajustes del lector de cada obra siguen a su obra aunque en este móvil tenga otra identidad.
         backup.settings?.let { settings.moveWorkReaderPrefs(it, workIds) }
@@ -565,7 +570,7 @@ class BackupManager(
         corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks, ratings)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks, ratings, reviews)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -741,6 +746,8 @@ data class RestoreReport(
     val bookmarks: Int = 0,
     /** Valoraciones propias añadidas o actualizadas desde la copia. */
     val ratings: Int = 0,
+    /** Reseñas propias añadidas o actualizadas desde la copia. */
+    val reviews: Int = 0,
 ) {
     fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
@@ -756,6 +763,7 @@ data class RestoreReport(
         },
         bookmarks.takeIf { it > 0 }?.let { if (it == 1) "1 marcador o nota recuperado" else "$it marcadores y notas recuperados" },
         ratings.takeIf { it > 0 }?.let { if (it == 1) "1 valoración tuya recuperada" else "$it valoraciones tuyas recuperadas" },
+        reviews.takeIf { it > 0 }?.let { if (it == 1) "1 reseña tuya recuperada" else "$it reseñas tuyas recuperadas" },
     )
 }
 

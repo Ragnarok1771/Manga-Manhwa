@@ -156,7 +156,7 @@ class IdentityTest {
     }
 
     private fun openRoom(name: String) = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24, AppDatabase.MIGRATION_24_25)
         .allowMainThreadQueries()
         .build()
 
@@ -184,7 +184,7 @@ class IdentityTest {
         try {
             val works = WorkStore(db)
             // Bloque 3 (v10, solo añade): tablas nuevas vacías y la clasificación +18 desconocida.
-            assertEquals(24, db.openHelper.readableDatabase.version)
+            assertEquals(25, db.openHelper.readableDatabase.version)
             // M1 (v17, solo añade): la descarga que había se conserva como manual; ninguna obra automática.
             assertEquals(1, db.downloadDao().all().size)
             assertTrue(db.downloadDao().all().none { it.auto })

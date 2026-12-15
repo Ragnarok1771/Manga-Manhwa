@@ -100,6 +100,15 @@ interface BookmarkDao {
 
     @Query("DELETE FROM chapter_notes WHERE chapterId = :chapterId")
     suspend fun deleteNote(chapterId: String): Int
+
+    @Query("SELECT * FROM chapter_notes WHERE workId = :workId")
+    suspend fun notesForWork(workId: String): List<ChapterNoteEntity>
+
+    @Query("DELETE FROM bookmarks WHERE workId = :workId")
+    suspend fun deleteForWork(workId: String): Int
+
+    @Query("DELETE FROM chapter_notes WHERE workId = :workId")
+    suspend fun deleteNotesForWork(workId: String): Int
 }
 
 /**

@@ -109,7 +109,7 @@ Automáticas en la carpeta que elijas y restauración que junta datos sin borrar
 <td valign="top">
 
 **🎓 Tutoriales completos**<br>
-127 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
+131 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
 
 </td>
 <td valign="top">

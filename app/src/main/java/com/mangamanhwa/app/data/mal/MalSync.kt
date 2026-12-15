@@ -347,6 +347,41 @@ class MalSync(
         db.workTitleDao().delete(workId, norm)
     }
 
+    /** Aviso de las obras que no se volvieron a traer porque las quitaste de Shiori (M3 §21). */
+    private fun keptOutNote(count: Int): String = when (count) {
+        0 -> ""
+        1 -> " 1 obra que quitaste de Shiori no se volvió a añadir (sigue en tu lista de MyAnimeList)."
+        else -> " $count obras que quitaste de Shiori no se volvieron a añadir (siguen en tu lista de MyAnimeList)."
+    }
+
+    /**
+     * M3 §21: se puede quitar [workId] de la lista de la cuenta conectada (vinculada a esa cuenta, y en su lista
+     * según la última sincronización o sin saberlo). null si no: sin cuenta, sin vínculo o de otra cuenta.
+     */
+    suspend fun removableLink(workId: String): MalLinkEntity? {
+        if (!client.connected) return null
+        val link = dao.get(workId)?.takeIf { it.malId > 0 } ?: return null
+        return link.takeIf { isOwned(it) }
+    }
+
+    /**
+     * M3 §21: quita la obra [workId] de tu lista de MyAnimeList (solo cuando lo pides, con confirmación). Nada
+     * cambia en Shiori. Si MyAnimeList no lo confirma (sin conexión, sesión caducada, error), devuelve el error y
+     * no se marca nada como quitado; se puede reintentar sin riesgo. Al quitarla, la sincronización ya no la
+     * vuelve a añadir sola.
+     */
+    suspend fun removeFromList(workId: String): Result<Unit> = lock.withLock {
+        val link = removableLink(workId) ?: return@withLock Result.failure(java.io.IOException("Esta obra no está vinculada a tu cuenta de MyAnimeList."))
+        runCatching { client.removeFromList(link.malId) }.fold(
+            onSuccess = {
+                dao.upsert(link.copy(syncedStatus = null, dirty = false, offList = true))
+                runCatching { refreshQueue() }
+                Result.success(Unit)
+            },
+            onFailure = { e -> if (e is CancellationException) throw e else Result.failure(e) },
+        )
+    }
+
     /** "Sincronizar ahora": sigue aunque se salga de la pantalla. */
     fun syncNow() {
         if (_state.value.running) return
@@ -457,11 +492,15 @@ class MalSync(
             // Obras de MyAnimeList que ya están en la biblioteca con seguimiento de otra cuenta.
             val foreignMalIds = allLinks.values.filter { it.malId > 0 && it.mangaId in inLibrary && it.account != account }
                 .mapTo(HashSet()) { it.malId }
+            // Obras de MyAnimeList que quitaste de Shiori a propósito (M3 §21): no se vuelven a traer.
+            val keptOutMalIds = allLinks.values.filter { it.keptOut && it.malId > 0 && it.mangaId !in inLibrary }
+                .mapTo(HashSet()) { it.malId }
             val links = allLinks.values.filter { it.malId > 0 && it.mangaId in inLibrary && it.account == account }
             val linked = links.associateBy { it.malId }
             val byTitle = library.filter { e -> e.sourceId != null && e.mangaId !in linkedIds }
                 .associateByTo(HashMap()) { normalizeTitle(it.title) }
             var foreign = 0
+            var keptOut = 0
             val novels = mutableListOf<String>()
             var added = 0
             val now = System.currentTimeMillis()
@@ -477,6 +516,10 @@ class MalSync(
                 }
                 if (entry.id in foreignMalIds) {
                     foreign++
+                    continue
+                }
+                if (entry.id in keptOutMalIds) {
+                    keptOut++
                     continue
                 }
                 // Ya en la biblioteca con el mismo título pero sin vincular: se vincula y se deja como está.
@@ -508,6 +551,11 @@ class MalSync(
                     foreign++
                     continue
                 }
+                // La quitaste de Shiori a propósito (M3 §21): no se vuelve a traer; sigue en tu lista de MyAnimeList.
+                if (known != null && known !in inLibrary && allLinks[known]?.keptOut == true) {
+                    keptOut++
+                    continue
+                }
                 val workId = if (known == null || known !in inLibrary) {
                     added++
                     repository.setStatus(placeholder, entry.status!!, notify = false)
@@ -524,7 +572,7 @@ class MalSync(
             val found = findSourcesFor(list, account)
             val withoutSource = db.libraryDao().getAll().filter { it.sourceId == null }.map { it.title }
             result = ImportResult(added = added, sourced = found, withoutSource = withoutSource, novels = novels)
-            message = result.message() + foreignNote(foreign)
+            message = result.message() + foreignNote(foreign) + keptOutNote(keptOut)
             result
         } catch (e: Exception) {
             if (e !is CancellationException) message = "No se pudo importar: ${e.message}"
@@ -1107,6 +1155,8 @@ class MalSync(
         // Sin estado sincronizado no se sabe si está en la lista: se trata como nueva.
         val onList = link.syncedStatus != null
         if (!onList && !options.autoAdd && !add) return
+        // La quitaste tú de la lista desde Shiori: no se vuelve a añadir sola (M3 §21).
+        if (!onList && link.offList && !add) return
         val localRead = localChaptersRead(mangaId)
         val read = maxOf(localRead, link.malChaptersRead)
         val status = ReadingStatus.from(entry.status)
@@ -1129,9 +1179,13 @@ class MalSync(
      * si solo cambió un lado, manda ese; si cambiaron los dos, el cambio más reciente. Los capítulos
      * leídos se quedan con el mayor de los dos. Devuelve true si cambió algo en algún lado.
      */
-    private suspend fun syncOne(entry: LibraryEntity, link: MalLinkEntity, remote: MalEntry?, options: MalOptions = MalOptions()): Boolean {
-        // No está en la lista de MyAnimeList: solo se añade si se pidió (nunca se borra nada allí).
-        if (remote == null && !options.autoAdd) {
+    private suspend fun syncOne(entry: LibraryEntity, stored: MalLinkEntity, remote: MalEntry?, options: MalOptions = MalOptions()): Boolean {
+        // Volvió a tu lista (la añadiste en MyAnimeList): se olvida que la habías quitado desde Shiori (y lo que
+        // se guarde después parte de ahí, para no volver a escribir la marca vieja).
+        val link = if (remote != null && stored.offList) stored.copy(offList = false).also { dao.upsert(it) } else stored
+        // No está en la lista de MyAnimeList: solo se añade si se pidió (nunca se borra nada allí), y nunca si la
+        // quitaste tú de la lista desde Shiori (M3 §21).
+        if (remote == null && (!options.autoAdd || link.offList)) {
             if (link.syncedStatus != null || link.dirty) dao.upsert(link.copy(syncedStatus = null, dirty = false))
             return false
         }

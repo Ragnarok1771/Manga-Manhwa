@@ -121,7 +121,7 @@ data class MalOptions(
     val chapters: Boolean = true,
     /** Enviar y recibir el estado de lectura (Leyendo, Completado…). */
     val statuses: Boolean = true,
-    /** Traer tu valoración de MyAnimeList para verla en la ficha (Shiori no tiene nota propia: no envía ninguna). */
+    /** Traer tu nota de MyAnimeList para verla en la ficha (aparte de tu valoración de Shiori, que nunca se envía). */
     val scores: Boolean = true,
     /** Añadir a tu lista de MyAnimeList las obras vinculadas que aún no están en ella. */
     val autoAdd: Boolean = true,

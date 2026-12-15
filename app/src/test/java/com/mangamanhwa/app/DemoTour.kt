@@ -14,6 +14,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -157,6 +158,12 @@ class DemoTour {
             repo.ratings.setAdvanced(workIds.getValue(0), scores, com.mangamanhwa.app.data.ratings.RatingWeights.DEFAULT)
             repo.ratings.setQuick(workIds.getValue(1), 7.5)
             workIds[3]?.let { repo.ratings.setQuick(it, 9.0) }
+            // Una reseña (M3 §19) en la primera.
+            repo.reviews.save(
+                workIds.getValue(0), "Un segundo arco a la altura",
+                "Empieza despacio, pero el segundo arco lo compensa: los personajes secundarios ganan peso y el dibujo mejora capítulo a capítulo.",
+                spoiler = false,
+            )
         }
         // Capítulos nuevos de hoy (etiqueta «NUEVO») en dos obras.
         val dao = container.database.libraryDao()
@@ -229,6 +236,24 @@ class DemoTour {
         shot("ficha-valoracion-rapida", rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_SHEET_TAG))
         rule.onNodeWithTag(com.mangamanhwa.app.ui.ratings.RATING_CLOSE_TAG).performClick()
         settle(1000)
+        // Tu reseña (M3 §19): la hoja para escribirla o cambiarla.
+        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasTestTag(com.mangamanhwa.app.ui.reviews.REVIEW_ROW_TAG))
+        settle(600)
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.reviews.REVIEW_ROW_TAG).performClick()
+        settle(1000)
+        shot("ficha-resena", rule.onNodeWithTag(com.mangamanhwa.app.ui.reviews.REVIEW_SHEET_TAG))
+        rule.onNodeWithTag(com.mangamanhwa.app.ui.reviews.REVIEW_CLOSE_TAG).performClick()
+        settle(1000)
+        // Quitar la obra (M3 §21): la ventana con lo que se quita y lo que se conserva (sin confirmar).
+        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasTestTag("status-button"))
+        settle(600)
+        rule.onNodeWithTag("status-button").performClick()
+        settle(1000)
+        rule.onNodeWithTag("status-remove").performClick()
+        settle(1200)
+        shot("quitar-obra", rule.onNode(isDialog()))
+        rule.onNodeWithText("Cancelar").performClick()
+        settle(800)
         rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Publicación"))
         settle(600)
         rule.onNodeWithText("Publicación").performClick()

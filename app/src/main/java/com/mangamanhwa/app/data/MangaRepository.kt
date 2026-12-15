@@ -144,6 +144,10 @@ class MangaRepository(
     val bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
     /** M3 §14–18: valoraciones propias (locales; nunca se envían a MyAnimeList). */
     val ratings = com.mangamanhwa.app.data.ratings.RatingStore(db)
+    val reviews = com.mangamanhwa.app.data.reviews.ReviewStore(db)
+
+    /** Quitar obras de Shiori, de MyAnimeList o borrar sus datos (M3 §21). */
+    fun removal(mal: com.mangamanhwa.app.data.mal.MalSync?) = com.mangamanhwa.app.data.works.WorkRemoval(db, downloads, mal)
 
     /** Formato de cada obra que no depende de la fuente (correcciones manuales y el guardado en su identidad). */
     val formats = FormatStore(db, works)
@@ -887,6 +891,8 @@ class MangaRepository(
         if (readable && entry.sourceId == manga.id) works.attach(workId, manga.id)
         if (fromActive) works.updateInfo(workId, manga.title, manga.coverUrl, manga.originalLanguage)
         db.libraryDao().upsert(entry)
+        // Vuelve a la Biblioteca porque tú la añades: «Importar mi lista» ya no tiene por qué dejarla fuera.
+        if (existing == null) runCatching { db.malLinkDao().setKeptOut(workId, false) }
         if (notify) onLibraryChanged?.invoke(listOf(workId))
         // Recién añadida: se calcula su calendario sin marcar nada como "nuevo".
         if (existing == null) runCatching { checkUpdates(listOf(workId), via = null) }
@@ -895,12 +901,17 @@ class MangaRepository(
     }
 
     /** Quita la obra de la biblioteca. Su identidad, su progreso y su vínculo con MyAnimeList se conservan. */
+    /**
+     * Quita obras solo de la Biblioteca (M3 §21): todo lo tuyo se conserva, y si estaban en tu lista de
+     * MyAnimeList, «Importar mi lista» no las vuelve a traer hasta que las añadas tú.
+     */
     suspend fun removeFromLibrary(id: String) {
-        works.workIdOf(id)?.let { db.libraryDao().delete(it) }
+        works.workIdOf(id)?.let { removal(null).removeFromShiori(it) }
     }
 
     suspend fun removeFromLibrary(ids: Collection<String>) {
-        ids.mapNotNull { works.workIdOf(it) }.chunked(500).forEach { db.libraryDao().deleteAll(it) }
+        val remover = removal(null)
+        ids.mapNotNull { works.workIdOf(it) }.distinct().forEach { remover.removeFromShiori(it) }
     }
 
     suspend fun setStatus(ids: Collection<String>, status: ReadingStatus) {

@@ -321,7 +321,14 @@ private fun LibraryTab(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(if (count == 1) "¿Quitar 1 obra?" else "¿Quitar $count obras?") },
-            text = { Text("Se quitarán de la biblioteca. Tu progreso de lectura y el historial se conservan.") },
+            text = {
+                Text(
+                    "Se quitarán solo de tu Biblioteca de Shiori. Todo lo tuyo se conserva: progreso, historial, " +
+                        "valoraciones, reseñas, marcadores, notas y descargas. En MyAnimeList no cambia nada, e " +
+                        "«Importar mi lista» no las volverá a traer. Para quitar una obra de MyAnimeList o borrar sus " +
+                        "datos, hazlo desde su ficha.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false

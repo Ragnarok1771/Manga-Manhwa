@@ -141,6 +141,9 @@ interface HistoryDao {
     @Query("DELETE FROM history WHERE mangaId = :mangaId")
     suspend fun deleteForManga(mangaId: String)
 
+    @Query("SELECT COUNT(*) FROM history WHERE mangaId = :mangaId")
+    suspend fun countForManga(mangaId: String): Int
+
     @Query("DELETE FROM history")
     suspend fun clear()
 
@@ -155,6 +158,12 @@ interface StatsDao {
 
     @Query("SELECT * FROM chapter_reads")
     suspend fun getAllReads(): List<ChapterReadEntity>
+
+    @Query("SELECT COUNT(*) FROM chapter_reads WHERE mangaId = :mangaId")
+    suspend fun countReadsFor(mangaId: String): Int
+
+    @Query("DELETE FROM chapter_reads WHERE mangaId = :mangaId")
+    suspend fun deleteReadsFor(mangaId: String): Int
 
     @Query("SELECT * FROM reading_time")
     suspend fun getAllReadingTime(): List<ReadingTimeEntity>
@@ -275,6 +284,12 @@ interface ProgressDao {
     @Query("DELETE FROM chapter_progress WHERE chapterId IN (:chapterIds)")
     suspend fun deleteAll(chapterIds: List<String>)
 
+    @Query("SELECT * FROM chapter_progress WHERE mangaId = :mangaId")
+    suspend fun forManga(mangaId: String): List<ChapterProgressEntity>
+
+    @Query("DELETE FROM chapter_progress WHERE mangaId = :mangaId")
+    suspend fun deleteForManga(mangaId: String): Int
+
     @Query("SELECT * FROM chapter_progress WHERE mangaId = :mangaId AND completed = 1")
     suspend fun completedFor(mangaId: String): List<ChapterProgressEntity>
 
@@ -326,8 +341,9 @@ interface ProgressDao {
         com.mangamanhwa.app.data.bookmarks.BookmarkEntity::class,
         com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity::class,
         com.mangamanhwa.app.data.ratings.WorkRatingEntity::class,
+        com.mangamanhwa.app.data.reviews.WorkReviewEntity::class,
     ],
-    version = 24,
+    version = 25,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -353,6 +369,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dateSourceDao(): com.mangamanhwa.app.data.calendar.DateSourceDao
     abstract fun bookmarkDao(): com.mangamanhwa.app.data.bookmarks.BookmarkDao
     abstract fun ratingDao(): com.mangamanhwa.app.data.ratings.RatingDao
+    abstract fun reviewDao(): com.mangamanhwa.app.data.reviews.ReviewDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -362,8 +379,36 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
                 MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
                 MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
-                MIGRATION_22_23, MIGRATION_23_24,
+                MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
             )
+        }
+
+        /**
+         * v25 (solo añade; M3 §19 y §21): la tabla de reseñas y dos marcas en los vínculos con MyAnimeList, las dos
+         * a 0 para todo lo que ya había (nada cambia de comportamiento):
+         * - `keptOut`: la quitaste de Shiori a propósito y sigue en tu lista de MyAnimeList; «Importar mi lista» no
+         *   la vuelve a traer (hasta que la añadas tú).
+         * - `offList`: la quitaste de tu lista de MyAnimeList desde Shiori; la sincronización no la vuelve a
+         *   añadir allí sola (hasta que la añadas tú, aquí o en MyAnimeList).
+         */
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `work_reviews` (`workId` TEXT NOT NULL, `title` TEXT, `text` TEXT NOT NULL, " +
+                        "`spoiler` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`workId`))",
+                )
+                addColumnIfMissing(db, "mal_links", "keptOut", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "mal_links", "offList", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** Añade una columna solo si no está (repetir la migración no falla ni cambia nada). */
+        private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, definition: String) {
+            val present = db.query("PRAGMA table_info(`$table`)").use { c ->
+                val name = c.getColumnIndex("name")
+                generateSequence { if (c.moveToNext()) c.getString(name) else null }.any { it == column }
+            }
+            if (!present) db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
         }
 
         /**

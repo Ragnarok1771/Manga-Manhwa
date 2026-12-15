@@ -162,6 +162,16 @@ data class MalLinkEntity(
      * (varias con el mismo título, o de otro tipo). No se envía nada hasta que el usuario la confirme.
      */
     @androidx.room.ColumnInfo(defaultValue = "0") val proposedMalId: Int = 0,
+    /**
+     * M3 §21: la quitaste de Shiori a propósito («Quitar de Shiori») y sigue en tu lista de MyAnimeList:
+     * «Importar mi lista» no la vuelve a traer. Se olvida al volver a añadirla a la Biblioteca.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val keptOut: Boolean = false,
+    /**
+     * M3 §21: la quitaste de tu lista de MyAnimeList desde Shiori: la sincronización no la vuelve a añadir allí
+     * sola (aunque esté activado añadir automáticamente). Se olvida si vuelve a estar en tu lista.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val offList: Boolean = false,
 )
 
 @Dao
@@ -210,6 +220,9 @@ interface MalLinkDao {
 
     @Query("DELETE FROM mal_links WHERE mangaId = :mangaId")
     suspend fun delete(mangaId: String)
+
+    @Query("UPDATE mal_links SET keptOut = :kept WHERE mangaId = :mangaId")
+    suspend fun setKeptOut(mangaId: String, kept: Boolean)
 }
 
 /** Estados de Shiori <-> estados de MyAnimeList. */
@@ -465,6 +478,21 @@ class MalClient(
         }
     }
 
+    /**
+     * M3 §21: quita la obra [malId] de tu lista de MyAnimeList. Solo se llama cuando lo pides tú, con
+     * confirmación. Si ya no estaba en la lista (MyAnimeList responde 404), cuenta como quitada. Cualquier otro
+     * fallo (sin conexión, sesión caducada, error del servidor) lanza su error: nunca se da por hecho.
+     */
+    suspend fun removeFromList(malId: Int) {
+        require(malId > 0)
+        send(allowMissing = true) { token ->
+            Request.Builder().url("$API/manga/$malId/my_list_status")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+        }
+    }
+
     private fun MalListItem.toEntry() = MalEntry(
         id = node.id,
         title = node.title,
@@ -490,19 +518,20 @@ class MalClient(
     }
 
     /** Hace la petición con la llave de acceso; si caducó, la renueva una vez y lo intenta de nuevo. */
-    private suspend fun send(build: (String) -> Request): String = withContext(Dispatchers.IO) {
+    private suspend fun send(allowMissing: Boolean = false, build: (String) -> Request): String = withContext(Dispatchers.IO) {
         val token = validToken()
         client.newCall(build(token)).execute().use { response ->
-            if (response.code != 401) return@withContext readOrThrow(response)
+            if (response.code != 401) return@withContext readOrThrow(response, allowMissing)
         }
         val fresh = refresh(force = true)
-        client.newCall(build(fresh)).execute().use { readOrThrow(it) }
+        client.newCall(build(fresh)).execute().use { readOrThrow(it, allowMissing) }
     }
 
-    private fun readOrThrow(response: okhttp3.Response): String {
+    private fun readOrThrow(response: okhttp3.Response, allowMissing: Boolean = false): String {
         val body = response.body.string()
         return when {
             response.isSuccessful -> body
+            allowMissing && response.code == 404 -> body
             response.code == 401 -> {
                 logout()
                 throw IOException("La sesión de MyAnimeList caducó. Vuelve a conectar la cuenta en Ajustes.")

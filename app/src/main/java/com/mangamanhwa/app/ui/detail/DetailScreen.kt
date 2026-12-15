@@ -107,6 +107,28 @@ fun DetailScreen(
     val rating by viewModel.rating.collectAsStateWithLifecycle()
     val ratingWeights by viewModel.ratingWeights.collectAsStateWithLifecycle()
     var ratingOpen by remember { mutableStateOf(false) }
+    val review by viewModel.review.collectAsStateWithLifecycle()
+    var reviewOpen by remember { mutableStateOf(false) }
+    if (reviewOpen) {
+        com.mangamanhwa.app.ui.reviews.ReviewSheet(
+            review = review,
+            onSave = viewModel::saveReview,
+            onDelete = viewModel::deleteReview,
+            onDismiss = { reviewOpen = false },
+        )
+    }
+    val removal by viewModel.removal.collectAsStateWithLifecycle()
+    removal?.let { r ->
+        com.mangamanhwa.app.ui.works.RemoveWorkDialog(
+            data = r.data,
+            running = r.running,
+            result = r.result,
+            onConfirm = viewModel::confirmRemoval,
+            onRetryMal = viewModel::retryMalRemoval,
+            onUndo = viewModel::undoShioriRemoval,
+            onDismiss = viewModel::closeRemoval,
+        )
+    }
     if (ratingOpen) {
         com.mangamanhwa.app.ui.ratings.RatingSheet(
             rating = rating,
@@ -328,6 +350,9 @@ fun DetailScreen(
                         malScore = state.malLink?.takeIf { state.showMalScore && it.malId > 0 }?.malScore,
                         onClick = { ratingOpen = true },
                     )
+                }
+                item(key = "resena") {
+                    com.mangamanhwa.app.ui.reviews.ReviewRow(review = review, onClick = { reviewOpen = true })
                 }
                 if (state.malConnected && state.status != null) {
                     item {
@@ -580,11 +605,11 @@ fun DetailScreen(
                 HorizontalDivider()
                 TextButton(
                     onClick = {
-                        viewModel.removeFromLibrary()
+                        viewModel.openRemoval()
                         showStatusSheet = false
                     },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                ) { Text("Quitar de la biblioteca", color = MaterialTheme.colorScheme.error) }
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).testTag("status-remove"),
+                ) { Text("Quitar…", color = MaterialTheme.colorScheme.error) }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -651,7 +676,7 @@ private fun Actions(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
-        FilledTonalButton(onClick = onStatusClick) {
+        FilledTonalButton(onClick = onStatusClick, modifier = Modifier.testTag("status-button")) {
             Icon(
                 if (status != null) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
                 contentDescription = null,

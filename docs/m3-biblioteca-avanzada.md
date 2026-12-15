@@ -298,6 +298,35 @@ cuatro temas nuevos (Valoración rápida, Valoración avanzada, Pesos, Shiori y 
 nueva de «Cuadrículas, listas y tarjetas», «Búsqueda y filtros», «Ordenamiento» y «Resumen» (127 temas). Capturas
 nuevas `ficha-valoracion`, `ficha-valoracion-rapida` y `valoracion-pesos`; `ficha`, `biblioteca` y `resumen` rehechas.
 
+## 2.5 Reseñas, quitar obras, conservación y copias (M3-5, §19–§22)
+
+Base de datos v25: la migración 24 → 25 solo **añade** la tabla `work_reviews` (una reseña por obra, con su identidad
+de Shiori) y dos marcas en `mal_links`, las dos a 0 para todo lo que ya había (`keptOut`: la quitaste de Shiori a
+propósito; `offList`: la quitaste de tu lista de MyAnimeList desde Shiori). Si las columnas ya existen, no se vuelven a
+añadir (repetirla no falla). No cambia ni borra nada.
+
+| Punto | Qué se hizo | Decisión y motivo |
+|---|---|---|
+| §19 Reseñas | Título opcional, texto, «Contiene spoilers», fechas de creación y de última edición; ver, editar y borrar (con confirmación) desde la ficha | Guardar sin cambios no toca la fecha de edición; sin texto no hay reseña (para quitarla, «Borrar») |
+| §19 Spoilers | Con la marca, la ficha muestra el título y oculta el texto hasta «Mostrar» (solo en esa visita) | Ocultar por defecto evita leer algo sin querer |
+| §19 Privada | Solo en el móvil y en las copias; nunca se envía a MyAnimeList ni a ningún sitio | Ninguna operación de reseñas toca `mal_links` (prueba) |
+| §20 Marcadores y notas | Sin cambios; se conservan al quitar una obra y solo se borran con «Borrar todos mis datos» | — |
+| §21 Quitar | «Quitar…» en la ficha: solo de Shiori, solo de MyAnimeList (si la cuenta está conectada y la obra en tu lista) o de los dos; antes de confirmar se lista lo que se conserva | Quitar de la Biblioteca no borra datos personales: valoraciones, reseña, marcadores, notas, progreso, historial y descargas se quedan |
+| §21 Borrar datos | Casilla aparte, sin marcar, con la lista de lo que se borrará y segunda confirmación; solo esa obra | Eliminar datos personales exige consentimiento explícito; se conservan identidad, referencias y vínculo con MyAnimeList por si vuelve |
+| §21 MyAnimeList | `DELETE` de la entrada de tu lista; un 404 cuenta como ya quitada (reintentar es seguro). Si falla (sin conexión, sesión caducada, error del servidor), el resultado lo dice con el motivo y no se marca nada | Primero lo local (no depende de la red) y después MyAnimeList: «Hecho solo en parte» con «Reintentar MyAnimeList» y «Volver a añadir a Shiori» |
+| §21 Reimportaciones | «Importar mi lista» no vuelve a traer una obra quitada de Shiori a propósito (y lo dice); la sincronización no vuelve a añadir a tu lista una obra quitada de ella desde Shiori | Las marcas se olvidan solas cuando la añades tú (en Shiori o en MyAnimeList). «Gestionar lista» también marca las que quita |
+| §22 Copias | Las reseñas van en la copia (campo nuevo `reviews`, mismo formato) y las marcas con los vínculos; al restaurar gana la más reciente; copias anteriores siguen restaurando sin quitar nada | Reseñas sin texto se ignoran |
+
+Corrección encontrada al probar: al volver una obra a tu lista de MyAnimeList, la marca `offList` se borraba y la misma
+sincronización la volvía a escribir con el valor anterior; ahora se guarda el vínculo ya corregido.
+
+Pruebas: `ReviewsRemovalM3Test` (10: §24.22–30 en lo que toca a reseñas y a quitar obras, con MyAnimeList simulado,
+fallos de red y del servidor) y `ReviewRemovalUiM3Test` (11, interfaz con capturas). Tutoriales: cuatro temas nuevos
+(Reseñas, Spoilers en reseñas, Quitar de Shiori, de MyAnimeList o de los dos, Borrar todos tus datos de una obra) y
+revisión nueva de «Añadir y quitar obras», «Importar la Biblioteca», «Sincronización», «Restaurar» y «Qué incluye y
+qué no» (131 temas). Capturas nuevas `ficha-resena`, `resena-spoiler`, `quitar-obra`, `quitar-parcial` y
+`quitar-borrar`; `ficha` rehecha.
+
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
 
 - Con zoom en manga (derecha a izquierda) y en doble página: «Quitar zoom» aparece y vuelve a la vista normal
@@ -314,3 +343,11 @@ nuevas `ficha-valoracion`, `ficha-valoracion-rapida` y `valoracion-pesos`; `fich
   Resumen; con MyAnimeList conectado, la nota de allí sigue igual en MyAnimeList.
 - Pesos: con unos que no suman 100, «Guardar» no se activa; una valoración avanzada ya guardada no cambia al cambiar
   los pesos generales.
+- Reseñas: escribir una con «Contiene spoilers» la oculta en la ficha hasta «Mostrar»; editarla cambia solo la fecha
+  de edición; borrarla no cambia la valoración.
+- Quitar solo de Shiori una obra de tu lista de MyAnimeList: sigue en MyAnimeList, e «Importar mi lista» no la vuelve
+  a traer (lo dice el mensaje); al añadirla otra vez vuelve con su progreso, valoración y reseña.
+- Quitar solo de MyAnimeList: desaparece de tu lista en la web de MyAnimeList y en Shiori sigue igual; sincronizar no
+  la vuelve a añadir.
+- Con el modo avión, quitar de MyAnimeList dice que no se pudo y ofrece reintentar; al volver la conexión,
+  «Reintentar MyAnimeList» la quita.

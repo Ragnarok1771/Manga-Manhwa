@@ -974,6 +974,86 @@ class DetailViewModel(
         viewModelScope.launch { repository.bookmarks.delete(id) }
     }
 
+    // ---- Tu reseña (M3 §19): privada y local ----
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val review: StateFlow<com.mangamanhwa.app.data.reviews.WorkReviewEntity?> =
+        repository.works.observeWorkId(mangaId)
+            .flatMapLatest { workId -> workId?.let { repository.reviews.observe(it) } ?: flowOf(null) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun saveReview(title: String?, text: String, spoiler: Boolean) =
+        withRatingWork { repository.reviews.save(it, title, text, spoiler) }
+
+    fun deleteReview() {
+        viewModelScope.launch { repository.works.workIdOf(mangaId)?.let { repository.reviews.delete(it) } }
+    }
+
+    // ---- Quitar la obra (M3 §21): de Shiori, de MyAnimeList, de los dos, o borrar todos tus datos ----
+
+    /** La ventana de quitar: lo que hay de la obra, si se está haciendo y cómo salió. */
+    data class RemovalUi(
+        val data: com.mangamanhwa.app.data.works.WorkData? = null,
+        val running: Boolean = false,
+        val result: com.mangamanhwa.app.data.works.RemovalResult? = null,
+        /** El estado que tenía, para volver a añadirla si se pide. */
+        val previousStatus: ReadingStatus? = null,
+    )
+
+    private val _removal = MutableStateFlow<RemovalUi?>(null)
+    val removal: StateFlow<RemovalUi?> = _removal
+
+    private val remover by lazy { repository.removal(mal) }
+
+    /** Abre la ventana de quitar con lo que Shiori tiene de la obra (sin consultar internet). */
+    fun openRemoval() {
+        _removal.value = RemovalUi(previousStatus = state.value.status)
+        viewModelScope.launch {
+            val workId = repository.works.workIdOf(mangaId) ?: return@launch
+            val data = runCatching { remover.data(workId) }.getOrNull()
+            _removal.update { it?.copy(data = data) }
+        }
+    }
+
+    fun closeRemoval() {
+        _removal.value = null
+    }
+
+    /** Hace lo elegido y deja el resultado a la vista (lo hecho, lo que falló y por qué). */
+    fun confirmRemoval(shiori: Boolean, fromMal: Boolean, erase: Boolean) {
+        val workId = _removal.value?.data?.workId ?: return
+        if (!shiori && !fromMal) return
+        _removal.update { it?.copy(running = true) }
+        viewModelScope.launch {
+            val result = remover.remove(workId, shiori = shiori, fromMal = fromMal, erase = erase && shiori)
+            _removal.update { it?.copy(running = false, result = result) }
+        }
+    }
+
+    /** Vuelve a intentar quitarla de MyAnimeList (lo de Shiori ya está hecho y no se repite). */
+    fun retryMalRemoval() {
+        val current = _removal.value ?: return
+        val workId = current.data?.workId ?: return
+        _removal.update { it?.copy(running = true) }
+        viewModelScope.launch {
+            val outcome = remover.removeFromMal(workId)
+            _removal.update {
+                it?.copy(
+                    running = false,
+                    result = (it.result ?: com.mangamanhwa.app.data.works.RemovalResult(malRequested = true))
+                        .copy(malDone = outcome.isSuccess, malError = outcome.exceptionOrNull()?.let { e -> e.message ?: "Error desconocido" }),
+                )
+            }
+        }
+    }
+
+    /** Deshace «Quitar de Shiori» (si no se borraron los datos): vuelve a la Biblioteca con su estado. */
+    fun undoShioriRemoval() {
+        val status = _removal.value?.previousStatus ?: ReadingStatus.READING
+        setStatus(status)
+        _removal.value = null
+    }
+
     // ---- Tu valoración en Shiori (M3 §14–18): solo local; nunca toca MyAnimeList ni otras obras ----
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

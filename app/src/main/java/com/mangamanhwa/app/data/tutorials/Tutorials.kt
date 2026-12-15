@@ -270,13 +270,18 @@ object Tutorials {
         }
     }
 
-    private fun library() = category("biblioteca", "Biblioteca", "Tus obras, estados, historial y valoraciones", TutorialIcon.LIBRARY) {
-        topic("anadir", "Añadir y quitar obras", "Guardar una obra con su estado") {
+    private fun library() = category("biblioteca", "Biblioteca", "Tus obras, estados, historial, valoraciones y reseñas", TutorialIcon.LIBRARY) {
+        topic(
+            "anadir", "Añadir y quitar obras", "Guardar una obra con su estado",
+            revision = 2,
+            changes = "Quitar ahora se hace con «Quitar…»: eliges de dónde (Shiori, MyAnimeList o los dos) y ves qué se conserva.",
+        ) {
             steps(
                 "Abre la ficha de una obra y pulsa «Guardar en la biblioteca».",
                 "Elige su estado.",
-                "Para quitarla: «Quitar de la biblioteca» en la ficha, o «Gestionar lista» en la Biblioteca para varias.",
+                "Para quitarla: en la ficha, pulsa el botón de su estado y «Quitar…»; eliges de dónde quitarla y ves qué se conserva. Para varias a la vez, «Gestionar lista» en la Biblioteca (solo de Shiori).",
             )
+            p("Quitar una obra de la Biblioteca no borra nada tuyo: progreso, historial, valoración, reseña, marcadores, notas y descargas se quedan, y vuelven si la añades otra vez.")
             p("Al leer un capítulo, la obra entra sola en «Leyendo» (si estaba en Plan para leer, Pausado o Abandonado, se mueve; Completado se respeta).")
             image("biblioteca", "Biblioteca en cuadrícula (obras de ejemplo).")
         }
@@ -413,7 +418,40 @@ object Tutorials {
                 "Tu valoración en MyAnimeList: si tienes cuenta conectada y la obra vinculada, la ficha la muestra aparte («Tu nota en MyAnimeList: 7/10»). Shiori nunca la cambia ni la copia a la de Shiori.",
                 "La puntuación de la comunidad de MyAnimeList no se usa como tu valoración.",
             )
-            p("Si cambias la fuente de la obra o la vinculas a otra ficha, tu valoración se queda: es de la obra, no de la fuente.")
+            p("Si cambias la fuente de la obra o la vinculas a otra ficha, tu valoración se queda: es de la obra, no de la fuente. Tampoco se pierde al quitar la obra de la Biblioteca o de tu lista de MyAnimeList.")
+        }
+        topic("resenas", "Reseñas", "Escribir, cambiar y borrar tu reseña") {
+            steps(
+                "En la ficha, pulsa «Sin reseña · Escribir una reseña» (debajo de tu valoración).",
+                "Escribe el texto; el título es opcional. Marca «Contiene spoilers» si cuenta algo de la trama.",
+                "Pulsa «Guardar». En la ficha verás el título, el texto y las fechas: «Escrita el…» y, si la cambias después, «editada el…».",
+                "Para cambiarla, pulsa la reseña, edita y guarda. «Borrar» la quita (pide confirmación) y no toca nada más de la obra.",
+            )
+            p("Es privada: solo está en el móvil y en tus copias de seguridad, sin cuenta ni conexión, y no se envía a MyAnimeList ni a ningún sitio. Hay una por obra, de la obra y no de la fuente, y no hace falta haberla terminado.")
+            image("ficha-resena", "Escribir una reseña (obra y texto de ejemplo).")
+        }
+        topic("resenas-spoilers", "Spoilers en reseñas", "Ocultar lo que cuenta la trama") {
+            p("Si marcas «Contiene spoilers», la ficha muestra el título y «Contiene spoilers: el texto está oculto». El texto solo aparece al pulsar «Mostrar», y se vuelve a ocultar al salir de la ficha.")
+            p("Puedes marcarlo o desmarcarlo cuando quieras desde el editor de la reseña.")
+            image("resena-spoiler", "Reseña con spoilers oculta (ejemplo).")
+        }
+        topic("quitar-obra", "Quitar de Shiori, de MyAnimeList o de los dos", "Qué se quita y qué se conserva") {
+            steps(
+                "En la ficha, pulsa el botón de su estado y «Quitar…».",
+                "Elige: «Solo de Shiori», «Solo de MyAnimeList» o «De los dos». Las opciones de MyAnimeList solo salen con la cuenta conectada y la obra en tu lista.",
+                "Antes de confirmar, la ventana dice qué se quita y qué se conserva. Pulsa «Quitar».",
+            )
+            p("Solo de Shiori: sale de tu Biblioteca y se conserva todo lo tuyo. En MyAnimeList no cambia nada, y «Importar mi lista» no la vuelve a traer: la añades tú cuando quieras.")
+            p("Solo de MyAnimeList: se borra su entrada de tu lista de allí (estado, capítulos leídos y tu nota de MyAnimeList). En Shiori no cambia nada, y la sincronización no la vuelve a añadir a tu lista.")
+            p("MyAnimeList necesita conexión. Si falla, Shiori no lo da por hecho: dice qué se hizo y qué no («Hecho solo en parte»), con «Reintentar MyAnimeList» y «Volver a añadir a Shiori».")
+            image("quitar-obra", "Quitar una obra: lo que se conserva (obra de ejemplo).")
+            image("quitar-parcial", "MyAnimeList falló: qué se hizo y cómo reintentarlo (ejemplo).")
+        }
+        topic("borrar-datos", "Borrar todos tus datos de una obra", "Solo si lo pides, con doble confirmación") {
+            p("Quitar una obra no borra tus datos. Para borrarlos de verdad, al quitarla de Shiori marca «Borrar también todos mis datos de esta obra». Sale la lista de lo que se borrará: progreso, historial, capítulos leídos de tus estadísticas, valoración, reseña, marcadores, notas, descargas y su descarga automática.")
+            p("Pulsa «Continuar» y confirma otra vez con «Borrar todo». Solo afecta a esa obra. Se conservan su identidad y su vínculo con MyAnimeList (sin enviar nada) por si vuelves a ella.")
+            warn("No se puede deshacer, salvo restaurando una copia de seguridad anterior.")
+            image("quitar-borrar", "Borrar todos los datos de una obra: la lista antes de confirmar (ejemplo).")
         }
         topic("progreso", "Progreso", "Capítulos leídos y por dónde vas") {
             p("Shiori guarda el capítulo, la página y la posición dentro de la página. En la ficha, cada capítulo muestra si está leído o por qué página vas.")
@@ -751,15 +789,25 @@ object Tutorials {
             p("La sesión se guarda cifrada en el móvil y nunca entra en las copias de seguridad.")
             go(SETTINGS_MAL)
         }
-        topic("importar", "Importar la Biblioteca", "Traer tu lista entera") {
-            p("«Importar mi lista» trae toda tu lista (estado, valoración y capítulos leídos) y busca dónde leer cada obra en MangaDex y tus extensiones, comprobando que sea la misma obra. Las que no se encuentran quedan como «Sin fuente», sin perder nada.")
+        topic(
+            "importar", "Importar la Biblioteca", "Traer tu lista entera",
+            revision = 2,
+            changes = "Las obras que quitaste de Shiori a propósito ya no se vuelven a traer.",
+        ) {
+            p("«Importar mi lista» trae toda tu lista (estado, nota de MyAnimeList y capítulos leídos) y busca dónde leer cada obra en MangaDex y tus extensiones, comprobando que sea la misma obra. Las que no se encuentran quedan como «Sin fuente», sin perder nada.")
+            p("Las obras que quitaste de Shiori a propósito no se vuelven a traer aunque sigan en tu lista de MyAnimeList; el resultado dice cuántas. Si quieres recuperar una, añádela tú desde su ficha.")
         }
         topic("vincular", "Vincular obras", "Unir una obra con su ficha de MyAnimeList") {
             p("Las obras se vinculan solas cuando hay pruebas (MangaDex o título exacto). Si no, en la ficha puedes vincular a mano por Título, por Número o por Enlace. Nada se vincula por parecido; una coincidencia dudosa se propone y no se envía nada hasta confirmarla.")
         }
-        topic("sincronizar", "Sincronización", "Qué se envía y cuándo") {
+        topic(
+            "sincronizar", "Sincronización", "Qué se envía y cuándo",
+            revision = 2,
+            changes = "Una obra que quitas de tu lista de MyAnimeList desde Shiori no se vuelve a añadir sola.",
+        ) {
             p("Lo que cambias en Shiori (estado y capítulos leídos) se envía a los pocos segundos. Cada pocas horas se sincroniza en los dos sentidos: gana el lado que cambió y los capítulos leídos solo avanzan.")
-            p("En Ajustes › MyAnimeList eliges qué se envía (capítulos, estados, valoraciones), si se añaden obras nuevas a tu lista y si se traen cambios. «Revisar vínculos» muestra, sin cambiar nada, el estado de tus vínculos.")
+            p("En Ajustes › MyAnimeList eliges qué se envía (capítulos y estados), si se trae tu nota de MyAnimeList para verla en la ficha, si se añaden obras nuevas a tu lista y si se traen cambios. Tu valoración y tu reseña de Shiori nunca se envían. «Revisar vínculos» muestra, sin cambiar nada, el estado de tus vínculos.")
+            p("Si quitas una obra de tu lista de MyAnimeList desde Shiori, la sincronización no la vuelve a añadir, aunque siga en tu Biblioteca. Vuelve si la añades tú en MyAnimeList o la vinculas otra vez desde la ficha.")
         }
         topic("offline", "Lectura sin conexión", "Lo pendiente se envía después") {
             p("Si lees sin conexión, el progreso se guarda en el móvil primero. Con «enviar lo pendiente al volver la conexión», se envía cuando vuelva internet, aunque la app esté cerrada.")
@@ -860,12 +908,18 @@ object Tutorials {
         topic("protegidas", "Copias protegidas", "Las previas a una actualización") {
             p("Antes de actualizar la base de datos, Shiori guarda una copia protegida. No se borra sola y no se restaura encima de tus datos: se usa con «Recuperar datos».")
         }
-        topic("restaurar", "Restaurar", "Volver a una copia") {
+        topic(
+            "restaurar", "Restaurar", "Volver a una copia",
+            revision = 2,
+            changes = "Las copias traen también tus reseñas; se explica qué se conserva al restaurar.",
+        ) {
             steps(
                 "Ajustes › Copias de seguridad.",
                 "Elige la copia y pulsa «Restaurar».",
                 "Al terminar verás, por tipo, cuántos registros había, cuántos eran nuevos, cuántos se actualizaron y cuántos ya estaban al día.",
             )
+            p("Restaurar no borra nada del móvil: añade lo que falta y actualiza lo que en la copia es más reciente. Tus valoraciones y reseñas vuelven con sus fechas; si cambiaste una en el móvil después de hacer la copia, se queda la del móvil. Las copias de versiones anteriores (sin reseñas ni valoraciones) se restauran igual y no quitan las que tengas.")
+            p("Si restauras una copia hecha antes de quitar una obra, la obra vuelve a la Biblioteca con lo que tenía en la copia.")
             p("Si una copia asocia una misma fuente a obras distintas, no se unen: se mantienen separadas y se informa. Las obras con descarga automática esperan tu confirmación en Descargas antes de descargar nada.")
         }
         topic("recuperar", "Recuperar datos", "Juntar lo que falta sin borrar") {
@@ -884,8 +938,12 @@ object Tutorials {
             )
             p("Las extensiones se vuelven a descargar de sus repositorios y se comprueba su firma.")
         }
-        topic("contenido", "Qué incluye y qué no", "Lo que va en una copia") {
-            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión), ajustes (también los del lector, generales y de cada obra), tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, marcadores y notas, tus valoraciones (con los pesos de cada una y los generales) y el progreso de estos tutoriales.")
+        topic(
+            "contenido", "Qué incluye y qué no", "Lo que va en una copia",
+            revision = 2,
+            changes = "Las copias incluyen tus reseñas y qué obras quitaste de Shiori o de MyAnimeList.",
+        ) {
+            p("Incluye: biblioteca, progreso, historial, estadísticas, vínculos de MyAnimeList (sin la sesión, y con qué obras quitaste de Shiori o de tu lista de allí), ajustes (también los del lector, generales y de cada obra), tus correcciones, repositorios, extensiones elegidas e idiomas, descargas automáticas y su modalidad, marcadores y notas, tus valoraciones (con los pesos de cada una y los generales), tus reseñas (con spoilers y fechas) y el progreso de estos tutoriales.")
             p("No incluye: la sesión de MyAnimeList ni ninguna contraseña, los archivos de las extensiones ni los capítulos descargados.")
         }
     }
