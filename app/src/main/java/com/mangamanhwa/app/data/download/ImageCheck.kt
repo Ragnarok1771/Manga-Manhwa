@@ -6,9 +6,15 @@ package com.mangamanhwa.app.data.download
  * (con unas dimensiones válidas) y que el archivo no esté cortado. No se decodifica la imagen (sería
  * lento y gastaría memoria): solo se leen unos pocos bytes del principio y del final.
  *
- * Formatos admitidos: los que el lector de Shiori muestra en Android (JPEG, PNG, GIF, WebP, BMP y, en
- * los Android que los abren, HEIF y AVIF). Una página web, un JSON de error, un archivo vacío, cortado o
- * de un formato que Android no abre no se acepta.
+ * Formatos admitidos: los que el lector de Shiori muestra en Android: JPEG, PNG, GIF, WebP y BMP en
+ * todos; HEIF desde Android 9 y AVIF desde Android 12, que son las versiones que traen su decodificador
+ * (M3 §4: antes se aceptaban en cualquier versión; en un Android anterior el capítulo se habría guardado
+ * sin poder verse). Una página web, un JSON de error, un archivo vacío, cortado o de un formato que este
+ * Android no abre no se acepta.
+ *
+ * Es una comprobación estructural: descarta lo que seguro no es una imagen entera, pero no garantiza que
+ * la imagen se decodifique sin errores (unos datos dañados en mitad del archivo solo se ven al dibujarla).
+ * Decodificar cada página para comprobarlo costaría tiempo y memoria en cada descarga.
  */
 object ImageCheck {
     enum class Format(val extension: String) {
@@ -26,7 +32,32 @@ object ImageCheck {
     const val TRUNCATED = "La imagen llegó cortada (incompleta)."
     const val CORRUPT = "La imagen está dañada (su cabecera no se puede leer)."
 
-    fun check(bytes: ByteArray): Result {
+    /** Primera versión de Android (API) que decodifica cada formato (las demás, todas las que admite Shiori). */
+    fun minSdk(format: Format): Int = when (format) {
+        Format.HEIF -> 28 // Android 9: ImageDecoder y BitmapFactory leen HEIF.
+        Format.AVIF -> 31 // Android 12: decodificador AVIF del sistema.
+        else -> 0
+    }
+
+    /** «La imagen está en formato AVIF, que este Android no puede mostrar (hace falta Android 12 o posterior).» */
+    fun unsupported(format: Format): String {
+        val name = if (format == Format.HEIF) "HEIF" else format.name
+        val android = when (minSdk(format)) {
+            28 -> "Android 9"
+            31 -> "Android 12"
+            else -> "un Android más reciente"
+        }
+        return "La imagen está en formato $name, que este Android no puede mostrar (hace falta $android o posterior)."
+    }
+
+    /** [sdk]: la versión de Android en la que se va a mostrar (la de este móvil). */
+    fun check(bytes: ByteArray, sdk: Int = android.os.Build.VERSION.SDK_INT): Result {
+        val result = structure(bytes)
+        if (result is Result.Valid && sdk < minSdk(result.format)) return Result.Invalid(unsupported(result.format))
+        return result
+    }
+
+    private fun structure(bytes: ByteArray): Result {
         if (bytes.isEmpty()) return Result.Invalid(EMPTY)
         if (looksLikeText(bytes)) return Result.Invalid(TEXT)
         return when (formatOf(bytes)) {
@@ -41,7 +72,7 @@ object ImageCheck {
         }
     }
 
-    fun isValid(bytes: ByteArray) = check(bytes) is Result.Valid
+    fun isValid(bytes: ByteArray, sdk: Int = android.os.Build.VERSION.SDK_INT) = check(bytes, sdk) is Result.Valid
 
     /** El formato por su firma (los primeros bytes), o null si no es uno admitido. */
     fun formatOf(b: ByteArray): Format? = when {

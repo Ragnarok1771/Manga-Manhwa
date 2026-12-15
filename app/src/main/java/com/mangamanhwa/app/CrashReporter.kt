@@ -37,10 +37,20 @@ object CrashReporter {
         fun record(pkg: String, error: Throwable, sync: Boolean)
     }
 
+    /**
+     * Instala el registro de cierres. Si ya estaba instalado (en el móvil no pasa: se llama una vez por
+     * proceso; en las pruebas, cada app nueva lo vuelve a llamar), sustituye al anterior en vez de envolverlo:
+     * envuelto, un mismo cierre se anotaba una vez por cada instalación (M3 §4) y podía activar solo el modo
+     * seguro.
+     */
     fun install(context: Context) {
-        val app = context.applicationContext
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        val current = Thread.getDefaultUncaughtExceptionHandler()
+        val previous = if (current is Handler) current.previous else current
+        Thread.setDefaultUncaughtExceptionHandler(Handler(context.applicationContext, previous))
+    }
+
+    private class Handler(private val app: Context, val previous: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(thread: Thread, error: Throwable) {
             val hooks = extensions
             val owner = runCatching { hooks?.ownerOf(error) }.getOrNull()
             val contained = owner != null && thread !== Looper.getMainLooper().thread && containable(error)

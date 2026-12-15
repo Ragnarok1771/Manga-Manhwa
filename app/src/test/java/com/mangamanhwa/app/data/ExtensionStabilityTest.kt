@@ -454,10 +454,19 @@ class ExtensionStabilityTest {
     }
 
     @Test fun oldOrLateCrashesDoNotStartSafeMode() {
+        com.mangamanhwa.app.CrashReporter.clear(context)
         SafeMode.crashed(600_000, null); clock += SafeMode.WINDOW_MS + 1
         SafeMode.crashed(600_000, null); clock += 1_000
         SafeMode.crashed(600_000, null); clock += 1_000
-        assertFalse(SafeMode.evaluateAtStart())
+        // M3 §4: falló una vez en la suite completa de M2 sin dejar traza. Si vuelve a fallar, el informe dice
+        // qué cierres había anotados y, si un hilo lanzó una excepción no capturada mientras tanto, cuál.
+        val recorded = context.getSharedPreferences("modo_seguro", android.content.Context.MODE_PRIVATE).getString("cierres", null)
+        val active = SafeMode.evaluateAtStart()
+        assertFalse(
+            "Modo seguro activado. Cierres anotados: $recorded (reloj de la prueba: $clock). Motivo: ${SafeMode.reason}. " +
+                "Último cierre registrado: ${com.mangamanhwa.app.CrashReporter.pending(context)}",
+            active,
+        )
     }
 
     @Test fun safeModeAllowsSingleExtensionsAndExits() {

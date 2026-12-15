@@ -160,11 +160,24 @@ object DownloadErrors {
      * «Ya no se reintentará sola (se hicieron los 5 reintentos).» o null si nunca se reintenta sola (manual).
      */
     fun retryText(row: DownloadEntity, now: Long = System.currentTimeMillis()): String? {
+        if (isLegacyFailure(row)) return if (row.auto) LEGACY_AUTO else null
         val kind = row.failureKind ?: return null
         val planned = retryDelays(kind).size
         row.nextRetryAt?.let { return "Se volverá a intentar sola ${whenText(it, now)} (reintento ${row.retries + 1} de $planned)." }
         return if (row.auto && row.retries > 0) "Ya no se reintentará sola (se hicieron los ${row.retries} reintentos)." else null
     }
+
+    /**
+     * Falló con una versión anterior a M2 (sin motivo ni fecha del intento guardados): no tiene reintentos
+     * automáticos programados, y no se le programan solos al actualizar (M3 §4: no se reactivan de golpe
+     * todos los errores antiguos). Un reintento manual la pasa al sistema de M2.
+     */
+    fun isLegacyFailure(row: DownloadEntity): Boolean =
+        row.downloadState == DownloadState.FAILED && row.errorKind == null && row.lastAttemptAt == null
+
+    /** Qué pasa con una descarga automática que falló antes de M2. */
+    const val LEGACY_AUTO = "Falló con una versión anterior de Shiori, que no reintentaba sola: no tiene reintentos automáticos " +
+        "programados. Reinténtala una vez; si vuelve a fallar y la obra sigue con la descarga automática, se reintentará sola."
 
     const val MINUTE = 60_000L
     const val HOUR = 60 * MINUTE
