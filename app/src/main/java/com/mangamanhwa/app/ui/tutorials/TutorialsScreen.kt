@@ -74,6 +74,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -94,6 +96,7 @@ import com.mangamanhwa.app.data.SettingsRepository
 import com.mangamanhwa.app.data.tutorials.TutorialBlock
 import com.mangamanhwa.app.data.tutorials.TutorialCategory
 import com.mangamanhwa.app.data.tutorials.TutorialIcon
+import com.mangamanhwa.app.data.tutorials.TutorialProgress
 import com.mangamanhwa.app.data.tutorials.TutorialTarget
 import com.mangamanhwa.app.data.tutorials.TutorialTopic
 import com.mangamanhwa.app.data.tutorials.Tutorials
@@ -131,6 +134,9 @@ fun TutorialsScreen(
     topic: String? = null,
 ) {
     val done by settings.tutorialsDone.collectAsStateWithLifecycle(emptySet())
+    val seen by settings.tutorialsSeen.collectAsStateWithLifecycle(emptyMap())
+    // Temas completados que se rehicieron después (regla de mantenimiento): siguen completados, pero se señalan.
+    val updated = remember(done, seen) { TutorialProgress.updated(Tutorials.topics, done, seen) }
     val scope = rememberCoroutineScope()
     var categoryId by rememberSaveable { mutableStateOf(category ?: topic?.let { Tutorials.topic(it)?.categoryId }) }
     var topicId by rememberSaveable { mutableStateOf(topic) }
@@ -153,25 +159,37 @@ fun TutorialsScreen(
     }
     BackHandler(enabled = currentTopic != null || currentCategory != null) { back() }
 
+    // Abrir un tema actualizado es volver a consultarlo: deja de señalarse (y sigue completado). El aviso de
+    // qué cambió se mantiene mientras se lee (se mira lo guardado, no lo que la pantalla tenga ya cargado).
+    var openedUpdated by remember(currentTopic?.id) { mutableStateOf(false) }
+    LaunchedEffect(currentTopic?.id, currentTopic?.revision) {
+        val topicNow = currentTopic ?: return@LaunchedEffect
+        openedUpdated = TutorialProgress.isUpdated(topicNow, settings.tutorialsDone.first(), settings.tutorialsSeen.first())
+        settings.markTutorialSeen(topicNow.id, topicNow.revision)
+    }
+
     Surface(Modifier.fillMaxSize().testTag("tutorials"), color = MaterialTheme.colorScheme.background) {
         when {
             currentTopic != null -> TopicView(
                 topic = currentTopic,
                 category = Tutorials.category(currentTopic.categoryId)!!,
                 done = currentTopic.id in done,
+                updated = openedUpdated,
                 onBack = back,
-                onToggleDone = { value -> scope.launch { settings.setTutorialDone(currentTopic.id, value) } },
+                onToggleDone = { value -> scope.launch { settings.setTutorialDone(currentTopic.id, value, currentTopic.revision) } },
                 onOpen = { topicId = it.id },
                 onAction = onAction,
             )
             currentCategory != null -> CategoryView(
                 category = currentCategory,
                 done = done,
+                updated = updated,
                 onBack = back,
                 onOpen = { topicId = it.id; fromSearch = false },
             )
             else -> CenterView(
                 done = done,
+                updated = updated,
                 query = query,
                 onQuery = { query = it },
                 onBack = back,
@@ -212,6 +230,7 @@ private fun IconBadge(icon: ImageVector, size: Int = 44) {
 @Composable
 private fun CenterView(
     done: Set<String>,
+    updated: Set<String>,
     query: String,
     onQuery: (String) -> Unit,
     onBack: () -> Unit,
@@ -298,11 +317,26 @@ private fun CenterView(
                 )
             }
             items(hits, key = { it.topic.id }, span = { GridItemSpan(maxLineSpan) }) { hit ->
-                TopicRow(hit.topic, done = hit.topic.id in done, subtitle = "${hit.category.title} · ${hit.topic.summary}", onClick = { onTopic(hit.topic) })
+                TopicRow(hit.topic, done = hit.topic.id in done, updated = hit.topic.id in updated, subtitle = "${hit.category.title} · ${hit.topic.summary}", onClick = { onTopic(hit.topic) })
             }
         } else {
+            if (updated.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "updated_header") {
+                    Column(Modifier.testTag("tutorials_updated")) {
+                        Text("Actualizados desde que los completaste", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Shiori cambió y estos temas se rehicieron. Siguen contando como completados.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(Tutorials.topics.filter { it.id in updated }, key = { "u_" + it.id }, span = { GridItemSpan(maxLineSpan) }) { t ->
+                    TopicRow(t, done = true, updated = true, subtitle = "${Tutorials.category(t.categoryId)?.title.orEmpty()} · ${t.changes ?: t.summary}", onClick = { onTopic(t) })
+                }
+            }
             items(Tutorials.categories, key = { it.id }) { c ->
-                CategoryCard(c, c.topics.count { it.id in done }, onClick = { onCategory(c) })
+                CategoryCard(c, c.topics.count { it.id in done }, c.topics.count { it.id in updated }, onClick = { onCategory(c) })
             }
         }
     }
@@ -318,7 +352,7 @@ private fun CenterView(
 }
 
 @Composable
-private fun CategoryCard(category: TutorialCategory, completed: Int, onClick: () -> Unit) {
+private fun CategoryCard(category: TutorialCategory, completed: Int, updated: Int, onClick: () -> Unit) {
     val total = category.topics.size
     Card(
         onClick = onClick,
@@ -342,12 +376,19 @@ private fun CategoryCard(category: TutorialCategory, completed: Int, onClick: ()
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            if (updated > 0) {
+                Text(
+                    if (updated == 1) "1 actualizado" else "$updated actualizados",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun TopicRow(topic: TutorialTopic, done: Boolean, subtitle: String, number: Int? = null, onClick: () -> Unit) {
+private fun TopicRow(topic: TutorialTopic, done: Boolean, subtitle: String, updated: Boolean = false, number: Int? = null, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -369,17 +410,35 @@ private fun TopicRow(topic: TutorialTopic, done: Boolean, subtitle: String, numb
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(topic.title, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(topic.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
+                if (updated) UpdatedBadge(Modifier.padding(start = 6.dp))
+            }
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
     }
 }
 
+/** Señal de un tema rehecho después de completarlo. */
+@Composable
+private fun UpdatedBadge(modifier: Modifier = Modifier) {
+    Text(
+        "Actualizado",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.tertiaryContainer)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag("tutorial_updated_badge"),
+    )
+}
+
 // ---- Categoría ----
 
 @Composable
-private fun CategoryView(category: TutorialCategory, done: Set<String>, onBack: () -> Unit, onOpen: (TutorialTopic) -> Unit) {
+private fun CategoryView(category: TutorialCategory, done: Set<String>, updated: Set<String>, onBack: () -> Unit, onOpen: (TutorialTopic) -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -401,7 +460,7 @@ private fun CategoryView(category: TutorialCategory, done: Set<String>, onBack: 
             }
         }
         itemsIndexed(category.topics, key = { _, t -> t.id }) { i, t ->
-            TopicRow(t, done = t.id in done, subtitle = t.summary, number = i + 1, onClick = { onOpen(t) })
+            TopicRow(t, done = t.id in done, updated = t.id in updated, subtitle = t.summary, number = i + 1, onClick = { onOpen(t) })
         }
     }
 }
@@ -413,6 +472,7 @@ private fun TopicView(
     topic: TutorialTopic,
     category: TutorialCategory,
     done: Boolean,
+    updated: Boolean,
     onBack: () -> Unit,
     onToggleDone: (Boolean) -> Unit,
     onOpen: (TutorialTopic) -> Unit,
@@ -439,6 +499,17 @@ private fun TopicView(
             }
             Text(topic.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             Text(topic.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (updated && topic.changes != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("tutorial_changes"),
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Actualizado desde que lo completaste", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Text(topic.changes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
+                }
+            }
         }
         items(topic.blocks.size, key = { "b$it" }) { i -> Block(topic.blocks[i], onAction) }
         item(key = "footer") {

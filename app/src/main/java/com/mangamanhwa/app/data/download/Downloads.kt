@@ -838,23 +838,16 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     }
 
     /**
-     * Guarda aparte las imágenes ya bajadas de un intento que no terminó (M2 §3), leyéndolas del archivo a
-     * medias, y lo borra: nunca queda como descarga. Si algo falla aquí, simplemente no se guardan.
+     * Guarda aparte las imágenes ya bajadas de un intento que no terminó (M2 §3), copiándolas del archivo a
+     * medias una a una (M3 §4: sin cargar todas en memoria), y lo borra: nunca queda como descarga. Si algo
+     * falla aquí, lo que no llegó a copiarse simplemente no se guarda.
      */
     private fun keepPartial(row: DownloadEntity, urls: List<String>, partial: File) {
         try {
             if (!partial.exists() || row.chapterId in cancelled) return
-            val pages = HashMap<String, ByteArray>()
-            runCatching {
-                ZipFile(partial).use { zip ->
-                    zip.entries().asSequence().forEach { entry ->
-                        val index = entry.name.substringBefore('.').toIntOrNull()?.minus(1) ?: return@forEach
-                        val url = urls.getOrNull(index) ?: return@forEach
-                        pages[url] = zip.getInputStream(entry).use { it.readBytes() }
-                    }
-                }
+            partialPages.saveFromZip(row.chapterId, partial) { name ->
+                name.substringBefore('.').toIntOrNull()?.minus(1)?.let(urls::getOrNull)
             }
-            partialPages.save(row.chapterId, pages)
         } finally {
             partial.delete()
         }

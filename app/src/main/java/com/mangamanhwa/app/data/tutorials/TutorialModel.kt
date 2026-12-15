@@ -60,6 +60,14 @@ data class TutorialTopic(
     val title: String,
     val summary: String,
     val blocks: List<TutorialBlock>,
+    /**
+     * Revisión del tema (regla permanente de mantenimiento de tutoriales): empieza en 1 y solo se sube cuando
+     * el tema se rehace a fondo (rediseño de su pantalla, pasos que cambian de verdad). Los retoques menores
+     * no la cambian, para no marcar como «Actualizado» lo que el usuario ya sabe.
+     */
+    val revision: Int = 1,
+    /** Qué cambió en la última revisión (se muestra a quien ya lo había completado). */
+    val changes: String? = null,
 ) {
     val images: List<TutorialBlock.Image> get() = blocks.filterIsInstance<TutorialBlock.Image>()
     val actions: List<TutorialTarget> get() = blocks.filterIsInstance<TutorialBlock.Action>().map { it.target }
@@ -72,6 +80,30 @@ data class TutorialCategory(
     val icon: TutorialIcon,
     val topics: List<TutorialTopic>,
 )
+
+/**
+ * Progreso del centro de tutoriales con revisiones: [done] son los temas completados y [seen] la revisión
+ * que el usuario vio de cada uno (si falta, la 1: el progreso de antes de que existieran las revisiones).
+ * Un tema completado que luego se rehízo sigue contando como completado (no se pierde el progreso), pero
+ * queda «Actualizado» hasta que se vuelve a abrir.
+ */
+object TutorialProgress {
+    fun isUpdated(topic: TutorialTopic, done: Set<String>, seen: Map<String, Int>): Boolean =
+        topic.id in done && (seen[topic.id] ?: 1) < topic.revision
+
+    fun updated(topics: List<TutorialTopic>, done: Set<String>, seen: Map<String, Int>): Set<String> =
+        topics.filter { isUpdated(it, done, seen) }.mapTo(LinkedHashSet()) { it.id }
+
+    /** «id@2,otro@3» ⇄ mapa (solo se guardan las revisiones mayores que 1). */
+    fun decode(text: String?): Map<String, Int> = text.orEmpty().split(',').mapNotNull { part ->
+        val id = part.substringBeforeLast('@', "").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val rev = part.substringAfterLast('@').toIntOrNull()?.takeIf { it > 1 } ?: return@mapNotNull null
+        id to rev
+    }.toMap()
+
+    fun encode(seen: Map<String, Int>): String? =
+        seen.filterValues { it > 1 }.toSortedMap().entries.joinToString(",") { "${it.key}@${it.value}" }.takeIf { it.isNotEmpty() }
+}
 
 /** Un resultado de la búsqueda local. */
 data class TutorialHit(val topic: TutorialTopic, val category: TutorialCategory, val inTitle: Boolean)
@@ -102,8 +134,9 @@ object TutorialSearch {
 internal class CategoryBuilder(private val categoryId: String) {
     val topics = mutableListOf<TutorialTopic>()
 
-    fun topic(id: String, title: String, summary: String, body: TopicBuilder.() -> Unit) {
-        topics += TutorialTopic("$categoryId/$id", categoryId, title, summary, TopicBuilder().apply(body).blocks)
+    fun topic(id: String, title: String, summary: String, revision: Int = 1, changes: String? = null, body: TopicBuilder.() -> Unit) {
+        require(revision >= 1 && (revision == 1 || !changes.isNullOrBlank())) { "$id: una revisión nueva necesita decir qué cambió" }
+        topics += TutorialTopic("$categoryId/$id", categoryId, title, summary, TopicBuilder().apply(body).blocks, revision, changes)
     }
 }
 

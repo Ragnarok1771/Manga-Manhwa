@@ -242,6 +242,64 @@ class TutorialsTest {
         rule.onAllNodesWithTag("tutorials_center").assertCountEquals(1)
     }
 
+    /**
+     * Regla permanente de mantenimiento: un tema rehecho a fondo (revisión nueva) sigue completado para quien
+     * ya lo hizo, se señala como «Actualizado» con lo que cambió y deja de señalarse al volver a abrirlo. El
+     * resto del progreso no se toca, y un progreso de antes de las revisiones (sin «tutorials_revisions») vale.
+     */
+    @Test fun t11_reworkedTopicsAreMarkedUpdatedWithoutLosingProgress() = runBlocking {
+        val zoom = Tutorials.topic("lector/zoom")!!
+        assertTrue("el zoom se rehízo en M3", zoom.revision >= 2 && !zoom.changes.isNullOrBlank())
+        // Lista de temas completados como la guardaba v1.0.132 (sin revisiones).
+        settings.setTutorialDone("lector/zoom", true, revision = 1)
+        settings.setTutorialDone("lector/modos", true)
+        val done = settings.tutorialsDone.first()
+        val seen = settings.tutorialsSeen.first()
+        assertEquals(setOf("lector/zoom", "lector/modos"), done)
+        assertEquals(setOf("lector/zoom"), com.mangamanhwa.app.data.tutorials.TutorialProgress.updated(Tutorials.topics, done, seen))
+
+        rule.setContent { MangaTheme { TutorialsScreen(settings, onBack = {}, onAction = {}) } }
+        // Sigue contando como completado: no se reinicia nada.
+        rule.onNodeWithText("Completados: 2 de ${Tutorials.topics.size}").assertExists()
+        rule.onNodeWithTag("tutorials_updated").assertExists()
+        rule.onNodeWithTag("tutorial_topic_lector/zoom").assertExists()
+        shot("tutoriales-actualizados")
+        rule.onNodeWithTag("tutorial_topic_lector/zoom").performClick()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("tutorial_changes").assertExists() }.isSuccess }
+        rule.waitUntil(5_000) { runBlocking { settings.tutorialsSeen.first()["lector/zoom"] } == zoom.revision }
+        assertEquals(setOf("lector/zoom", "lector/modos"), settings.tutorialsDone.first())
+        // Un tema sin completar no se marca como visto al abrirlo (no se inventa progreso).
+        settings.markTutorialSeen("lector/gestos", 5)
+        assertFalse("lector/gestos" in settings.tutorialsSeen.first())
+        // Las revisiones vistas viajan en las copias junto con los completados.
+        assertTrue("tutorials_revisions" in settings.exportAll())
+        settings.resetTutorials()
+        assertTrue(settings.tutorialsSeen.first().isEmpty())
+    }
+
+    @Test fun t12_revisionCodec() {
+        val codec = com.mangamanhwa.app.data.tutorials.TutorialProgress
+        assertEquals(mapOf("lector/zoom" to 2, "a/b" to 3), codec.decode("lector/zoom@2,a/b@3,roto,x@1,y@no"))
+        assertEquals("a/b@3,lector/zoom@2", codec.encode(mapOf("lector/zoom" to 2, "a/b" to 3, "c/d" to 1)))
+        assertEquals(null, codec.encode(emptyMap()))
+    }
+
+    /**
+     * El índice público de temas (`docs/usuario/tutoriales.md`) coincide con el centro de la app: mismos
+     * temas, títulos, resúmenes, orden y contadores. Si se añade, cambia o quita un tema, esto lo detecta.
+     */
+    @Test fun t13_publicIndexMatchesTheApp() {
+        val file = listOf(File("../docs/usuario/tutoriales.md"), File("docs/usuario/tutoriales.md")).first { it.exists() }
+        val text = file.readText()
+        val total = Tutorials.topics.size
+        assertTrue("contador de temas", "con $total temas en ${Tutorials.categories.size} categorías" in text)
+        val listed = Regex("""^### (.+)$|^\d+\. \*\*(.+?)\*\* — (.+)$""", RegexOption.MULTILINE).findAll(text.substringAfter("## Temas"))
+            .map { m -> if (m.groupValues[1].isNotEmpty()) "# " + m.groupValues[1] else m.groupValues[2] + " — " + m.groupValues[3] }
+            .toList()
+        val expected = Tutorials.categories.flatMap { c -> listOf("# " + c.title) + c.topics.map { "${it.title} — ${it.summary}" } }
+        assertEquals(expected, listed.take(expected.size))
+    }
+
     private fun luminance(c: Int): Double {
         val r = (c shr 16 and 0xff) / 255.0
         val g = (c shr 8 and 0xff) / 255.0

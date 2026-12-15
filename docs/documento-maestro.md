@@ -7,7 +7,8 @@ Cada bloque necesita la autorización del usuario. Con «SHIORI — Autorizació
 complementarios» quedan autorizados, **en este orden**: la **fase previa a M1** (Anexo I: fluidez del
 lector e integridad del progreso), **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario,
 publicaciones y notificaciones). M2 se autorizó después («Cierre funcional de M1.2 e inicio de M2», su
-complemento y la autorización de cierre). No se empieza M3 ni los siguientes hasta recibir la aprobación. Los
+complemento y la autorización de cierre). M3 está autorizado («Aprobación funcional de M2 e inicio de M3»). No se
+empieza M4 ni los siguientes hasta recibir la aprobación. Los
 requisitos no se reducen por los límites de uso; si algo queda pendiente o bloqueado, se documenta.
 
 ## Orden de los bloques
@@ -18,14 +19,14 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 | M1 | Descargas automáticas por obra | **Implementado** — ver `docs/m1-descargas-automaticas.md` (pendiente de comprobar en el móvil) |
 | M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Implementado** (pendiente de comprobar en el móvil; `docs/m1-1-calendario.md`) |
 | M2 | Lector avanzado (con el cierre funcional de M1.2 y su complemento) | **Implementado** (pendiente de comprobar en el móvil; `docs/m2-lector-avanzado.md`, matriz en `docs/m2-matriz-pruebas.md`) |
-| M3 | Biblioteca avanzada, valoraciones y reseñas | Sin autorizar |
+| M3 | Biblioteca avanzada, valoraciones y reseñas (con las correcciones iniciales de M2) | **Autorizado, en curso** («Aprobación funcional de M2 e inicio de M3») |
 | M4 | Colecciones manuales e inteligentes | Sin autorizar |
 | M5 | Inicio, Explorar y Descubrir | Sin autorizar |
 | M6 | AniList | Sin autorizar |
 | M7 | Estadísticas y objetivos | Sin autorizar |
 | M8 | Calendario y notificaciones avanzadas (lo que no entra en M1.1) | Sin autorizar |
 | M9 | Personalización | Sin autorizar |
-| M10 | Bienvenida y centro de tutoriales | Adelantado en la revisión de la v1.0.89 (hecho para las funciones actuales); en adelante, mantenerlo al día |
+| M10 | Bienvenida y centro de tutoriales | Adelantado en la revisión de la v1.0.89 (hecho para las funciones actuales); en adelante, al día según la regla permanente de mantenimiento (abajo) |
 | M11 | Presentación pública en GitHub | Adelantado en la revisión de la v1.0.89 (README y guías); en adelante, mantenerlo al día |
 | — | Auditoría final | — |
 
@@ -34,6 +35,61 @@ compilación publicada propia. Al terminar un bloque se entrega: resumen de camb
 modificados, pruebas automáticas, Lint, compilación release, capturas de las funciones nuevas,
 limitaciones y comprobaciones pendientes para el móvil; y se detiene el trabajo. Si el límite de uso
 interrumpe un bloque, se deja documentado su estado real, sin dar por hecho lo que no se ha probado.
+
+## Regla permanente: mantenimiento de tutoriales y documentación
+
+Recibida con «SHIORI — Regla permanente de mantenimiento de tutoriales y documentación» (durante M3). Es
+**obligatoria para M3 y para todos los bloques, correcciones y actualizaciones futuras**, y forma parte de los
+criterios de aceptación de cada uno. No sustituye ni reduce ninguna especificación ya autorizada.
+
+**1. Mantenimiento de tutoriales.** Todo cambio que afecte a la experiencia del usuario incluye la
+actualización del centro de tutoriales:
+
+| Cambio | Qué se hace en los tutoriales |
+|---|---|
+| Funcionalidad nueva | Se crea su tutorial. |
+| Funcionalidad modificada | Se actualiza el tutorial existente. |
+| Rediseño completo de una pantalla | Se rehace su tutorial y se sustituyen instrucciones y capturas obsoletas. |
+| Funcionalidad eliminada | Se eliminan los tutoriales que queden obsoletos. |
+| Controles que cambian de sitio | Se actualizan instrucciones, capturas y accesos directos. |
+| Corrección interna sin cambios visibles | No se crean tutoriales innecesarios. |
+
+Nunca se acumulan tutoriales duplicados de versiones antiguas de una misma funcionalidad: hay un tema por
+funcionalidad, con lo que hace la última versión.
+
+**2. Conservación del centro de tutoriales.** Se mantienen la organización por categorías, el buscador, el
+acceso sin conexión, las capturas al día, los accesos directos que funcionan, el seguimiento de temas
+completados y la compatibilidad con los temas visuales. Un retoque menor conserva el estado de completado.
+Un rediseño sustancial se señala como actualizado y el usuario puede volver a consultarlo; nunca se reinicia
+todo el progreso por una actualización.
+
+Cómo se aplica en Shiori (desde M3): cada tema tiene una **revisión** (`revision`, 1 de serie, en
+`Tutorials.kt`). Los retoques menores no la cambian. Un rediseño sustancial la sube y explica qué cambió
+(`changes`, obligatorio en ese caso). Quien ya había completado el tema lo sigue teniendo completado (cuenta
+en «Completados»), pero lo ve marcado como **«Actualizado»** —en su fila, en su categoría y en «Actualizados
+desde que los completaste» al principio del centro—, con el aviso de lo que cambió dentro del tema. Al volver
+a abrirlo deja de señalarse. La revisión vista de cada tema se guarda en `tutorials_revisions`, que va en
+las copias de seguridad con los temas completados; una copia antigua sin ese dato no borra nada. Primer caso:
+«Zoom» del lector (revisión 2, por «Quitar zoom» y el desplazamiento con zoom en los modos de páginas).
+
+**3. Documentación pública.** El mismo criterio vale para el README de GitHub, el manual de usuario
+(`docs/usuario/`), las capturas y la documentación pública. El historial de versiones se conserva como
+registro histórico; los manuales describen siempre la última versión publicada.
+
+**4. Criterio obligatorio de entrega.** Antes de publicar cualquier versión se comprueba:
+
+- que las funcionalidades nuevas están documentadas (tutorial y manual);
+- que los tutoriales existentes siguen siendo correctos;
+- que no quedan instrucciones obsoletas;
+- capturas, enlaces y accesos directos;
+- el índice de búsqueda y los contadores de temas.
+
+Comprobaciones automáticas que lo apoyan (`TutorialsTest`): contenido real en cada tema, nada sin
+implementar presentado como disponible, capturas y accesos directos existentes, búsqueda local, progreso
+con revisiones, y que el índice público `docs/usuario/tutoriales.md` coincide con la app (mismos temas,
+títulos, resúmenes, orden y contadores). Las pruebas no sustituyen la revisión del contenido: se revisa a
+mano en cada entrega. El centro de tutoriales evoluciona junto con Shiori, no es una colección de
+instrucciones de versiones anteriores.
 
 Se conserva en todos los bloques: identidad permanente, progreso sin conexión, restauración del
 lector, precarga, gestión de proveedores, MyAnimeList, notificaciones, copias de seguridad, seguridad

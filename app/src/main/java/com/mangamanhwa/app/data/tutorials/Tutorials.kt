@@ -19,7 +19,9 @@ import com.mangamanhwa.app.data.tutorials.TutorialTarget.WELCOME
 
 /**
  * Contenido del centro de tutoriales. Cada tema explica algo que Shiori hace hoy, con los nombres que se
- * ven en pantalla. Al cambiar una función hay que actualizar aquí su tema (ver docs/hoja-de-ruta.md).
+ * ven en pantalla. Al cambiar una función hay que actualizar aquí su tema, y también el índice público
+ * docs/usuario/tutoriales.md (regla permanente de mantenimiento en docs/documento-maestro.md): un retoque no
+ * cambia la revisión del tema; un rediseño sustancial la sube y dice qué cambió («changes»).
  */
 object Tutorials {
     val categories: List<TutorialCategory> by lazy {
@@ -385,19 +387,26 @@ object Tutorials {
             steps(
                 "Toca el centro para mostrar u ocultar los controles.",
                 "Por páginas: toca el lado hacia el que avanzas (izquierda en manga, derecha de izquierda a derecha) o desliza. El otro lado retrocede.",
-                "Por páginas: amplía con dos dedos o con doble toque.",
+                "Por páginas: amplía con dos dedos o con doble toque. Con zoom, deslizar mueve la vista; para pasar de página, desliza desde el borde de la imagen.",
                 "Vertical: desliza para avanzar. Amplía con dos dedos (hasta 3 veces).",
             )
             p("Un toque o un deslizamiento en el borde nunca cambia de capítulo: al final llegas a la tarjeta de fin y desde ella eliges.")
         }
-        topic("zoom", "Zoom en la lectura vertical", "Ampliar una tira larga") {
+        topic(
+            "zoom", "Zoom", "Ampliar una página o una tira larga",
+            revision = 2,
+            changes = "«Quitar zoom» ya está también en los modos de páginas y en doble página, y con zoom solo se cambia de página con un deslizamiento largo desde el borde de la imagen.",
+        ) {
+            p("En todos los modos: pellizca con dos dedos sobre lo que quieras ver más grande. En los modos de páginas también vale el doble toque.")
             steps(
-                "Pellizca con dos dedos sobre lo que quieras ver más grande.",
-                "Ampliada, mueve la vista con un dedo. Al llegar arriba o abajo sigues avanzando por el capítulo.",
-                "Para volver a la vista normal, aleja con dos dedos o pulsa «Quitar zoom» abajo a la derecha.",
+                "Ampliada, mueve la vista con un dedo.",
+                "Vertical: al llegar arriba o abajo de lo ampliado sigues avanzando por el capítulo.",
+                "Por páginas (y doble página): mientras quede imagen por ver, deslizar solo mueve la vista; nunca cambia de página por accidente.",
+                "Por páginas: para pasar de página sin quitar el zoom, lleva la vista al borde de la imagen y desliza otra vez con decisión hacia el lado de la lectura. En la última página llegas a la tarjeta de fin, nunca a otro capítulo.",
+                "Para volver a la vista normal, aleja con dos dedos o pulsa «Quitar zoom» abajo a la derecha. Sale aunque los controles estén ocultos y no cambia ni la página ni el progreso.",
             )
-            p("Al cambiar de capítulo o de modo se vuelve a la vista normal.")
-            p("Con zoom, el capítulo solo cuenta como visto hasta el final cuando ves el borde inferior de su última página en la vista ampliada.")
+            p("Al pasar de página el zoom de la página que dejas se quita. Al cambiar de capítulo o de modo se vuelve a la vista normal.")
+            p("En vertical, con zoom el capítulo solo cuenta como visto hasta el final cuando ves el borde inferior de su última página en la vista ampliada.")
             tip("El zoom amplía la imagen tal como ya se ve, sin volver a descargarla. Una página más ancha que la pantalla puede verse algo menos nítida al ampliarla.")
             image("lector-zoom", "Lectura vertical ampliada, con «Quitar zoom» (páginas de ejemplo).")
         }

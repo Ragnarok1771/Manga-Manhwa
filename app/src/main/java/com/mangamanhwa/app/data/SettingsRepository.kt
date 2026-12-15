@@ -300,6 +300,7 @@ class SettingsRepository(private val context: Context) {
         val welcomeSeen = booleanPreferencesKey("welcome_seen")
         /** Temas de los tutoriales marcados como completados (identificadores separados por comas). */
         val tutorialsDone = stringPreferencesKey("tutorials_done")
+        val tutorialsSeen = stringPreferencesKey("tutorials_revisions")
         fun mangaMode(mangaId: String) = stringPreferencesKey("reader_mode_$mangaId")
         fun chapterOrder(workId: String) = androidx.datastore.preferences.core.booleanPreferencesKey("chapters_asc_$workId")
     }
@@ -539,14 +540,43 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.tutorialsDone].orEmpty().split(',').filter { it.isNotBlank() }.toSet()
     }
 
-    suspend fun setTutorialDone(id: String, done: Boolean) = edit { prefs ->
+    /** Revisión vista de cada tema completado (las que no aparecen son la 1). */
+    val tutorialsSeen: Flow<Map<String, Int>> = context.dataStore.data.map { prefs ->
+        com.mangamanhwa.app.data.tutorials.TutorialProgress.decode(prefs[Keys.tutorialsSeen])
+    }
+
+    /** Marca o desmarca [id] como completado; al marcarlo se anota la revisión [revision] que se ha visto. */
+    suspend fun setTutorialDone(id: String, done: Boolean, revision: Int = 1) = edit { prefs ->
         val now = prefs[Keys.tutorialsDone].orEmpty().split(',').filter { it.isNotBlank() }.toMutableSet()
         if (done) now += id else now -= id
         if (now.isEmpty()) prefs.remove(Keys.tutorialsDone) else prefs[Keys.tutorialsDone] = now.sorted().joinToString(",")
+        writeSeen(prefs, id, if (done) revision else null)
+    }
+
+    /**
+     * Se abrió el tema [id] en su revisión [revision]: si estaba completado y era de una revisión anterior,
+     * deja de aparecer como «Actualizado» (sigue completado). Si no estaba completado, no cambia nada.
+     */
+    suspend fun markTutorialSeen(id: String, revision: Int) = edit { prefs ->
+        val done = prefs[Keys.tutorialsDone].orEmpty().split(',').any { it == id }
+        if (!done) return@edit
+        val seen = com.mangamanhwa.app.data.tutorials.TutorialProgress.decode(prefs[Keys.tutorialsSeen])
+        if ((seen[id] ?: 1) < revision) writeSeen(prefs, id, revision)
+    }
+
+    private fun writeSeen(prefs: androidx.datastore.preferences.core.MutablePreferences, id: String, revision: Int?) {
+        val progress = com.mangamanhwa.app.data.tutorials.TutorialProgress
+        val seen = progress.decode(prefs[Keys.tutorialsSeen]).toMutableMap()
+        if (revision == null || revision <= 1) seen -= id else seen[id] = revision
+        val text = progress.encode(seen)
+        if (text == null) prefs.remove(Keys.tutorialsSeen) else prefs[Keys.tutorialsSeen] = text
     }
 
     /** Reinicia el progreso de los tutoriales (solo si el usuario lo pide). */
-    suspend fun resetTutorials() = edit { it.remove(Keys.tutorialsDone) }
+    suspend fun resetTutorials() = edit {
+        it.remove(Keys.tutorialsDone)
+        it.remove(Keys.tutorialsSeen)
+    }
 
     /** Todos los ajustes (para la copia de seguridad), salvo la versión que se decidió saltar. */
     suspend fun exportAll(): JsonObject {

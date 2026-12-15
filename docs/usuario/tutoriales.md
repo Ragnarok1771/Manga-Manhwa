@@ -6,7 +6,7 @@ Shiori incluye un **centro de tutoriales** con 122 temas en 12 categorías. Est�
 - En **Ajustes › Tutoriales y ayuda** (la primera opción).
 - La pantalla de bienvenida sale solo la primera vez que se instala Shiori; se puede volver a ver desde el centro de tutoriales con «Ver la bienvenida».
 
-Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que Shiori hace hoy: pasos numerados, consejos, avisos y, en algunos, una captura con datos de ejemplo y un botón que abre la pantalla o el ajuste del que habla. Se puede buscar por palabras (sin importar las tildes) y marcar cada tema como completado; el progreso se puede reiniciar y viaja en las copias de seguridad.
+Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que Shiori hace hoy: pasos numerados, consejos, avisos y, en algunos, una captura con datos de ejemplo y un botón que abre la pantalla o el ajuste del que habla. Se puede buscar por palabras (sin importar las tildes) y marcar cada tema como completado; el progreso se puede reiniciar y viaja en las copias de seguridad. Cuando un tema se rehace porque Shiori cambió, quien ya lo había completado lo sigue teniendo completado, pero lo ve marcado como **«Actualizado»** (con lo que cambió) hasta que lo vuelve a abrir.
 
 <p align="center"><img src="../img/capturas/tutoriales.webp" width="300" alt="Centro de tutoriales"></p>
 
@@ -90,7 +90,7 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 
 1. **Lectura horizontal y vertical** — Páginas o scroll continuo
 2. **Gestos** — Tocar, deslizar y ampliar
-3. **Zoom en la lectura vertical** — Ampliar una tira larga
+3. **Zoom** — Ampliar una página o una tira larga
 4. **Doble página** — Dos páginas a la vez en los modos de páginas
 5. **Ajustes del lector** — Ajuste, orientación, brillo y pantalla completa
 6. **Controles** — La barra superior y la inferior
@@ -115,20 +115,20 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 2. **Descargar varios capítulos** — Los siguientes, los no leídos o todos
 3. **Descarga automática por obra** — Que se descarguen solos
 4. **Obra completa y Capítulos pendientes** — Qué se descarga
-5. **Wi-Fi y datos móviles** — Cuándo se descarga
-6. **Cola de descargas** — Estados y acciones
-7. **Avisos de progreso** — Ver cómo avanza sin abrir Shiori
-8. **Pausar, reanudar y cancelar** — Desde el aviso o desde Descargas
-9. **Descargas simultáneas** — Cuántas cosas se piden a la vez
-10. **Lectura sin conexión** — Leer lo descargado
-11. **Eliminar archivos sin perder progreso** — Liberar espacio
-12. **Descarga frente a precarga** — Permanente o temporal
-13. **Leer la vista previa al activar** — Qué significa cada número
-14. **Borrar todas las descargas de una obra** — Y qué pasa con su descarga automática
-15. **Recuperar capítulos borrados** — Al volver a activar la descarga automática
-16. **Borrar todas las descargas de Shiori** — Liberar todo el espacio
-17. **Descargas con error** — Por qué no se completó un capítulo
-18. **Reintentos automáticos** — Cuándo se vuelve a intentar sola
+5. **Leer la vista previa al activar** — Qué significa cada número
+6. **Wi-Fi y datos móviles** — Cuándo se descarga
+7. **Cola de descargas** — Estados y acciones
+8. **Avisos de progreso** — Ver cómo avanza sin abrir Shiori
+9. **Descargas con error** — Por qué no se completó un capítulo
+10. **Reintentos automáticos** — Cuándo se vuelve a intentar sola
+11. **Pausar, reanudar y cancelar** — Desde el aviso o desde Descargas
+12. **Descargas simultáneas** — Cuántas cosas se piden a la vez
+13. **Lectura sin conexión** — Leer lo descargado
+14. **Eliminar archivos sin perder progreso** — Liberar espacio
+15. **Borrar todas las descargas de una obra** — Y qué pasa con su descarga automática
+16. **Recuperar capítulos borrados** — Al volver a activar la descarga automática
+17. **Borrar todas las descargas de Shiori** — Liberar todo el espacio
+18. **Descarga frente a precarga** — Permanente o temporal
 
 **Borrar descargas y descarga automática (cierre de M1.2).** Borrar un capítulo de una obra con descarga
 automática lo deja como «borrado por ti»: no se vuelve a bajar solo y la obra sigue activada. Al borrar
