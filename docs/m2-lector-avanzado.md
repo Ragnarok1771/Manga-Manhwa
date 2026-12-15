@@ -47,8 +47,8 @@ Ahora sí hay reintentos automáticos (2.4).
 
 Motivos (`DownloadErrorKind`): imágenes no disponibles (404/410), capítulo no disponible (la lista de
 páginas da 404 o viene vacía), conexión, tiempo de espera, servidor (5xx), restricción del proveedor
-(401/403/429/503), espacio (pausa, no error), archivo inválido (llega texto o nada en lugar de una
-imagen), almacenamiento (no se pudo escribir el archivo) y desconocido. Solo se dice «no disponible»
+(401/403/429/503), espacio (pausa, no error), archivo inválido (llega una página web, un JSON, nada, o
+una imagen cortada o rota: ver 2.6), almacenamiento (no se pudo escribir el archivo) y desconocido. Solo se dice «no disponible»
 cuando la fuente contestó 404/410.
 
 Mensaje de ejemplo: «6 imágenes no están disponibles en la fuente (páginas 25, 26, 27, 29, 30 y 32 de
@@ -113,6 +113,65 @@ Las pruebas de migración anteriores (`MigrationV18Test`, `IdentityTest`) llegan
 3. Tocar el aviso y llegar al capítulo.
 4. Ver el detalle y reintentar.
 
+### 2.6 Complemento tras la auditoría de v1.0.120
+
+**Capítulos automáticos con error (§2).** La auditoría vio que `AutoDownloads` contaba los capítulos con
+error como «presentes». Eso era intencionado (si no, la reconciliación los volvería a poner en cola en
+cada revisión: reintentos continuos), pero el desglose los mezclaba con los descargados o en cola. Ahora:
+
+- La reconciliación **sigue sin** reponerlos en cola (se comprueba con tres revisiones seguidas). Quien
+  los reintenta es el reintento espaciado y acotado de 2.4; agotados, solo «Reintentar» a mano.
+- El desglose de la descarga automática (ficha) los cuenta aparte: «Con error: N (M esperando su
+  próximo reintento automático)» y «En pausa: N». Nunca cuentan como «descargando» ni como «en cola».
+- Cada error guarda motivo, intentos hechos, **último intento** (columna nueva `lastAttemptAt`, añadida
+  a la migración 21 → 22, que aún no se ha publicado) y próximo reintento permitido. El detalle del error
+  en Descargas muestra «Último intento» y «Reintentos automáticos hechos».
+- Se respetan la suscripción, el modo, la red, las pausas, las cancelaciones y las exclusiones como
+  en 2.4; un capítulo con error no detiene la cola.
+
+**Imágenes comprobadas por su contenido (§3).** `ImageCheck` mira los primeros bytes (la firma del
+formato) y la estructura, sin decodificar la imagen y sin fiarse del `Content-Type`:
+
+| Formato | Qué se comprueba |
+|---|---|
+| JPEG | Segmentos hasta el marco con el tamaño (SOFn) y marca de fin (FFD9) al final del archivo |
+| PNG | Cabecera IHDR con el tamaño y bloque final IEND |
+| GIF | Tamaño y byte final del archivo |
+| WebP | Tamaño declarado en la cabecera RIFF (que no falte nada) y tamaño de la imagen (VP8, VP8L, VP8X) |
+| BMP | Tamaño declarado del archivo y de la imagen |
+| HEIF/HEIC, AVIF | Cajas ISO completas y que estén los datos (`mdat`) |
+
+Se rechaza lo que no es una imagen (una página web, un JSON, un texto), una imagen vacía, una cortada
+(falta el final o lleva menos datos de los que declara) y una con la estructura rota. No se limita a
+JPEG/PNG: se aceptan los formatos que Android puede mostrar, y el archivo del CBZ lleva la extensión del
+formato real. Se aplica a la descarga directa, a las extensiones y a lo reutilizado de la caché de la
+app (una copia rota en la caché se vuelve a pedir). Una imagen no válida se pide otra vez (hasta 3
+intentos, como los demás fallos de red) y, si sigue mal, el capítulo queda con error «archivo inválido».
+
+**Integridad (§4).** Una imagen no válida cuenta como una página que falta: el capítulo no se marca como
+descargado, no queda un `.cbz` incompleto y el error dice el motivo concreto y la página, por ejemplo
+«1 imagen no es válida (página 3 de 4). La imagen llegó cortada (incompleta).». Se ve en Descargas y en
+el aviso, se puede reintentar, y la cola sigue con los demás. Si la descarga se corta antes (cuando falta
+más de un tercio), solo se nombran las páginas que llegaron a comprobarse.
+
+**Rendimiento.** La comprobación lee la cabecera y el final del archivo (en JPEG recorre los segmentos
+hasta el tamaño); no decodifica. Las optimizaciones de M1.2 (3 imágenes a la vez por capítulo, límites
+por fuente, reutilización de la caché) no cambian. Prueba: 300 comprobaciones de una imagen de 8 MB en
+menos de 1 s en la máquina de pruebas. No es una medición en el teléfono.
+
+**Pruebas (§5), 12:** `AutoDownloadsTest.complementoM2_failedAutomaticChapterIsRetriedSpacedAndBounded`
+(1-4: capítulo automático con error, recuperación al desaparecer el 404, reintentos acotados si el error
+sigue, error separado de «en cola» en el desglose) y `DownloadImagesM2Test` (5-12: HTTP 200 con una web o
+un JSON, imagen vacía, imágenes cortadas o rotas en varios formatos, formatos válidos, imagen válida
+reutilizada de la caché y copia rota que se vuelve a pedir, CBZ solo con todas las imágenes válidas,
+rendimiento de la comprobación, las demás descargas siguen). Las pruebas anteriores que servían bytes
+inventados como «imagen» sirven ahora imágenes con estructura válida (`TestImages`).
+
+**Incidencia del hilo (§6).** Ver el apartado 5.
+
+**Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono: ver un capítulo
+automático con error en el desglose de la ficha y el detalle con «Último intento».
+
 ## 3. Inventario del lector antes de M2 (§6)
 
 Revisado en el código de la v1.0.120 (`ui/reader/*`, `SettingsRepository`, `ReadTracking`, `ReaderPrefetch`)
@@ -149,3 +208,132 @@ y M2 lo amplía sin rehacerlo), **Falta** (nuevo en M2).
 | §20 Recuperación | Existe | Reintentar página, Buscar alternativa, Ampliar búsqueda, Diagnóstico | Se conserva; en doble página, en cada mitad |
 | §21 Sin conexión | Existe | descargas `shiori-dl`, progreso local | Marcadores, notas y ajustes son locales: funcionan sin conexión |
 | §22 Ajustes general / obra / sesión | Mejorar | modo general y por obra | Las mismas capas para los ajustes nuevos; en copias; copias anteriores siguen sirviendo |
+
+## 4. Lector: modos, doble página, controles y final de capítulo (§7-§11)
+
+### 4.1 Modo automático y Mieruko-chan (§7)
+
+**Causa de Mieruko-chan.** «Automático» solo miraba el idioma original de la obra. Las obras abiertas
+desde una extensión no lo tienen, así que caían en el último recurso: scroll vertical. Un manga japonés
+se abría así en vertical. No se ha comprobado en el teléfono con esa obra concreta: es la causa que
+explica el síntoma en el código.
+
+**Ahora** (`AutoMode.decide`, sin ninguna regla por título), por orden:
+
+1. La fuente indica que es una tira vertical (webtoon, «long strip»): vertical.
+2. El formato fiable de la obra: la corrección manual del usuario, MyAnimeList, MangaDex y, por último,
+   lo que diga la extensión (`FormatStore`, el mismo que usa la ficha). Manga: páginas de derecha a
+   izquierda; manhwa y manhua: vertical.
+3. El idioma original: japonés → páginas de derecha a izquierda; coreano o chino → vertical.
+4. Sin datos fiables: vertical, y se dice que no hay datos fiables.
+
+Nunca solo por el país ni por el título. En el menú del lector, bajo «Automático», se lee qué modo eligió
+y por qué («Páginas (derecha a izquierda), porque la obra es un manga»). El modo que el usuario elige para
+una obra se guarda para esa obra (como antes) y manda sobre «Automático».
+
+### 4.2 Ajustes del lector (§9, §15-§17, §22)
+
+Menú del lector → **Ajustes del lector…**: una hoja con modo, doble página, ajuste de la página,
+orientación, brillo y pantalla completa. Cada cambio se guarda en el nivel elegido arriba:
+
+- **Solo ahora:** mientras el lector siga abierto (también al pasar de capítulo); no se guarda.
+- **Esta obra:** se guarda para la obra (con su identidad, como el modo).
+- **General:** para todas las obras.
+
+Manda el nivel más concreto: solo ahora > esta obra > general > valor por defecto. En cada ajuste pone de
+dónde sale el valor actual («Ahora: de esta obra») y un botón para quitarlo y volver al siguiente nivel.
+Brillo y pantalla completa son solo generales o de la sesión. Los valores por defecto son los de antes
+(una página, ajustar a la pantalla, orientación del móvil, brillo del sistema, barras con el menú): nada
+cambia si no se toca.
+
+| Ajuste | Opciones | Alcance |
+|---|---|---|
+| Doble página | Una página / Dos en horizontal / Dos siempre | Solo en los modos de páginas |
+| Ajuste de la página | Pantalla / Ancho / Alto / Tamaño original | Modos de páginas (el vertical va al ancho, como antes) |
+| Orientación | Automática / Vertical / Horizontal | Solo mientras el lector está abierto; al salir, la de antes |
+| Brillo | El del sistema o uno propio (deslizador con vista previa) | Solo la ventana del lector; no cambia el brillo del sistema |
+| Pantalla completa | Barras con el menú / Siempre ocultas | Solo en el lector |
+
+### 4.3 Doble página (§8)
+
+- Portada (primera página) sola; una página ancha (más ancha que alta, una doble ya unida) sola; la
+  página anterior a una ancha, sola, para no emparejarla con la mitad de otra; la última, sola si queda
+  impar.
+- Respeta la dirección: de derecha a izquierda, la primera página del par va a la derecha.
+- Cada mitad conserva sus acciones si falla (Reintentar página, Buscar alternativa, Diagnóstico).
+- El progreso guarda la última página visible del par. Al cambiar de una a dos páginas (o al girar el
+  móvil) se sigue en la misma página.
+- Una página se reconoce como ancha al cargarla: hasta entonces se empareja y, si resulta ancha, se
+  rehacen los pares sin saltar de página.
+
+### 4.4 Controles y final de capítulo (§9-§11)
+
+- Los toques en los laterales pasan página; el toque central muestra u oculta el menú. **Nunca** se cambia
+  de capítulo por un toque o un deslizamiento en el borde: se llega a la tarjeta de fin y desde ella se
+  elige.
+- **Vertical:** tras la última imagen, una tarjeta «Fin del capítulo» con:
+  - si consta como leído («Leído») o el botón «Marcar como leído» si no (el criterio de leído de
+    `ReadTracking` no cambia);
+  - el siguiente capítulo y cómo está, según lo que hay de verdad: «Descargado: se abre sin conexión.»,
+    «Precargado: sus N imágenes están listas.», «Precargando: X de N imágenes listas.» o «Se cargará al
+    abrirlo.» (se actualiza cada 2 s), con el botón «Siguiente capítulo»; si no hay más, «Estás al día: no hay más capítulos en esta fuente por ahora.» o,
+    solo si la fuente dice que la obra está finalizada, «La obra está finalizada: este es el último
+    capítulo disponible en esta fuente.»;
+  - «Capítulo anterior» y «Volver a la ficha».
+- **Páginas:** la misma tarjeta, en una página propia después de la última, sin taparla. Un toque hacia
+  atrás desde la tarjeta vuelve a la última página. El menú inferior ya no aparece solo al llegar al
+  final.
+- «Siguiente capítulo» usa el mismo `openNext` de siempre (progreso, precarga y marcado sin cambios).
+
+### 4.5 Pruebas
+
+`ReaderModesM2Test` (decisión automática por formato, idioma y etiquetas, sin título; capas de ajustes;
+pares de doble página; textos de la tarjeta de fin) y `ReaderDoublePageTest` (lector de páginas en doble
+página de derecha a izquierda: pares, panorámica sola, tarjeta de fin y vuelta atrás desde ella, sin
+cambio de capítulo por toques). Las pruebas del lector anteriores (páginas negras, progreso,
+restauración, precarga, fluidez, leídos, fin de capítulo) siguen pasando.
+
+**Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono: abrir Mieruko-chan
+desde la extensión y ver «Páginas (derecha a izquierda)», doble página en horizontal, la tarjeta de fin en
+los dos modos, orientación y brillo.
+
+## 5. Incidencia: error de hilo en `ReaderBlackPagesTest` (complemento §6)
+
+**Qué pasó.** Una vez, en la revisión de M1.2, `pagesComeBackAfterScrollingAwayInBothDirections` falló con
+`CalledFromWrongThreadException` («Only the original thread that created a view hierarchy can touch its
+views»). No se volvió a reproducir.
+
+**Qué dice la traza guardada.** El hilo que tocó la vista fue `DefaultDispatcher-worker-5`, un hilo de
+fondo. Lo que hacía era el **reloj de fotogramas de la prueba** (`TestMonotonicFrameClock.performFrame`):
+aplicaba los cambios de una recomposición (quitar un elemento de la lista al desplazarse), y eso pide
+medir de nuevo la vista. Es decir, el fotograma entero se ejecutó en un hilo de fondo.
+
+**Por qué.** La prueba usaba la API v1 de pruebas de Compose (`createComposeRule`). Esa versión ejecuta los
+efectos con un despachador «sin confinar»: cuando una corrutina vuelve de otro hilo, sigue en ese hilo.
+La página del lector carga la imagen y la trocea en hilos de fondo (`withContext(Dispatchers.IO/Default)`)
+y vuelve al hilo de la composición. En la prueba, a veces se quedaba en el de fondo y, si en ese momento
+tocaba un fotograma, el fotograma se hacía allí.
+
+**¿Es de la app o de la prueba?** Se revisó la app sin darlo por supuesto:
+
+- Las corrutinas de la página (`produceState` en `VerticalPage`) se ejecutan en la app con el despachador
+  principal de Compose: al volver de un hilo de fondo, siempre vuelven al principal.
+- Los fotogramas de la app los da el reloj de Android (Choreographer), en el hilo principal.
+- Desde un hilo de fondo la página solo escribe su estado de carga («Decodificando…»). Compose admite
+  escribir estado desde cualquier hilo: el cambio se aplica después en el hilo principal. No toca vistas.
+- El registro de tiempos de carga (`PageTrace`) está sincronizado.
+- No hay ninguna otra operación de interfaz fuera del hilo principal en el lector.
+
+Conclusión: la causa está en el entorno de la prueba, no en la app. Eso coincide con que nadie ha visto
+ese error en el teléfono, pero **no se ha comprobado en el teléfono**.
+
+**Corrección (solo en la prueba).** `ReaderBlackPagesTest` usa ahora la API v2 de pruebas de Compose
+(`junit4.v2.createComposeRule`, incluida en la versión de Compose que ya se usaba): las corrutinas vuelven
+siempre al hilo de la prueba. La app no cambia. La clase se ha ejecutado 3 veces seguidas sin fallos con
+la v2 (12 de 12 cada vez); la prueba que falló pasa en todas. Además, la prueba del límite de tiempo
+(`aPageThatNeverArrivesBecomesAnErrorAfterTheLimit`, que falló 2 veces de unas 5 durante M2) ya no depende
+de que la página cancelada termine antes del último fotograma.
+
+**Estado.** Causa identificada con la traza y corregida en la prueba. Se sigue vigilando en las
+ejecuciones siguientes. Las demás pruebas de Compose usan todavía la v1; no han dado este error y no se
+cambian sin una causa.

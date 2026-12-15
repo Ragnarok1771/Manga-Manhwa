@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
 class ReaderBlackPagesTest {
+    // API v2 de pruebas de Compose: las corrutinas vuelven siempre al hilo de la prueba. Con la v1, una
+    // página que volvía de cargar en un hilo de fondo podía seguir allí y hacer el fotograma fuera del hilo
+    // principal (CalledFromWrongThreadException, M2 complemento §6; ver docs/m2-lector-avanzado.md §5).
     @get:Rule val rule = createComposeRule()
     private val context = RuntimeEnvironment.getApplication()
 
