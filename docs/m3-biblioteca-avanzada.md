@@ -347,6 +347,9 @@ qué no» (131 temas). Capturas nuevas `ficha-resena`, `resena-spoiler`, `quitar
   formatos guardados. No se sincroniza con MyAnimeList ni se ponen descargas en cola: las descargas automáticas
   recuperadas siguen pidiendo confirmación, como desde M1.2.
 
+Batería completa sobre el código final: 786 pruebas, 0 fallos, 2 omitidas a propósito (consultas reales a MangaDex y
+MangaUpdates, solo bajo demanda). Lint: 0 errores, 35 avisos (los mismos que al empezar M3) y 1 sugerencia menor.
+
 Matriz de las 36 pruebas: [m3-matriz-pruebas.md](m3-matriz-pruebas.md). Guía para el teléfono:
 [m3-checklist-telefono.md](m3-checklist-telefono.md).
 

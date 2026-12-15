@@ -1,4 +1,4 @@
-# Novedades de M3 (v@@VER@@) — resumen para revisar
+# Novedades de M3 (v1.0.150) — resumen para revisar
 
 Versión anterior: v1.0.132 (M2). Esta versión trae la **biblioteca avanzada**: organización, Historial, Descargas y
 Resumen, valoraciones, reseñas y quitar obras sin perder datos, más las correcciones de M2.
