@@ -60,7 +60,8 @@ class AutoDownloadsTest {
     private var wifi = true
     private var free = 10L * 1024 * 1024 * 1024
     /** Páginas que se han «bajado» (para ver que no se gastan datos donde no toca). */
-    private val fetched = mutableListOf<String>()
+    /** Páginas pedidas; las descargas van en paralelo, así que la lista es sincronizada. */
+    private val fetched: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         requests++

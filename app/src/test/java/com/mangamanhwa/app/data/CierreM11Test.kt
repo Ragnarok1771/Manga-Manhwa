@@ -228,24 +228,28 @@ class CierreM11Test {
     // ---- 1-4: el Calendario tras actualizar ----
 
     @Test fun r01_migrationWithPreviouslyCalculatedDates() = runBlocking {
+        // Días que no son hoy: el día de su publicación, mientras no sale nada, la etiqueta es «Pendiente»
+        // (antes la prueba fijaba martes y viernes y fallaba esos días de la semana).
+        val dayA = today.plusDays(2).dayOfWeek
+        val dayB = today.plusDays(4).dayOfWeek
         // La v1.0.87 ya revisó A (su día se perdió en la biblioteca: lo reescribió); B aún no se revisó.
         val a = legacyWork("md-a", "A", undated(20))
         db.trackingDao().upsert(listOf(WorkTrackingEntity(a, frequency = Frequency.UNKNOWN.name, computedAt = 1)))
-        val b = legacyWork("md-b", "B", undated(10), updateDay = DayOfWeek.FRIDAY.value, updatePattern = "WEEKLY")
-        val copy = preMigrationCopy(listOf(Triple(a, DayOfWeek.TUESDAY.value, "WEEKLY")), lastChapterAt = millisAgo(6))
+        val b = legacyWork("md-b", "B", undated(10), updateDay = dayB.value, updatePattern = "WEEKLY")
+        val copy = preMigrationCopy(listOf(Triple(a, dayA.value, "WEEKLY")), lastChapterAt = millisAgo(6))
         val before = copy.readBytes()
         assertEquals(2, repository.recoverPreviousSchedules(listOf(copy)))
         // La copia solo se lee: no cambia.
         assertTrue(before.contentEquals(copy.readBytes()))
         val wa = tracked(a)
         assertEquals(Frequency.WEEKLY, wa.frequency)
-        assertEquals(setOf(DayOfWeek.TUESDAY), wa.days)
+        assertEquals(setOf(dayA), wa.days)
         assertEquals(ScheduleKind.PROVISIONAL, wa.kind)
         assertEquals(Origin.PREVIOUS, wa.scheduleOrigin)
         assertEquals(Confidence.LOW, wa.confidence)
         assertTrue(wa.scheduleReason.contains("copia de la base de datos anterior"))
         val wb = tracked(b)
-        assertEquals(setOf(DayOfWeek.FRIDAY), wb.days)
+        assertEquals(setOf(dayB), wb.days)
         assertTrue(wb.scheduleReason.contains("base de datos actual"))
         // Y en el Calendario, en su día, marcadas como provisionales (no «Sin día fijo»).
         assertEquals(DayBadge.PROVISIONAL, onADay(a)!!.badge)
@@ -272,7 +276,7 @@ class CierreM11Test {
 
     @Test fun r03_calendarIsNotEmptyDuringTheFirstCheck() = runBlocking {
         val ids = (1..4).map { i -> legacyWork("md-$i", "Obra $i", undated(10)) }
-        val copy = preMigrationCopy(ids.map { Triple(it, DayOfWeek.WEDNESDAY.value, "WEEKLY") }, lastChapterAt = millisAgo(3))
+        val copy = preMigrationCopy(ids.map { Triple(it, today.plusDays(2).dayOfWeek.value, "WEEKLY") }, lastChapterAt = millisAgo(3))
         repository.recoverPreviousSchedules(listOf(copy))
         assertTrue(ids.all { runBlocking { onADay(it) } != null })
         // Mientras se revisan (cada vez que se piden capítulos), el Calendario sigue con sus días.

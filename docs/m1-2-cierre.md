@@ -154,6 +154,32 @@ anteriores (las de M1 y M1.2 incluidas).
 la lectura de las firmas con objetos de Android simulados. La prueba de una descarga en curso usa una
 fuente simulada; la red real y el comportamiento de Android en segundo plano solo se ven en el teléfono.
 
+**Defecto en dos pruebas antiguas del Calendario (no en la app).** Al publicar, la compilación de main
+falló en `CierreM11Test.r01`: la prueba fijaba el martes y el viernes como días de publicación, y un
+martes, mientras no sale nada, la etiqueta correcta de ese día es «Pendiente» y no «Provisional».
+`r03` tenía el mismo problema con el miércoles. Se corrigieron **solo las pruebas** (ahora eligen días
+que no son hoy, como ya hacía `r02`); el Calendario no se ha tocado. Las 78 pruebas de
+`CierreM11Test`, `CalendarAcceptanceTest` y `RevisionV1089Test` se ejecutaron con la fecha del sistema
+simulada en cada día de la semana (del martes 15 al lunes 21 de diciembre de 2026): pasan los siete días.
+
+**Pruebas intermitentes (tampoco en la app).** En las ejecuciones completas de esta revisión fallaron
+de vez en cuando otras dos pruebas antiguas; las dos eran defectos de la propia prueba:
+
+- `ReaderBlackPagesTest.aPageThatNeverArrivesBecomesAnErrorAfterTheLimit` simulaba «una página que no
+  llega» con una espera real de 4 s, y con el equipo muy cargado la página podía llegar antes de mirar.
+  Ahora el servidor simulado retiene la página hasta que la petición se cancela (como una conexión real
+  al vencer el límite) y el reloj solo se adelanta cuando la petición ya está en marcha. El límite de 45 s
+  del lector no ha cambiado.
+- `AutoDownloadsTest.v1089_simultaneousAutomaticDownloads` anotaba las páginas descargadas en una lista
+  no sincronizada; como las descargas van en paralelo, a veces se perdía una anotación (47 de 48). La
+  lista es ahora sincronizada (también en `DownloadNoticesTest` y `CierreM12DeleteTest`, que la copiaban).
+
+En una de esas ejecuciones falló además, una sola vez, `ReaderBlackPagesTest.pagesComeBackAfterScrollingAwayInBothDirections`
+con un error de hilo de Compose durante la prueba (`CalledFromWrongThreadException`). No se ha vuelto a
+reproducir y no se conoce la causa: **queda como pendiente**, sin darlo por corregido.
+
+Esto no cambia el estado de las incidencias del lector, que siguen abiertas.
+
 ## 6. Lo que se mantiene de M1.2 (§14-§15)
 
 Concurrencia limitada, límites por fuente, prioridad de lo manual, reutilización de la caché, integridad

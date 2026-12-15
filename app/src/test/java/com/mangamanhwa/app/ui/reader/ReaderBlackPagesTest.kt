@@ -67,6 +67,8 @@ class ReaderBlackPagesTest {
     private val requests = ConcurrentHashMap<String, AtomicInteger>()
     @Volatile private var offline = false
     @Volatile private var delayMs = 0L
+    /** Si no es null, el servidor retiene las respuestas hasta que se abra o se cancele la petición (una página que no llega). */
+    @Volatile private var hold: java.util.concurrent.CountDownLatch? = null
     private lateinit var cacheDir: File
     private lateinit var loader: ImageLoader
 
@@ -75,6 +77,12 @@ class ReaderBlackPagesTest {
         requests.getOrPut(url) { AtomicInteger() }.incrementAndGet()
         if (offline) throw java.io.IOException("Sin conexión (simulada)")
         if (delayMs > 0) Thread.sleep(delayMs)
+        // Como una conexión real: si se cancela la petición (el límite de 45 s), deja de esperar.
+        hold?.let { h ->
+            while (!h.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (chain.call().isCanceled()) throw java.io.IOException("Canceled")
+            }
+        }
         val bytes = images[url]
         val builder = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
         if (bytes == null) builder.code(404).message("No").body("".toResponseBody(null)).build()
@@ -100,6 +108,8 @@ class ReaderBlackPagesTest {
     }
 
     @After fun tearDown() {
+        hold?.countDown()
+        hold = null
         pageTimeoutMs = PAGE_TIMEOUT_MS
         // El cargador de imágenes de Coil es de todo el proceso: no se deja a las pruebas siguientes.
         @OptIn(coil3.annotation.DelicateCoilApi::class) SingletonImageLoader.reset()
@@ -283,9 +293,17 @@ class ReaderBlackPagesTest {
     @Test fun aPageThatNeverArrivesBecomesAnErrorAfterTheLimit() {
         pageTimeoutMs = PAGE_TIMEOUT_MS
         val urls = listOf(page(0))
-        delayMs = 4_000
+        // La página no llega mientras dura la prueba (antes, 4 s reales: con el equipo muy cargado podía
+        // llegar antes de mirar). Y el reloj solo se adelanta cuando la petición ya está en marcha.
+        hold = java.util.concurrent.CountDownLatch(1)
         rule.mainClock.autoAdvance = false
         show(urls)
+        val started = System.currentTimeMillis()
+        while ((requests[urls[0]]?.get() ?: 0) == 0 && System.currentTimeMillis() - started < 20_000) {
+            rule.mainClock.advanceTimeByFrame()
+            Thread.sleep(10)
+        }
+        assertTrue("la página se ha pedido", (requests[urls[0]]?.get() ?: 0) > 0)
         rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2)
         assertTrue("a mitad del límite sigue cargando", !exists("${PAGE_FAILED_TAG}0") && !exists("${PAGE_READY_TAG}0"))
         rule.mainClock.advanceTimeBy(PAGE_TIMEOUT_MS / 2 + 1_000)

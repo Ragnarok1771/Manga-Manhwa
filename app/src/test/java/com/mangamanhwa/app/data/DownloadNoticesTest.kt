@@ -40,7 +40,8 @@ class DownloadNoticesTest {
     private var connected = true
     private var wifi = true
     private var free = 10L * 1024 * 1024 * 1024
-    private val fetched = mutableListOf<String>()
+    /** Páginas pedidas; las descargas van en paralelo, así que la lista es sincronizada. */
+    private val fetched: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
     private var onFetch: (String) -> Unit = {}
 
     private val manager get() = context.getSystemService(NotificationManager::class.java)
