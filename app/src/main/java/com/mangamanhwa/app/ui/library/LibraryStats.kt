@@ -167,11 +167,11 @@ fun computeStats(
     )
 }
 
-/** "2 h 15 min", "45 min", "menos de 1 min". */
+/** "2 h 15 min", "45 min", "< 1 min" (corto: cabe en la casilla del Resumen). */
 fun formatDuration(millis: Long): String {
     val minutes = millis / 60_000
     return when {
-        minutes <= 0 -> if (millis > 0) "menos de 1 min" else "0 min"
+        minutes <= 0 -> if (millis > 0) "< 1 min" else "0 min"
         minutes < 60 -> "$minutes min"
         minutes % 60 == 0L -> "${minutes / 60} h"
         else -> "${minutes / 60} h ${minutes % 60} min"

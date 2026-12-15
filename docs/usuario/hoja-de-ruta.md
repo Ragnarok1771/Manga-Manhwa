@@ -16,7 +16,7 @@ está en [docs/documento-maestro.md](../documento-maestro.md) y [docs/hoja-de-ru
 | MyAnimeList | Importar la lista y sincronizar estados y capítulos (opcional) |
 | Metadatos | MyAnimeList y MangaUpdates (sin cuenta) con su procedencia |
 | Copias de seguridad | Automáticas y manuales, restauración sin perder datos |
-| Ayuda | **Bienvenida** en la primera instalación y **centro de tutoriales** con 122 temas |
+| Ayuda | **Bienvenida** en la primera instalación y **centro de tutoriales** con 123 temas |
 
 ## Más adelante (sin empezar)
 

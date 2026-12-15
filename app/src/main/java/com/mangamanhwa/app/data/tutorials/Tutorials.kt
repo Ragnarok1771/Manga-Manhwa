@@ -338,8 +338,35 @@ object Tutorials {
             p("El orden elegido se recuerda y va en las copias de seguridad. El orden de las secciones de estado (por ejemplo, poner Plan para leer antes que Leyendo) se cambia aparte, en Ajustes › Biblioteca › Orden de las secciones.")
             go(SETTINGS_LIBRARY)
         }
-        topic("historial", "Historial y Resumen", "Lo que has leído") {
-            p("La pestaña Historial muestra lo leído por días (funciona sin conexión). Resumen muestra capítulos leídos, tiempo leyendo, rachas, estados, formatos, géneros favoritos y un mapa de actividad del último año.")
+        topic(
+            "historial", "Historial", "Lo que has leído, por días",
+            revision = 2,
+            changes = "Ahora se puede buscar y filtrar, y «Leído» sale del registro de capítulos leídos. El Resumen tiene su propio tema.",
+        ) {
+            p("En Biblioteca › Historial ves lo leído por días (Hoy, Ayer y las fechas anteriores), también sin conexión. Cada fila es una obra de ese día con su último capítulo, por qué página ibas o «Leído», el formato y la hora; «y N capítulos más» si abriste varios.")
+            steps(
+                "Toca la fila para seguir leyendo ese capítulo, o la portada para abrir la ficha.",
+                "Busca por el título, un título alternativo o un alias tuyo.",
+                "Filtra: Todo, Terminados o A medias.",
+                "La X quita esa fila; «Borrar todo» vacía la lista.",
+            )
+            p("«Leído» aparece cuando el capítulo consta como leído (según el criterio de Ajustes › Lector, o si lo marcaste a mano). Llegar a la última página no basta si tu criterio pide otra cosa: entonces verás la página.")
+            tip("Borrar el historial solo borra esta lista: se conservan el progreso, los capítulos leídos, los marcadores, las notas, las descargas, la Biblioteca y el Resumen.")
+            image("historial", "Historial con búsqueda y filtros (obras de ejemplo).")
+            go(LIBRARY)
+        }
+        topic("resumen", "Resumen", "Tu biblioteca en números y accesos a cada grupo") {
+            p("Biblioteca › Resumen cuenta lo guardado en el teléfono, sin conexión. Cada obra cuenta una vez aunque la leas en varias fuentes o esté vinculada a MyAnimeList.")
+            steps(
+                "Tu biblioteca: capítulos por leer (y en cuántas obras), obras al día, obras sin dato (no se sabe su último capítulo; no cuentan como 0) y lo descargado, con lo que ocupa.",
+                "Capítulos leídos, tiempo leyendo, días leyendo, rachas y qué parte de lo que empiezas terminas.",
+                "Mapa de actividad del último año: toca un día para ver cuánto leíste.",
+                "Por estado, por formato y géneros favoritos: el formato es el mismo que el de las tarjetas.",
+            )
+            p("Toca un dato para ver esas obras: los pendientes, un estado, un formato o un género abren la Biblioteca con ese filtro puesto (quítalo con «Quitar filtros»); lo descargado abre Descargas.")
+            tip("Lo descargado no incluye la caché temporal de imágenes ni lo que está en cola o con error.")
+            image("resumen", "Resumen (obras de ejemplo).")
+            go(LIBRARY)
         }
         topic("progreso", "Progreso", "Capítulos leídos y por dónde vas") {
             p("Shiori guarda el capítulo, la página y la posición dentro de la página. En la ficha, cada capítulo muestra si está leído o por qué página vas.")
@@ -837,7 +864,7 @@ object Tutorials {
             go(SETTINGS_READER)
         }
         topic("almacenamiento", "Almacenamiento", "Caché y descargas") {
-            p("En Ajustes › Almacenamiento ves cuánto ocupa la caché de imágenes y puedes borrarla, y cuánto ocupan las descargas (tócalo para verlas o borrarlas).")
+            p("En Ajustes › Almacenamiento ves cuánto ocupa la caché de imágenes y puedes borrarla, y cuánto ocupan las descargas (tócalo para verlas o borrarlas). Lo de las descargas son solo los capítulos ya guardados: no cuenta la caché ni lo que se está bajando.")
             p("El tamaño máximo de la caché (de 150 MB a 1 GB) se elige en Ajustes › Lector › Caché temporal de imágenes. Borrar la caché no quita descargas ni progreso.")
             go(SETTINGS_STORAGE)
         }

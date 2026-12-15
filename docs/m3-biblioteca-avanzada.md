@@ -249,6 +249,33 @@ tarjetas», «Búsqueda y filtros» y «Orden» pasan a revisión 2 (salen como 
 completados); «Estados» tiene un cambio menor y conserva su estado. Capturas nuevas: `biblioteca` y
 `biblioteca-filtros` (obras de ejemplo).
 
+## 2.3 Historial, Descargas y Resumen (M3-3, §11–§13)
+
+Sin cambios en la base de datos (v23): consultas nuevas de solo lectura, una para todo (nunca por fila).
+
+| Punto | Qué se hizo | Decisión y motivo |
+|---|---|---|
+| §11 «Leído» | Sale del registro de capítulos terminados (`chapter_progress.completed`), no de haber llegado a la última página | El criterio de leído se elige en Ajustes; antes podía decir «Leído» de un capítulo que no constaba como leído (y al revés) |
+| §11 Búsqueda y filtro | Por título guardado en el historial, títulos alternativos y alias; Todo / Terminados / A medias | Encuentra también obras que ya no están en la Biblioteca (por su título) |
+| §11 Fecha | Días según la zona horaria del teléfono (la misma que el resto de la app); la hora en cada fila | — |
+| §11 Formato | El mismo que la tarjeta de la Biblioteca (corrección manual incluida) | Antes se deducía del idioma |
+| §11 Borrar | Solo borra filas de `history` | Prueba que comprueba progreso, leídos, marcadores, notas, descargas, Biblioteca y Resumen |
+| §12 Descargas | Sin cambios en el motor; el espacio de Ajustes › Almacenamiento ya no cuenta archivos a medio escribir (`.part`) | Lo guardado a medias de capítulos con error está en la caché, aparte |
+| §13 Una obra, una vez | El Resumen usa la misma lista que la Biblioteca (identidad de la obra), así que las fuentes y MyAnimeList no cuentan como obras aparte | Se calcula una vez para las dos pantallas |
+| §13 Pendientes | Capítulos por leer, obras con pendientes, al día y sin dato | «Sin dato» se dice aparte: no se cuenta como 0 |
+| §13 Descargado | Obras, capítulos y espacio de lo terminado (lo mismo que la pestaña Descargas) | No cuenta caché, cola ni errores |
+| §13 Formatos y géneros | Mismo formato y mismos géneros que la Biblioteca (sin palabras de formato como «Webtoon» y sin repetidos por mayúsculas) | Así, tocar uno abre exactamente esas obras |
+| §13 Accesos | Pendientes, al día, sin dato, estados, formatos y géneros abren la Biblioteca con solo ese filtro; lo descargado abre Descargas | — |
+| §13 Valoradas, sin valorar y media | Llegan con las valoraciones (M3-4) | No se muestra lo que aún no existe |
+| §13 Rachas, tiempo y mapa | Se conservan como estaban (aprobados desde v1.0.19), sin ampliarlos | Las estadísticas avanzadas son de M7 |
+
+Corrección visual de paso: en «Tiempo leyendo», «menos de 1 min» no cabía y se veía «menos de 1»; ahora dice «< 1 min» y
+las cifras del Resumen pueden ocupar dos líneas.
+
+Pruebas: `LibraryHistoryResumenM3Test` (6) y dos más en `LibraryScreenM3Test` (pantallas de Historial y Resumen con
+capturas). Tutoriales: «Historial» pasa a revisión 2 y «Resumen» es un tema nuevo (123 temas); capturas `historial`
+y `resumen` con obras de ejemplo.
+
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
 
 - Con zoom en manga (derecha a izquierda) y en doble página: «Quitar zoom» aparece y vuelve a la vista normal
@@ -258,3 +285,6 @@ completados); «Estados» tiene un cambio menor y conserva su estado. Capturas n
   ordenador).
 - Descargas con error de antes de M2: su detalle explica que hace falta reintentarlas una vez.
 - Centro de tutoriales: el tema «Zoom» aparece como «Actualizado» si ya lo habías completado.
+- Historial: un capítulo terminado dice «Leído» y uno a medias su página; borrar el historial no cambia los leídos
+  de la ficha ni el Resumen.
+- Resumen: los números de «Tu biblioteca» cuadran con las tarjetas, y tocar uno abre esas obras.

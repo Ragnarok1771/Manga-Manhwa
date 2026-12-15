@@ -291,6 +291,18 @@ class DemoTour {
         back(); settle(1500)
         back(); settle(1000)
 
+        // M3: Historial (lo leído arriba) y Resumen, dentro de la Biblioteca.
+        tab("Biblioteca")
+        settle(1200)
+        rule.onAllNodesWithText("Historial").onFirst().performClick()
+        settle(1500)
+        shot("historial")
+        rule.onAllNodesWithText("Resumen").onFirst().performClick()
+        settle(1500)
+        shot("resumen")
+        rule.onAllNodesWithText("Biblioteca").onFirst().performClick()
+        settle(800)
+
         // Descargas (desde Ajustes).
         tab("Ajustes")
         settle(1200)
