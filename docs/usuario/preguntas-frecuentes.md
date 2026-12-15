@@ -26,6 +26,15 @@ No. MyAnimeList es opcional; MangaDex y MangaUpdates se consultan sin cuenta.
 **¿Pierdo algo al actualizar?**
 No. Antes de cambiar la base de datos se guarda una copia exacta, y las migraciones solo añaden.
 
+**Si quito una obra de la Biblioteca, ¿pierdo su progreso?**
+No. Quitarla (solo de Shiori, de MyAnimeList o de las dos) conserva tu progreso, historial, valoración, reseña,
+marcadores, notas y descargas; si la vuelves a añadir, vuelve con todo. Solo se borran si marcas aparte «Borrar
+también todos mis datos de esta obra» y lo confirmas dos veces.
+
+**¿Mi valoración o mi reseña se envían a MyAnimeList?**
+No. Son privadas y solo están en el móvil y en tus copias. Tu nota de MyAnimeList se muestra aparte y Shiori no
+la cambia.
+
 **¿Cómo paso todo a otro móvil?**
 Ajustes → Copias de seguridad → crear copia, y restaurarla en el otro móvil (las extensiones se vuelven
 a descargar y se comprueba su firma).

@@ -7,8 +7,8 @@ Cada bloque necesita la autorización del usuario. Con «SHIORI — Autorizació
 complementarios» quedan autorizados, **en este orden**: la **fase previa a M1** (Anexo I: fluidez del
 lector e integridad del progreso), **M1** (descargas automáticas) y **M1.1** (Anexo II: calendario,
 publicaciones y notificaciones). M2 se autorizó después («Cierre funcional de M1.2 e inicio de M2», su
-complemento y la autorización de cierre). M3 está autorizado («Aprobación funcional de M2 e inicio de M3»). No se
-empieza M4 ni los siguientes hasta recibir la aprobación. Los
+complemento y la autorización de cierre). M3 se autorizó con «Aprobación funcional de M2 e inicio de M3» y su cierre con «Aprobación de M3-5 y autorización
+del cierre M3-6». No se empieza M4 ni los siguientes hasta recibir la autorización expresa. Los
 requisitos no se reducen por los límites de uso; si algo queda pendiente o bloqueado, se documenta.
 
 ## Orden de los bloques
@@ -19,7 +19,7 @@ requisitos no se reducen por los límites de uso; si algo queda pendiente o bloq
 | M1 | Descargas automáticas por obra | **Implementado** — ver `docs/m1-descargas-automaticas.md` (pendiente de comprobar en el móvil) |
 | M1.1 | Calendario, publicaciones y notificaciones (Anexo II) | **Implementado** (pendiente de comprobar en el móvil; `docs/m1-1-calendario.md`) |
 | M2 | Lector avanzado (con el cierre funcional de M1.2 y su complemento) | **Implementado** (pendiente de comprobar en el móvil; `docs/m2-lector-avanzado.md`, matriz en `docs/m2-matriz-pruebas.md`) |
-| M3 | Biblioteca avanzada, valoraciones y reseñas (con las correcciones iniciales de M2) | **Autorizado, en curso** («Aprobación funcional de M2 e inicio de M3») |
+| M3 | Biblioteca avanzada, valoraciones y reseñas (con las correcciones iniciales de M2) | **Implementado** (pendiente de comprobar en el móvil; `docs/m3-biblioteca-avanzada.md`, matriz en `docs/m3-matriz-pruebas.md`) |
 | M4 | Colecciones manuales e inteligentes | Sin autorizar |
 | M5 | Inicio, Explorar y Descubrir | Sin autorizar |
 | M6 | AniList | Sin autorizar |
@@ -90,6 +90,34 @@ con revisiones, y que el índice público `docs/usuario/tutoriales.md` coincide 
 títulos, resúmenes, orden y contadores). Las pruebas no sustituyen la revisión del contenido: se revisa a
 mano en cada entrega. El centro de tutoriales evoluciona junto con Shiori, no es una colección de
 instrucciones de versiones anteriores.
+
+## Regla permanente: guía de comprobación y resumen de cambios en cada entrega
+
+Recibida con «SHIORI — Aprobación de M3-5 y autorización del cierre M3-6». Se aplica a **todas las versiones
+finales y actualizaciones futuras**, junto con la regla de tutoriales y documentación.
+
+**1. Guía de comprobación en el teléfono** (`checklist-telefono.md`; en M3, `docs/m3-checklist-telefono.md`), aparte
+del informe técnico. Cada comprobación lleva:
+
+1. el nombre de la funcionalidad;
+2. si es nueva, modificada o corregida;
+3. su ubicación exacta en Shiori;
+4. los pasos concretos;
+5. el resultado esperado;
+6. el resultado incorrecto que cuenta como fallo;
+7. el tiempo aproximado o las condiciones necesarias;
+8. espacio para marcar Correcto, Error o Pendiente, con observaciones.
+
+Con capturas reales donde ayuden y sin frases genéricas. Se organiza en: **A. Prioritarias** (cortas, para
+evaluar y autorizar el bloque siguiente), **B. Completas** (todo lo nuevo o modificado), **C. Regresión** y **D. Uso
+prolongado** (fallos intermitentes, sesiones largas y publicaciones futuras). No se pide repetir lo que ya
+prueban las pruebas automáticas. No se obliga a borrar datos importantes: para operaciones destructivas o
+remotas se recomienda una obra de prueba y una copia previa. Nada modifica la cuenta de MyAnimeList sin
+autorización del usuario: esos puntos se marcan como opcionales.
+
+**2. Resumen de cambios** (en M3, `docs/m3-novedades.md`), comprensible para el usuario: funcionalidades añadidas,
+modificadas, rediseños, errores corregidos, limitaciones conocidas, lo pendiente de comprobar y dónde están los
+controles nuevos. Distingue lo nuevo de lo que ya existía y no se limita a nombres de archivos.
 
 Se conserva en todos los bloques: identidad permanente, progreso sin conexión, restauración del
 lector, precarga, gestión de proveedores, MyAnimeList, notificaciones, copias de seguridad, seguridad
@@ -318,6 +346,33 @@ pruebas con su nivel real: `docs/m2-matriz-pruebas.md`; medición antes/después
   hasta comprobarlas en él: páginas negras, tirones en sesiones largas, capítulos que no quedan leídos,
   rendimiento real de la precarga y descargas automáticas de publicaciones futuras.
 - **M3 no empieza sin autorización.**
+
+## M3 — Biblioteca avanzada, valoraciones y reseñas (implementado)
+
+Autorizado con «SHIORI — Aprobación funcional de M2 e inicio de M3» (con las correcciones iniciales de M2), las
+aprobaciones de M3-4 y M3-5 y la autorización del cierre M3-6. Detalle: `docs/m3-biblioteca-avanzada.md`; matriz
+de las 36 pruebas: `docs/m3-matriz-pruebas.md`; guía para el teléfono: `docs/m3-checklist-telefono.md`; resumen
+para el usuario: `docs/m3-novedades.md`.
+
+- Correcciones de M2: «Quitar zoom» en todos los modos, gestos con zoom en los modos de páginas, memoria al
+  guardar lo bajado de un capítulo fallido, descargas fallidas de antes de M2, formatos de imagen por versión de
+  Android.
+- Biblioteca: recuentos por estado, búsqueda por títulos alternativos y alias, filtros combinables, orden en los
+  dos sentidos recordado y en las copias, tarjetas con valoración, pendientes y descargas.
+- Historial con «Leído» real, búsqueda y filtro; Resumen con datos de la Biblioteca y accesos a cada grupo.
+- Valoraciones rápida y avanzada con pesos e historial de pesos (base de datos v24); reseñas con spoilers
+  (base de datos v25). Locales y privadas.
+- Quitar de Shiori, de MyAnimeList o de los dos, conservando los datos; borrar los datos personales solo con
+  consentimiento aparte; protección frente a reimportaciones; todo en las copias.
+- Decisiones confirmadas en la aprobación de M3-5: identidad permanente y vínculo con MyAnimeList conservados al
+  borrar; spoilers que se vuelven a ocultar al salir de la ficha (también el título); eliminación múltiple solo
+  local; restaurar una copia antigua puede devolver una obra a la Biblioteca sin pisar lo más reciente ni
+  provocar descargas o sincronizaciones.
+- Tutoriales (131 temas), README y manual al día.
+- Implementado y probado automáticamente; **pendiente de verificar en el teléfono**. Siguen **abiertas** hasta
+  comprobarlas en él: páginas negras, tirones en sesiones largas, capítulos que no quedan leídos, rendimiento
+  real de la precarga y descargas automáticas de publicaciones futuras.
+- **M4 no empieza sin autorización expresa.**
 
 ## M10 — Bienvenida y centro de tutoriales (adelantado en la revisión de la v1.0.89)
 

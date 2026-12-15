@@ -14,6 +14,17 @@
   [hoja de ruta interna](../hoja-de-ruta.md).
 - El lector avanzado (M2: doble página, ajustes, orientación, brillo, pantalla completa, zoom vertical,
   tarjeta de fin, marcadores y notas) está probado automáticamente, no todavía en el teléfono.
+- La biblioteca avanzada (M3: pestañas, filtros, orden, Historial, Resumen, valoraciones, reseñas y quitar obras)
+  está probada automáticamente, no todavía en el teléfono.
+- Las valoraciones y reseñas de Shiori son privadas y locales: no se envían a MyAnimeList ni a ningún sitio, y
+  no se sincronizan entre móviles más que con las copias de seguridad. La puntuación de la comunidad de
+  MyAnimeList no se muestra ni se usa.
+- Quitar varias obras a la vez («Gestionar lista») solo las quita de Shiori. Para quitar una obra de tu lista de
+  MyAnimeList, se hace de una en una desde su ficha, y necesita conexión.
+- Borrar todos los datos de una obra no se puede deshacer, salvo restaurando una copia de seguridad anterior.
+  Se conservan su identidad y su vínculo con MyAnimeList, para que no se duplique si vuelves a ella.
+- El tiempo leyendo, las rachas y el mapa de actividad del Resumen se guardan por día, no por obra: borrar los
+  datos de una obra no los cambia.
 - El zoom vertical amplía lo que ya está dibujado: no vuelve a cargar las imágenes. Una página más ancha que
   la pantalla se carga con el ancho de la pantalla, así que ampliada puede verse algo menos nítida que el
   original (las tiras, más estrechas, se ven con todo su detalle). Llega hasta 3×.

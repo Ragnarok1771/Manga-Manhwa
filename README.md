@@ -39,7 +39,7 @@ Lector y biblioteca de manga, manhwa y manhua para Android
 <td width="50%" valign="top">
 
 **📚 Biblioteca personal**<br>
-Cinco estados (Leyendo, Pausado, Plan para leer, Completado, Abandonado) con su recuento, historial por días, búsqueda también por títulos alternativos y alias, filtros combinables (estado, formato, publicación, pendientes, descargas y géneros), orden en los dos sentidos y vista en cuadrícula o lista con los capítulos por leer y los descargados.
+Cuatro pestañas (Biblioteca, Historial, Descargas y Resumen). Cinco estados con su recuento, búsqueda también por títulos alternativos y alias, filtros combinables (estado, formato, publicación, pendientes, descargas, géneros y tu valoración), orden en los dos sentidos y vista en cuadrícula o lista con los capítulos por leer y los descargados.
 
 </td>
 <td width="50%" valign="top">
@@ -108,6 +108,20 @@ Automáticas en la carpeta que elijas y restauración que junta datos sin borrar
 <tr>
 <td valign="top">
 
+**⭐ Valoraciones y reseñas**<br>
+Tu nota de 1 a 10 en medios puntos, o una valoración avanzada por criterios con pesos que tú eliges, y tu reseña con protección de spoilers. Privadas y sin conexión: no se envían a MyAnimeList.
+
+</td>
+<td valign="top">
+
+**🗑️ Quitar sin perder nada**<br>
+Quita una obra de Shiori, de tu lista de MyAnimeList o de las dos, viendo antes qué se conserva. Tus datos solo se borran si lo pides aparte y lo confirmas dos veces.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 **🎓 Tutoriales completos**<br>
 131 temas en 12 categorías dentro de la app, con pasos y capturas. Funcionan sin conexión.
 
@@ -149,6 +163,13 @@ Se instala y se usa. Shiori no trae ni recomienda repositorios de extensiones: d
 <img src="docs/img/capturas/lector-fin.webp" width="160" alt="Tarjeta de fin del capítulo">
 
 <sub>Zoom en la lectura vertical · Doble página · Ajustes del lector · Fin del capítulo</sub>
+
+<img src="docs/img/capturas/ficha-valoracion.webp" width="160" alt="Valoración avanzada">
+<img src="docs/img/capturas/ficha-resena.webp" width="160" alt="Escribir una reseña">
+<img src="docs/img/capturas/resumen.webp" width="160" alt="Resumen de la biblioteca">
+<img src="docs/img/capturas/quitar-obra.webp" width="160" alt="Quitar una obra">
+
+<sub>Valoración avanzada · Reseña · Resumen · Quitar una obra conservando tus datos</sub>
 
 </div>
 

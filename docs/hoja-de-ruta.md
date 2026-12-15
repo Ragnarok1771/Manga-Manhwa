@@ -103,6 +103,20 @@ implementa hasta que lo autorice el usuario.** Este documento no sustituye al do
       de publicaciones futuras.
     - Trabajo detenido aquí: **M3 no empieza sin autorización.**
 
+13. **M3: biblioteca avanzada, valoraciones y reseñas** (con las correcciones iniciales de M2): «Quitar zoom» y
+    gestos con zoom en los modos de páginas, memoria de los capítulos fallidos, descargas fallidas antiguas;
+    organización de la Biblioteca (recuentos, búsqueda por alternativos, filtros, orden, tarjetas); Historial y
+    Resumen; valoraciones rápida y avanzada con pesos (base de datos v24); reseñas con spoilers y quitar obras de
+    Shiori, de MyAnimeList o de los dos, conservando los datos (base de datos v25); copias; tutoriales (131
+    temas). Detalle: `docs/m3-biblioteca-avanzada.md`, `docs/m3-matriz-pruebas.md`,
+    `docs/m3-checklist-telefono.md` y `docs/m3-novedades.md`.
+    - Implementado y probado automáticamente (36 pruebas de la matriz y las pedidas al aprobar M3-5).
+    - **Pendiente de verificar en el teléfono:** todo M3 (guía en `docs/m3-checklist-telefono.md`).
+    - Regresiones que siguen **abiertas** hasta comprobarlas en el teléfono: páginas negras, tirones en
+      sesiones largas, capítulos que no quedan leídos, rendimiento de la precarga y descargas automáticas
+      de publicaciones futuras.
+    - Trabajo detenido aquí: **M4 no empieza sin autorización expresa.**
+
 ### Comprobaciones pendientes de la etapa C (no se borran)
 
 - MyAnimeList sin cuenta conectada contra el servicio real (la compilación publicada recibe el Client

@@ -9,6 +9,7 @@ está en [docs/documento-maestro.md](../documento-maestro.md) y [docs/hoja-de-ru
 | Área | Qué incluye |
 |---|---|
 | Biblioteca y lectura | Cinco estados, historial, lector de páginas y vertical, regreso exacto a la página, capítulos leídos fiables |
+| Biblioteca avanzada (M3) | Pestañas Biblioteca, Historial, Descargas y Resumen; filtros combinables y orden en los dos sentidos; valoración rápida y avanzada con pesos; reseñas con spoilers ocultos; quitar de Shiori, de MyAnimeList o de los dos conservando tus datos; todo en las copias |
 | Lector avanzado (M2) | Modo automático explicado, doble página, ajuste de página, orientación, brillo, pantalla completa, zoom en vertical, tarjeta de fin, marcadores y notas; ajustes por obra, generales o solo ahora |
 | Fuentes | MangaDex y extensiones compatibles con Mihon (repositorios que añades tú), comparación de proveedores y cambio de fuente |
 | Sin conexión | Descargas manuales y **descargas automáticas por obra**, con aviso de progreso, Pausar, Reanudar y Cancelar |
@@ -22,7 +23,6 @@ está en [docs/documento-maestro.md](../documento-maestro.md) y [docs/hoja-de-ru
 
 | Bloque | Idea |
 |---|---|
-| Biblioteca avanzada | Valoraciones y reseñas propias |
 | Colecciones | Agrupar obras a mano o con reglas |
 | Inicio, Explorar y Descubrir | Más personalización de cada pantalla |
 | AniList | Solo si su uso queda autorizado: hoy **no se consulta** |
