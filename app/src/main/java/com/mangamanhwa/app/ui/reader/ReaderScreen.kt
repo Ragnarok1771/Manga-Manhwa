@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -102,6 +104,8 @@ import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 fun ReaderScreen(
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
+    /** Abrir un marcador de otra fuente en la suya (M2 §13: no se traslada a la que se está leyendo). */
+    onOpenElsewhere: (com.mangamanhwa.app.data.bookmarks.BookmarkEntity) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var overlay by remember { mutableStateOf(true) }
@@ -118,6 +122,31 @@ fun ReaderScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var previewBrightness by remember { mutableStateOf<Float?>(null) }
     var endCardShown by remember(state.chapter?.id) { mutableStateOf(false) }
+    // M2 §13-14: marcadores y notas.
+    var bookmarksOpen by remember { mutableStateOf(false) }
+    val toastContext = LocalContext.current
+    val say: (String) -> Unit = { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_SHORT).show() }
+    val markedHere = remember(state.bookmarks, state.currentPage, state.chapter?.id, overlay, bookmarksOpen) { viewModel.bookmarkHere() != null }
+    if (bookmarksOpen) {
+        com.mangamanhwa.app.ui.bookmarks.BookmarksSheet(
+            bookmarks = state.bookmarks,
+            notes = state.notes,
+            onOpen = { b ->
+                bookmarksOpen = false
+                if (!viewModel.openBookmark(b)) onOpenElsewhere(b)
+            },
+            onDelete = { viewModel.deleteBookmark(it.id) },
+            onSaveNote = { b, text -> viewModel.setBookmarkNote(b.id, text) },
+            onOpenChapterNote = null,
+            onSaveChapterNoteOf = viewModel::setNoteOf,
+            onDismiss = { bookmarksOpen = false },
+            currentSource = state.chapter?.mangaId,
+            markedHere = markedHere,
+            onMarkHere = { viewModel.toggleBookmark(say) },
+            chapterNote = state.chapterNote,
+            onSaveChapterNote = viewModel::setChapterNote,
+        )
+    }
     if (settingsOpen) {
         ReaderSettingsSheet(
             layers = state.prefs,
@@ -420,6 +449,9 @@ fun ReaderScreen(
                     onModeChange = viewModel::setMode,
                     onDiagnose = { diagnose = true },
                     onSettings = { settingsOpen = true },
+                    bookmarked = markedHere,
+                    onBookmark = { viewModel.toggleBookmark(say) },
+                    onBookmarks = { bookmarksOpen = true },
                     onChapters = { picker = true }.takeIf { state.chapters.isNotEmpty() },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
@@ -824,6 +856,9 @@ private fun TopOverlay(
     onModeChange: (ReaderMode) -> Unit,
     onDiagnose: () -> Unit,
     onSettings: () -> Unit,
+    bookmarked: Boolean,
+    onBookmark: () -> Unit,
+    onBookmarks: () -> Unit,
     onChapters: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -854,6 +889,14 @@ private fun TopOverlay(
                 Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Capítulos", tint = Color.White)
             }
         }
+        // Marcador de la página que se ve (M2 §13): tocar lo pone o lo quita.
+        IconButton(onClick = onBookmark, modifier = Modifier.testTag("boton-marcador")) {
+            Icon(
+                if (bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                contentDescription = if (bookmarked) "Quitar el marcador de esta página" else "Marcar esta página",
+                tint = if (bookmarked) MaterialTheme.colorScheme.primary else Color.White,
+            )
+        }
         // Esconde las dos barras: solo queda el manga en pantalla (tocar el centro las vuelve a mostrar).
         IconButton(onClick = onHide) {
             Icon(Icons.Default.Fullscreen, contentDescription = "Pantalla completa", tint = Color.White)
@@ -877,6 +920,10 @@ private fun TopOverlay(
                         onClick = { menu = false; onModeChange(mode) },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("Marcadores y notas…") },
+                    onClick = { menu = false; onBookmarks() },
+                )
                 DropdownMenuItem(
                     text = { Text("Ajustes del lector…") },
                     onClick = { menu = false; onSettings() },

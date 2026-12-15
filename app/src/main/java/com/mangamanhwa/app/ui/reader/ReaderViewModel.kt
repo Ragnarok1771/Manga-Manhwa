@@ -70,7 +70,15 @@ data class ReaderState(
     val chapterRead: Boolean = false,
     /** Estado de publicación de la obra según su fuente (completed, ongoing…), si lo da. */
     val workStatus: String? = null,
-)
+    /** Marcadores de la obra (M2 §13), del más nuevo al más antiguo. */
+    val bookmarks: List<com.mangamanhwa.app.data.bookmarks.BookmarkEntity> = emptyList(),
+    /** Notas de capítulos de la obra (M2 §14). */
+    val notes: List<com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity> = emptyList(),
+) {
+    /** Nota del capítulo abierto, si la tiene. */
+    val chapterNote: com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity?
+        get() = chapter?.let { c -> notes.firstOrNull { it.chapterId == c.id } }
+}
 
 /**
  * Búsqueda de alternativa para la página [page] del capítulo [chapterId]: primero en las fuentes
@@ -109,6 +117,9 @@ class ReaderViewModel(
      * lector (el argumento de navegación, que Android también restaura).
      */
     private val saved: SavedStateHandle,
+    /** Abrir [initialChapterId] en esta página y altura (un marcador); null = donde toque. */
+    openAtPage: Int? = null,
+    openAtOffset: Int = 0,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = _state.asStateFlow()
@@ -234,8 +245,16 @@ class ReaderViewModel(
 
     private data class Position(val page: Int, val offset: Int)
 
+    /** Un marcador que abrir: su capítulo y su posición (se aplica al abrir ese capítulo). */
+    private var target: Pair<String, Position>? = null
+
+    /** La obra de Shiori del capítulo abierto (la del progreso) y quién observa sus marcadores. */
+    private var workId: String? = null
+    private var bookmarksJob: Job? = null
+
     init {
         val restoredChapter = saved.get<String>(KEY_CHAPTER)
+        if (restoredChapter == null && openAtPage != null) target = initialChapterId to Position(openAtPage.coerceAtLeast(0), openAtOffset)
         if (restoredChapter != null) {
             // Android cerró la app y la ha vuelto a abrir: se sigue por donde se iba, sin saltar al siguiente.
             firstOpen = false
@@ -300,7 +319,7 @@ class ReaderViewModel(
                     ?: error("No se encontró el capítulo.")
                 val before = repository.progress(chapter.id)
                 // Ya leído y no se estaba releyendo: "Continuar" abre el siguiente.
-                if (firstOpen && advanceIfRead && before?.completed == true && !rereading(before)) {
+                if (firstOpen && advanceIfRead && target == null && before?.completed == true && !rereading(before)) {
                     Chapters.next(chapters, chapter)?.let {
                         chapter = it
                         requestedChapterId = it.id
@@ -320,7 +339,10 @@ class ReaderViewModel(
                 metrics.pageList(System.currentTimeMillis() - listStart, fromPrefetch = prepared != null)
                 if (pages.isEmpty()) error("Este capítulo no tiene páginas.")
                 val progress = repository.progress(chapter.id)
-                val resumeAt = restore?.takeIf { chapter.id == saved.get<String>(KEY_CHAPTER) }
+                val marked = target?.takeIf { it.first == chapter.id }?.second
+                target = null
+                val resumeAt = marked
+                    ?: restore?.takeIf { chapter.id == saved.get<String>(KEY_CHAPTER) }
                     // A medias, o releyéndolo (ya leído, pero se dejó antes del final): por donde se iba.
                     ?: progress?.takeIf { !it.completed || rereading(it) }
                         ?.let { Position(it.lastPage, it.pageOffset) }
@@ -343,6 +365,7 @@ class ReaderViewModel(
                     repository.saveProgress(openChapter, start, pages.size, openManga, offset, canComplete = false, workId = openWork?.invoke())
                 }
                 writer.awaitIdle()
+                watchBookmarks(chapter)
                 _state.update {
                     it.copy(
                         chapter = chapter,
@@ -383,6 +406,90 @@ class ReaderViewModel(
     }
 
     fun retry() = openChapter(requestedChapterId)
+
+    // ---- Marcadores y notas (M2 §13-14): locales; nunca cambian el progreso ni lo leído ----
+
+    /** La obra del capítulo abierto (la misma que el progreso) y sus marcadores y nota, al momento. */
+    private suspend fun watchBookmarks(chapter: Chapter) {
+        val work = runCatching { repository.workForReading(chapter, manga, workOf(chapter)?.invoke()) }.getOrNull()
+        if (work == workId && bookmarksJob?.isActive == true) return
+        workId = work
+        bookmarksJob?.cancel()
+        if (work == null) return
+        bookmarksJob = viewModelScope.launch {
+            launch { repository.bookmarks.observe(work).collect { list -> _state.update { it.copy(bookmarks = list) } } }
+            launch { repository.bookmarks.observeNotes(work).collect { list -> _state.update { it.copy(notes = list) } } }
+        }
+    }
+
+    /** El marcador de la página que se ve (y su altura en una tira larga), si lo hay. */
+    fun bookmarkHere(): com.mangamanhwa.app.data.bookmarks.BookmarkEntity? {
+        val s = _state.value
+        val chapter = s.chapter ?: return null
+        val offset = if (s.mode == ReaderMode.VERTICAL) offsetNow else 0
+        return s.bookmarks.firstOrNull {
+            it.chapterId == chapter.id && it.page == s.currentPage &&
+                kotlin.math.abs(it.pageOffset - offset) < com.mangamanhwa.app.data.bookmarks.BookmarkStore.SAME_SPOT
+        }
+    }
+
+    /** Pone un marcador donde se está leyendo; si ya lo hay, lo quita. */
+    fun toggleBookmark(onDone: (String) -> Unit = {}) {
+        val s = _state.value
+        val chapter = s.chapter ?: return
+        val work = workId ?: return
+        val here = bookmarkHere()
+        val page = s.currentPage
+        val offset = if (s.mode == ReaderMode.VERTICAL) offsetNow else 0
+        viewModelScope.launch {
+            if (here != null) {
+                repository.bookmarks.delete(here.id)
+                onDone("Marcador quitado")
+            } else {
+                repository.bookmarks.add(work, chapter.mangaId, chapter.id, chapter.number, chapter.title, page, s.pages.size, offset)
+                onDone("Marcador en la página ${page + 1}")
+            }
+        }
+    }
+
+    fun deleteBookmark(id: String) {
+        viewModelScope.launch { repository.bookmarks.delete(id) }
+    }
+
+    fun setBookmarkNote(id: String, note: String?) {
+        viewModelScope.launch { repository.bookmarks.setNote(id, note) }
+    }
+
+    /** Guarda (o, vacía, borra) la nota del capítulo abierto. */
+    fun setChapterNote(text: String?) {
+        val chapter = _state.value.chapter ?: return
+        val work = workId ?: return
+        viewModelScope.launch {
+            repository.bookmarks.setChapterNote(work, chapter.mangaId, chapter.id, chapter.number, chapter.title, text)
+        }
+    }
+
+    /** Cambia (o, vacía, borra) una nota de capítulo ya guardada (de cualquier capítulo de la obra). */
+    fun setNoteOf(note: com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity, text: String?) {
+        viewModelScope.launch {
+            repository.bookmarks.setChapterNote(note.workId, note.sourceId, note.chapterId, note.chapterNumber, note.chapterTitle, text)
+        }
+    }
+
+    /**
+     * Va a un marcador. Si es de un capítulo de la fuente que se está leyendo (o del mismo capítulo), lo
+     * abre aquí, en su página y altura; si es de otra fuente, devuelve false: lo abre la pantalla con su
+     * fuente original (el marcador no se traslada a otra fuente).
+     */
+    fun openBookmark(b: com.mangamanhwa.app.data.bookmarks.BookmarkEntity): Boolean {
+        val here = b.chapterId == _state.value.chapter?.id || chapters.any { it.id == b.chapterId }
+        if (!here) return false
+        target = b.chapterId to Position(b.page, b.pageOffset)
+        // Lo que se está leyendo queda guardado como siempre; el marcador no cambia nada por sí mismo.
+        requestedChapterId = ""
+        openChapter(b.chapterId)
+        return true
+    }
 
     private suspend fun onDisk(url: String): Boolean = try {
         imageCached(url)

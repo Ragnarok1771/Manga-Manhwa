@@ -956,6 +956,35 @@ class DetailViewModel(
 
     fun consumeMoved() = remote.update { it.copy(movedTo = null) }
 
+    // ---- Marcadores y notas de la obra (M2 §13-14): de todas sus fuentes, cada uno con la suya ----
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val bookmarks: StateFlow<List<com.mangamanhwa.app.data.bookmarks.BookmarkEntity>> =
+        repository.works.observeWorkId(mangaId)
+            .flatMapLatest { workId -> workId?.let { repository.bookmarks.observe(it) } ?: flowOf(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val chapterNotes: StateFlow<List<com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity>> =
+        repository.works.observeWorkId(mangaId)
+            .flatMapLatest { workId -> workId?.let { repository.bookmarks.observeNotes(it) } ?: flowOf(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun deleteBookmark(id: String) {
+        viewModelScope.launch { repository.bookmarks.delete(id) }
+    }
+
+    fun setBookmarkNote(id: String, note: String?) {
+        viewModelScope.launch { repository.bookmarks.setNote(id, note) }
+    }
+
+    /** Cambia (o, vacía, borra) la nota de un capítulo. */
+    fun setChapterNote(note: com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity, text: String?) {
+        viewModelScope.launch {
+            repository.bookmarks.setChapterNote(note.workId, note.sourceId, note.chapterId, note.chapterNumber, note.chapterTitle, text)
+        }
+    }
+
     fun malDismiss() = remote.update { it.copy(malResults = null, malError = null, malSearching = false) }
 
     fun setStatus(status: ReadingStatus) {

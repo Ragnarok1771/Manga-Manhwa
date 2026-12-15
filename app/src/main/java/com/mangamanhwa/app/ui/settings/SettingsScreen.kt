@@ -244,6 +244,26 @@ private fun ReaderPage(settings: Settings, repo: SettingsRepository) {
             }
         }
     }
+    // M2 §22: los demás ajustes del lector, generales (los mismos que la hoja del lector, nivel «General»).
+    var readerSheet by remember { mutableStateOf(false) }
+    ActionRow(
+        "Doble página, ajuste, orientación, brillo y pantalla completa",
+        "Ahora: ${settings.reader.doublePage.label.lowercase()} · ${settings.reader.fit.label.lowercase()} · " +
+            "${settings.reader.orientation.label.lowercase()} · brillo ${if (settings.reader.brightness == null) "del sistema" else "propio"}",
+    ) { readerSheet = true }
+    if (readerSheet) {
+        val layers by androidx.compose.runtime.produceState(com.mangamanhwa.app.data.ReaderPrefLayers(), settings) {
+            value = repo.readerLayers(emptyList())
+        }
+        com.mangamanhwa.app.ui.reader.ReaderSettingsSheet(
+            layers = layers,
+            autoReason = null,
+            onSet = { option, value, _ -> scope.launch { repo.setReaderOption(option, value) } },
+            onPreviewBrightness = {},
+            onDismiss = { readerSheet = false },
+            generalOnly = true,
+        )
+    }
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
     Section("Marcar capítulos como leídos")
     com.mangamanhwa.app.data.CompletionMode.entries.forEach { mode ->

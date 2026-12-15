@@ -421,9 +421,9 @@ class DownloadErrorsM2Test {
             }
             close()
         }
-        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_21_22).build()
+        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23).build()
         try {
-            assertEquals(22, migrated.openHelper.readableDatabase.version)
+            assertEquals(23, migrated.openHelper.readableDatabase.version)
             val rows = migrated.downloadDao().all().associateBy { it.chapterId }
             assertEquals(DownloadState.DONE, rows["c1"]!!.downloadState)
             assertEquals(1234L, rows["c1"]!!.bytes)

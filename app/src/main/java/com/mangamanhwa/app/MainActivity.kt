@@ -105,7 +105,14 @@ import kotlinx.serialization.Serializable
 @Serializable data class DetailRoute(val mangaId: String, val downloaded: Boolean = false)
 /** Centro de tutoriales; [category]/[topic]: dónde empezar (null: la portada). */
 @Serializable data class TutorialsRoute(val category: String? = null, val topic: String? = null)
-@Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val advance: Boolean = false)
+/** [page]/[offset]: abrir en esa página y altura (un marcador); -1 = donde toque. */
+@Serializable data class ReaderRoute(
+    val mangaId: String,
+    val chapterId: String,
+    val advance: Boolean = false,
+    val page: Int = -1,
+    val offset: Int = 0,
+)
 
 private data class TopLevel(
     val route: Any,
@@ -424,6 +431,9 @@ private fun App() {
                     },
                     onBack = { NavGuard.back(navController, entry) },
                     onRead = { chapterId -> NavGuard.navigate(navController, entry, ReaderRoute(route.mangaId, chapterId)) },
+                    onReadAt = { sourceId, chapterId, page, offset ->
+                        NavGuard.navigate(navController, entry, ReaderRoute(sourceId, chapterId, page = page, offset = offset))
+                    },
                     onReplace = { id ->
                         if (NavGuard.isActive(navController, entry)) {
                             navController.navigate(DetailRoute(id)) { popUpTo(entry.destination.id) { inclusive = true } }
@@ -438,9 +448,19 @@ private fun App() {
                         ReaderViewModel(
                             route.mangaId, route.chapterId, container.repository, container.settings, route.advance,
                             createSavedStateHandle(),
+                            openAtPage = route.page.takeIf { it >= 0 },
+                            openAtOffset = route.offset,
                         )
                     },
                     onBack = { NavGuard.back(navController, entry) },
+                    onOpenElsewhere = { b ->
+                        // Otra fuente: un lector nuevo con la fuente del marcador, en lugar de este.
+                        if (NavGuard.isActive(navController, entry)) {
+                            navController.navigate(ReaderRoute(b.sourceId, b.chapterId, page = b.page, offset = b.pageOffset)) {
+                                popUpTo(entry.destination.id) { inclusive = true }
+                            }
+                        }
+                    },
                 )
             }
         }

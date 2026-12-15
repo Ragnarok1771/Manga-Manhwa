@@ -51,10 +51,10 @@ class MigrationV18Test {
             close()
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
             .build()
         try {
-            assertEquals(22, db.openHelper.readableDatabase.version)
+            assertEquals(23, db.openHelper.readableDatabase.version)
             // v21: la obra sigue con descarga automática y sigue la modalidad general.
             assertNull(db.autoDownloadDao().get("w:1")!!.mode)
             val event = db.publicationEventDao().all().single()

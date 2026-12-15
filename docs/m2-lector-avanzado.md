@@ -297,6 +297,52 @@ restauración, precarga, fluidez, leídos, fin de capítulo) siguen pasando.
 desde la extensión y ver «Páginas (derecha a izquierda)», doble página en horizontal, la tarjeta de fin en
 los dos modos, orientación y brillo.
 
+### 4.6 Marcadores y notas (§13-§14)
+
+**Marcadores.** En el lector, el icono del marcador de la barra superior guarda la página que se ve; si ya
+está marcada, la desmarca. En la lectura vertical guarda también la altura dentro de la página, porque una
+tira larga puede medir varias pantallas. Dos marcadores en la misma página a menos del 5 % de su alto son
+el mismo: no se duplica. Cada marcador guarda:
+
+- la obra, la fuente y el capítulo;
+- el número y el título del capítulo, para mostrarlo aunque la fuente ya no esté;
+- la página, cuántas tenía el capítulo y la altura;
+- una nota opcional y las fechas.
+
+**Dónde se ven.** Menú del lector → «Marcadores y notas…», y en la ficha el botón «Marcadores y notas: N
+marcadores · M notas», que solo aparece si hay alguno. La lista muestra, por ejemplo, «Cap. 12 · Página 5
+de 30 (hacia el 40 % de la página)» y la nota. Tocar un marcador lo abre en su página y altura. Cada
+marcador se edita (su nota) y se borra uno a uno, con confirmación.
+
+**Cambio de fuente.** Un marcador se queda en la fuente y el capítulo donde se creó: no se traslada a otra
+fuente, porque los números de página no tienen por qué coincidir. Desde el lector de otra fuente de la
+misma obra, se abre en la suya («En otra fuente (se abre en la suya)»).
+
+**Notas de capítulo.** En la misma hoja, «Nota del capítulo» escribe, cambia o, dejándola vacía, borra la
+nota del capítulo abierto. En la ficha se ven todas las notas de la obra, se pueden cambiar o borrar, y al
+tocar una se abre su capítulo. Son texto privado, de hasta 4000 caracteres. No son reseñas (M3).
+
+**Lo que no hacen.** Crear, abrir, editar o borrar un marcador o una nota no marca nada como leído, no
+cambia el progreso y no envía nada a MyAnimeList ni a ninguna fuente. Abrir un marcador es como abrir ese
+capítulo desde la ficha: lo leído sigue leído. Todo es local y funciona sin conexión.
+
+**Datos.** Base de datos v23, que solo añade dos tablas (`bookmarks` y `chapter_notes`). Van en las copias
+de seguridad sin cambiar el número de formato. Al restaurar se añaden los que falten y, de los que ya
+están, gana el cambiado más tarde. Una copia anterior, sin marcadores, se restaura igual.
+
+**Pruebas.** `BookmarksM2Test`:
+
+- crear, no duplicar, nota, ir y borrar uno a uno sin tocar el progreso ni lo leído (19);
+- altura en una tira larga y vuelta a ella desde la ficha y desde el lector (20);
+- cambio de fuente sin trasladar (21);
+- notas de capítulo (22);
+- copias de seguridad, ida y vuelta, sin duplicar, sin pisar lo más nuevo y con copias anteriores (26);
+- migración 22 → 23.
+
+`BookmarksSheetTest` cubre la hoja (abrir, marcar, nota, borrar con confirmación) y el diálogo de nota.
+
+**Niveles.** Implementado y probado automáticamente. **Pendiente** en el teléfono.
+
 ## 5. Incidencia: error de hilo en `ReaderBlackPagesTest` (complemento §6)
 
 **Qué pasó.** Una vez, en la revisión de M1.2, `pagesComeBackAfterScrollingAwayInBothDirections` falló con

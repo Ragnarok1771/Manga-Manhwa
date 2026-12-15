@@ -176,8 +176,13 @@ internal fun ReaderSettingsSheet(
     onSet: (ReaderOption, String?, ReaderScope) -> Unit,
     onPreviewBrightness: (Float?) -> Unit,
     onDismiss: () -> Unit,
+    /**
+     * Desde Ajustes (fuera del lector): solo los valores generales y sin el modo, que Ajustes ya muestra
+     * aparte con su lista (es la misma preferencia, no un duplicado).
+     */
+    generalOnly: Boolean = false,
 ) {
-    var scope by remember { mutableStateOf(ReaderScope.WORK) }
+    var scope by remember { mutableStateOf(if (generalOnly) ReaderScope.GENERAL else ReaderScope.WORK) }
     val prefs = layers.effective
     ModalBottomSheet(
         onDismissRequest = { onPreviewBrightness(null); onDismiss() },
@@ -190,12 +195,19 @@ internal fun ReaderSettingsSheet(
                 .navigationBarsPadding()
                 .testTag("ajustes-lector"),
         ) {
-            Text("Ajustes del lector", style = MaterialTheme.typography.titleLarge)
+            Text(if (generalOnly) "Ajustes generales del lector" else "Ajustes del lector", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
-            Text("Guardar los cambios para:", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ReaderScope.entries.forEach { s ->
-                    FilterChip(selected = scope == s, onClick = { scope = s }, label = { Text(s.label) })
+            if (generalOnly) {
+                Text(
+                    "Para todas las obras. Lo elegido para una obra concreta (desde el lector) va por delante.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text("Guardar los cambios para:", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReaderScope.entries.forEach { s ->
+                        FilterChip(selected = scope == s, onClick = { scope = s }, label = { Text(s.label) })
+                    }
                 }
             }
             if (scope == ReaderScope.WORK) {
@@ -207,8 +219,8 @@ internal fun ReaderSettingsSheet(
 
             fun <T : Enum<T>> section(option: ReaderOption, entries: List<T>, label: (T) -> String, current: T) = Triple(option, entries.map { it.name to label(it) }, current.name)
 
-            val sections = listOf(
-                section(ReaderOption.MODE, ReaderMode.entries, { it.label }, prefs.mode),
+            val sections = listOfNotNull(
+                section(ReaderOption.MODE, ReaderMode.entries, { it.label }, prefs.mode).takeUnless { generalOnly },
                 section(ReaderOption.DOUBLE_PAGE, DoublePage.entries, { it.label }, prefs.doublePage),
                 section(ReaderOption.FIT, PageFit.entries, { it.label }, prefs.fit),
                 section(ReaderOption.ORIENTATION, ReaderOrientation.entries, { it.label }, prefs.orientation),

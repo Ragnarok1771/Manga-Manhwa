@@ -312,8 +312,10 @@ interface ProgressDao {
         com.mangamanhwa.app.data.calendar.ReleaseEntity::class,
         com.mangamanhwa.app.data.meta.ExternalMetaEntity::class,
         com.mangamanhwa.app.data.calendar.DateSourceEntity::class,
+        com.mangamanhwa.app.data.bookmarks.BookmarkEntity::class,
+        com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -337,6 +339,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trackingDao(): com.mangamanhwa.app.data.calendar.TrackingDao
     abstract fun externalMetaDao(): com.mangamanhwa.app.data.meta.ExternalMetaDao
     abstract fun dateSourceDao(): com.mangamanhwa.app.data.calendar.DateSourceDao
+    abstract fun bookmarkDao(): com.mangamanhwa.app.data.bookmarks.BookmarkDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -346,7 +349,30 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
                 MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
                 MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
+                MIGRATION_22_23,
             )
+        }
+
+        /**
+         * v23 (solo añade dos tablas; M2 §13-14): marcadores y notas de capítulo. No cambia ningún dato.
+         */
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` TEXT NOT NULL, `workId` TEXT NOT NULL, `sourceId` TEXT NOT NULL, " +
+                        "`chapterId` TEXT NOT NULL, `chapterNumber` TEXT, `chapterTitle` TEXT, `page` INTEGER NOT NULL, " +
+                        "`totalPages` INTEGER NOT NULL, `pageOffset` INTEGER NOT NULL, `note` TEXT, `createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_workId` ON `bookmarks` (`workId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_chapterId` ON `bookmarks` (`chapterId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `chapter_notes` (`chapterId` TEXT NOT NULL, `workId` TEXT NOT NULL, `sourceId` TEXT NOT NULL, " +
+                        "`chapterNumber` TEXT, `chapterTitle` TEXT, `text` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`chapterId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapter_notes_workId` ON `chapter_notes` (`workId`)")
+            }
         }
 
         /**

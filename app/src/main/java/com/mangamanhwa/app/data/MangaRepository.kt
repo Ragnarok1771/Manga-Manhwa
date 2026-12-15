@@ -137,6 +137,9 @@ class MangaRepository(
     /** Identidad propia de las obras y sus referencias en cada proveedor. */
     val works = com.mangamanhwa.app.data.works.WorkStore(db)
 
+    /** Marcadores y notas de capítulo (M2 §13-14): locales, sin red. */
+    val bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
+
     /** Formato de cada obra que no depende de la fuente (correcciones manuales y el guardado en su identidad). */
     val formats = FormatStore(db, works)
 
@@ -1909,6 +1912,13 @@ class MangaRepository(
     }
 
     /** La obra de Shiori de un capítulo (se crea si es la primera vez que se lee algo de esa obra). */
+    /**
+     * La obra de Shiori en la que cuenta lo que se hace en [chapter] (la misma que el progreso): [knownWork]
+     * si se lee una alternativa de otra fuente, si no la obra de su fuente.
+     */
+    suspend fun workForReading(chapter: Chapter, manga: Manga?, knownWork: String? = null): String =
+        knownWork ?: workFor(chapter, manga)
+
     private suspend fun workFor(chapter: Chapter, manga: Manga? = null): String =
         works.ensure(chapter.mangaId, manga?.title.orEmpty(), manga?.coverUrl, manga?.originalLanguage)
 

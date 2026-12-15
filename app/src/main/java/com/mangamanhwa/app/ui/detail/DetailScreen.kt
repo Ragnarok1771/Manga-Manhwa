@@ -97,8 +97,26 @@ fun DetailScreen(
     onRead: (chapterId: String) -> Unit,
     /** Abre otra obra en lugar de esta (tras cambiarla de fuente). */
     onReplace: (mangaId: String) -> Unit = {},
+    /** Abre un capítulo de una fuente en una página y altura (marcadores y notas, M2 §13-14). */
+    onReadAt: (sourceId: String, chapterId: String, page: Int, offset: Int) -> Unit = { _, chapterId, _, _ -> onRead(chapterId) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val chapterNotes by viewModel.chapterNotes.collectAsStateWithLifecycle()
+    var bookmarksOpen by remember { mutableStateOf(false) }
+    if (bookmarksOpen) {
+        com.mangamanhwa.app.ui.bookmarks.BookmarksSheet(
+            bookmarks = bookmarks,
+            notes = chapterNotes,
+            onOpen = { b -> bookmarksOpen = false; onReadAt(b.sourceId, b.chapterId, b.page, b.pageOffset) },
+            onDelete = { viewModel.deleteBookmark(it.id) },
+            onSaveNote = { b, text -> viewModel.setBookmarkNote(b.id, text) },
+            onOpenChapterNote = { n -> bookmarksOpen = false; onReadAt(n.sourceId, n.chapterId, -1, 0) },
+            onSaveChapterNoteOf = viewModel::setChapterNote,
+            onDismiss = { bookmarksOpen = false },
+            currentSource = state.manga?.id,
+        )
+    }
     var otherDialog by remember { mutableStateOf(false) }
     LaunchedEffect(state.movedTo) {
         state.movedTo?.let { id ->
@@ -330,6 +348,21 @@ fun DetailScreen(
                 val ended = state.endedUnmarked()
                 if (ended.isNotEmpty() && endedDismissed != ended.size) {
                     item { EndedUnmarkedCard(ended.size, onMark = viewModel::markEndedChaptersRead, onLater = { endedDismissed = ended.size }) }
+                }
+                if (bookmarks.isNotEmpty() || chapterNotes.isNotEmpty()) {
+                    item(key = "marcadores") {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { bookmarksOpen = true },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("abrir-marcadores"),
+                        ) {
+                            Text(
+                                listOfNotNull(
+                                    bookmarks.size.takeIf { it > 0 }?.let { if (it == 1) "1 marcador" else "$it marcadores" },
+                                    chapterNotes.size.takeIf { it > 0 }?.let { if (it == 1) "1 nota" else "$it notas" },
+                                ).joinToString(" · ", prefix = "Marcadores y notas: "),
+                            )
+                        }
+                    }
                 }
                 item {
                     ChaptersHeader(

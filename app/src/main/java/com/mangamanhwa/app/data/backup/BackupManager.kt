@@ -93,6 +93,12 @@ data class ShioriBackup(
     val workTracking: List<com.mangamanhwa.app.data.calendar.WorkTrackingEntity> = emptyList(),
     val releaseHistory: List<com.mangamanhwa.app.data.calendar.ReleaseEntity> = emptyList(),
     val publicationEvents: List<com.mangamanhwa.app.data.update.PublicationEventEntity> = emptyList(),
+    /**
+     * Marcadores y notas de capítulo (M2 §13-14), añadidos sin cambiar el número de formato: las versiones
+     * que no los conocen los ignoran y las copias anteriores, sin ellos, se restauran igual.
+     */
+    val bookmarks: List<com.mangamanhwa.app.data.bookmarks.BookmarkEntity> = emptyList(),
+    val chapterNotes: List<com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -187,6 +193,8 @@ class BackupManager(
             workTracking = runCatching { com.mangamanhwa.app.data.calendar.PublicationTracker(db) { com.mangamanhwa.app.data.calendar.TrackingPrefs() }.exportManual() }.getOrDefault(emptyList()),
             releaseHistory = runCatching { db.trackingDao().allReleases() }.getOrDefault(emptyList()),
             publicationEvents = runCatching { db.publicationEventDao().all() }.getOrDefault(emptyList()),
+            bookmarks = runCatching { db.bookmarkDao().all() }.getOrDefault(emptyList()),
+            chapterNotes = runCatching { db.bookmarkDao().allNotes() }.getOrDefault(emptyList()),
         )
     }
 
@@ -446,6 +454,7 @@ class BackupManager(
         var separated = 0
         var corrections = 0
         var newAutoDownloads = 0
+        var bookmarks = 0
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
             val identity = BackupIdentity(db)
@@ -533,6 +542,9 @@ class BackupManager(
             corrections += com.mangamanhwa.app.data.calendar.PublicationTracker(db) { com.mangamanhwa.app.data.calendar.TrackingPrefs() }
                 .restore(backup.workTracking, backup.releaseHistory, ids)
             com.mangamanhwa.app.data.update.PublicationLog(db).restore(backup.publicationEvents, ids)
+            // Marcadores y notas: se añaden los que falten; de los que ya están, gana el cambiado más tarde.
+            bookmarks = com.mangamanhwa.app.data.bookmarks.BookmarkStore(db)
+                .restore(backup.bookmarks, backup.chapterNotes) { ids[it] ?: it }
         }
         // No se empieza ninguna descarga por lo recuperado hasta que el usuario lo confirme (sin avalanchas).
         if (newAutoDownloads > 0) settings.setAutoDownloadsAwaitConfirm(true)
@@ -540,7 +552,7 @@ class BackupManager(
         corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -712,6 +724,8 @@ data class RestoreReport(
     val separated: Int = 0,
     /** Correcciones recuperadas (tipos de capítulo y «Sí es» / «No es» de fuentes) que no estaban en el móvil. */
     val corrections: Int = 0,
+    /** Marcadores y notas añadidos o actualizados desde la copia. */
+    val bookmarks: Int = 0,
 ) {
     fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
@@ -725,6 +739,7 @@ data class RestoreReport(
         corrections.takeIf { it > 0 }?.let {
             if (it == 1) "1 corrección tuya (tipo de capítulo o fuente) recuperada" else "$it correcciones tuyas (tipos de capítulo y fuentes) recuperadas"
         },
+        bookmarks.takeIf { it > 0 }?.let { if (it == 1) "1 marcador o nota recuperado" else "$it marcadores y notas recuperados" },
     )
 }
 
