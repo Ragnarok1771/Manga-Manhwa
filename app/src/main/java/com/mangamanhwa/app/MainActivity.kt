@@ -162,6 +162,11 @@ class MainActivity : ComponentActivity() {
     private fun openDownloadsIfAsked(intent: android.content.Intent?) {
         if (intent?.getBooleanExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_OPEN_DOWNLOADS, false) != true) return
         intent.removeExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_OPEN_DOWNLOADS)
+        // M2 §4: el aviso de error lleva al capítulo que falló (Descargas lo muestra y lo señala).
+        intent.getStringExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_CHAPTER)?.let {
+            intent.removeExtra(com.mangamanhwa.app.data.download.DownloadNotifier.EXTRA_CHAPTER)
+            com.mangamanhwa.app.data.download.DownloadNotifier.highlight.value = it
+        }
         com.mangamanhwa.app.data.download.DownloadNotifier.openDownloads.value = true
     }
 

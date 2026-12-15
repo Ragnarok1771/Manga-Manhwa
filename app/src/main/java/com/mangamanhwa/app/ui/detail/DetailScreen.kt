@@ -1112,12 +1112,14 @@ private fun DownloadButton(
     onRetry: () -> Unit,
 ) {
     var confirm by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf(false) }
     val state = download?.downloadState
     IconButton(
         onClick = {
             when (state) {
                 null -> onDownload()
-                DownloadState.FAILED -> onRetry()
+                // M2 §4: primero el motivo (qué páginas, qué dijo la fuente), con Reintentar.
+                DownloadState.FAILED -> failure = true
                 DownloadState.DONE -> confirm = true
                 // En cola o descargando: tocar lo cancela.
                 else -> onDelete()
@@ -1148,7 +1150,7 @@ private fun DownloadButton(
             )
             DownloadState.FAILED -> Icon(
                 Icons.Outlined.ErrorOutline,
-                contentDescription = "Falló la descarga, reintentar",
+                contentDescription = "Falló la descarga: ver el motivo y reintentar",
                 tint = MaterialTheme.colorScheme.error,
             )
             // Pausada (sin red permitida, sin espacio o por el usuario); tocar la cancela.
@@ -1158,6 +1160,13 @@ private fun DownloadButton(
                 tint = MaterialTheme.colorScheme.tertiary,
             )
         }
+    }
+    if (failure && download != null && state == DownloadState.FAILED) {
+        com.mangamanhwa.app.ui.downloads.FailureDetailsDialog(
+            download,
+            onRetry = { failure = false; onRetry() },
+            onDismiss = { failure = false },
+        )
     }
     if (confirm) {
         AlertDialog(

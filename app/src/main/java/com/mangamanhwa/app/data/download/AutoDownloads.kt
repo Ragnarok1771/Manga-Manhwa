@@ -383,8 +383,9 @@ class AutoDownloads(
 
     private suspend fun inputs(workId: String): Inputs {
         val completed = db.progressDao().completedFor(workId)
-        // Lo que falló por un error de la fuente no se reintenta solo en cada revisión (reintentos
-        // acotados): se queda en Descargas con «Reintentar fallidas». Sin conexión no falla: se pausa.
+        // Lo que falló sigue contando como presente (no se duplica en la cola): no se reintenta en cada
+        // revisión, sino con los reintentos automáticos espaciados y acotados de DownloadManager.retryDue
+        // (M2 §5), o a mano. Sin conexión no falla: se pausa.
         return Inputs(
             completedIds = completed.mapTo(HashSet()) { it.chapterId },
             completedNumbers = completed.mapNotNullTo(HashSet()) { it.chapterNumber?.toDoubleOrNull() },
@@ -400,6 +401,8 @@ class AutoDownloads(
     suspend fun reconcileAll(): Int {
         resumePaused()
         if (!isOnline()) return 0
+        // Por si Android retrasó el aviso programado: los reintentos que ya tocan se hacen ahora.
+        runCatching { downloads.retryDue() }
         return dao.all().sumOf { runCatching { reconcile(it.workId) }.getOrDefault(0) }
     }
 

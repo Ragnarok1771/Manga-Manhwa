@@ -44,8 +44,14 @@ object DownloadNotifier {
     /** Lo pide el aviso al tocarlo: abrir Descargas. */
     const val EXTRA_OPEN_DOWNLOADS = "shiori.descargas"
 
+    /** Lo pide el aviso de error: el capítulo que hay que señalar en Descargas (M2 §4). */
+    const val EXTRA_CHAPTER = "shiori.descargas.capitulo"
+
     /** La pantalla principal lo mira para abrir Descargas al tocar el aviso. */
     val openDownloads = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Capítulo que Descargas debe mostrar y señalar (lo pone el aviso de error al tocarlo). */
+    val highlight = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     /** Mínimo entre dos actualizaciones del aviso (Android limita las muy seguidas). */
     const val UPDATE_EVERY_MS = 1_000L
@@ -150,8 +156,31 @@ object DownloadNotifier {
     private fun summary(context: Context, p: BatchProgress, notices: DownloadNotices) {
         if (p.state == BatchState.CANCELLED || !permitted(context)) return
         val errors = p.failed > 0
+        // M2 §4: con fallos, el aviso dice qué capítulo, por qué y qué páginas (con su canal de errores).
+        if (errors && notices.errors) {
+            val notice = errorNotice(p) ?: return // Solo reintentos automáticos que siguen fallando: sin repetir el aviso.
+            ensureChannels(context)
+            val notification = NotificationCompat.Builder(context, CHANNEL_ERRORS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(notice.title)
+                .setContentText(notice.text)
+                .setStyle(
+                    NotificationCompat.InboxStyle().also { style ->
+                        notice.lines.forEach(style::addLine)
+                    },
+                )
+                .setGroup(GROUP)
+                .setAutoCancel(true)
+                .setSilent(true)
+                .setContentIntent(openIntent(context, notice.chapterId))
+                .build()
+            try {
+                NotificationManagerCompat.from(context).notify(SUMMARY_ID, notification)
+            } catch (_: SecurityException) {
+            }
+            return
+        }
         val channel = when {
-            errors && notices.errors -> CHANNEL_ERRORS
             notices.finished -> if (notices.sound) CHANNEL_FINISHED_SOUND else CHANNEL_FINISHED
             else -> return
         }
@@ -171,13 +200,54 @@ object DownloadNotifier {
             .setGroup(GROUP)
             .setAutoCancel(true)
             .setSilent(channel != CHANNEL_FINISHED_SOUND)
-            .setContentIntent(openIntent(context))
+            .setContentIntent(openIntent(context, p.failures.firstOrNull()?.chapterId))
             .build()
         try {
             NotificationManagerCompat.from(context).notify(SUMMARY_ID, notification)
         } catch (_: SecurityException) {
         }
     }
+
+    /** El aviso de error de un lote: título, texto corto, líneas desplegadas y el capítulo que se señala. */
+    internal data class ErrorNotice(val title: String, val text: String, val lines: List<String>, val chapterId: String?)
+
+    /**
+     * El aviso de error del lote [p] (M2 §4), o null si no hay que avisar: no hubo fallos, o todo lo que
+     * falló son reintentos automáticos que vuelven a fallar y aún tienen otro intento programado (ya se
+     * avisó la primera vez; se vuelve a avisar cuando se agotan o si se descargó algo).
+     */
+    internal fun errorNotice(p: BatchProgress, now: Long = System.currentTimeMillis()): ErrorNotice? {
+        val failures = p.failures
+        if (failures.isEmpty()) return null
+        if (p.done == 0 && failures.all { it.retries > 0 && it.nextRetryAt != null }) return null
+        if (failures.size == 1) {
+            val row = failures.single()
+            val chapter = DownloadErrors.chapterLabel(row)
+            val lines = buildList {
+                add(sentence(row.mangaTitle))
+                add(sentence(chapter))
+                add(row.error ?: (row.failureKind ?: DownloadErrorKind.UNKNOWN).reason + ".")
+                add(DownloadErrors.retryText(row, now) ?: "Toca para ver los detalles y reintentar.")
+                if (p.done > 0) add("Los otros ${p.done} capítulo${if (p.done == 1) "" else "s"} se descargaron.")
+            }
+            return ErrorNotice("No se pudo completar la descarga", "${row.mangaTitle} · $chapter", lines, row.chapterId)
+        }
+        val lines = buildList {
+            failures.take(MAX_ERROR_LINES).forEach { row ->
+                val kind = row.failureKind ?: DownloadErrorKind.UNKNOWN
+                val number = row.chapterNumber?.takeIf { it.isNotBlank() }?.let { "Cap. $it" } ?: DownloadErrors.chapterLabel(row)
+                add("${row.mangaTitle} · $number: ${kind.label}${row.errorCode?.let { " (HTTP $it)" } ?: ""}")
+            }
+            if (failures.size > MAX_ERROR_LINES) add("y ${failures.size - MAX_ERROR_LINES} más")
+            add("Toca para ver los detalles y reintentar.")
+        }
+        val text = if (p.done > 0) "${p.done} de ${p.total} descargados · ${failures.size} con error" else "${failures.size} capítulos con error"
+        return ErrorNotice("No se pudieron completar ${failures.size} descargas", text, lines, failures.first().chapterId)
+    }
+
+    private fun sentence(text: String) = text.trimEnd().let { if (it.endsWith('.') || it.endsWith('!') || it.endsWith('?')) it else "$it." }
+
+    private const val MAX_ERROR_LINES = 5
 
     private fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -199,11 +269,13 @@ object DownloadNotifier {
         )
     }
 
-    private fun openIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-        context, 7300,
+    /** Abre Descargas; con [chapterId], además lo señala (el aviso de error lleva al capítulo que falló). */
+    private fun openIntent(context: Context, chapterId: String? = null): PendingIntent = PendingIntent.getActivity(
+        context, if (chapterId == null) 7300 else 7304,
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_OPEN_DOWNLOADS, true),
+            .putExtra(EXTRA_OPEN_DOWNLOADS, true)
+            .apply { if (chapterId != null) putExtra(EXTRA_CHAPTER, chapterId) },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

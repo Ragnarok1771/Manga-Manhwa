@@ -77,10 +77,12 @@ class DownloadStats {
     val bytes = java.util.concurrent.atomic.AtomicLong()
     val cacheHits = java.util.concurrent.atomic.AtomicInteger()
     val listsAhead = java.util.concurrent.atomic.AtomicInteger()
+    /** M2 §3: imágenes reaprovechadas de un intento anterior que no terminó. */
+    val partialHits = java.util.concurrent.atomic.AtomicInteger()
 
     fun reset() {
         listOf(pageListNanos, fetchNanos, writeNanos, bytes).forEach { it.set(0) }
-        listOf(requests, retries, spaceChecks, progressWrites, cacheHits, listsAhead).forEach { it.set(0) }
+        listOf(requests, retries, spaceChecks, progressWrites, cacheHits, listsAhead, partialHits).forEach { it.set(0) }
     }
 }
 
@@ -115,7 +117,21 @@ data class DownloadEntity(
     val sourceId: String? = null,
     /** La puso en cola la descarga automática de la obra (M1), no el usuario. */
     @androidx.room.ColumnInfo(defaultValue = "0") val auto: Boolean = false,
+    /** M2 §4: por qué falló la última vez ([DownloadErrorKind]); se conserva mientras espera un reintento. */
+    val errorKind: String? = null,
+    /** Código HTTP que dio la fuente en el último fallo, si lo dio. */
+    val errorCode: Int? = null,
+    /** Páginas (desde 1) que faltaban en el último intento, separadas por comas. */
+    val failedPages: String? = null,
+    /** M2 §5: reintentos automáticos ya hechos desde el último intento pedido por el usuario. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val retries: Int = 0,
+    /** Cuándo se reintentará sola (solo automáticas con la suscripción activa); null: no se reintentará sola. */
+    val nextRetryAt: Long? = null,
 ) {
+    val failureKind: DownloadErrorKind? get() = DownloadErrorKind.of(errorKind)
+
+    val missingPages: List<Int> get() = DownloadErrors.decodePages(failedPages)
+
     val downloadState: DownloadState get() = DownloadState.entries.firstOrNull { it.name == state } ?: DownloadState.FAILED
 
     val progress: Float get() = if (pageCount > 0) pagesDone.toFloat() / pageCount else 0f
@@ -189,11 +205,51 @@ interface DownloadDao {
     @Query("UPDATE downloads SET state = :state, pagesDone = :done, pageCount = :total, error = :error WHERE chapterId = :chapterId")
     suspend fun setState(chapterId: String, state: String, done: Int, total: Int, error: String?)
 
-    @Query("UPDATE downloads SET state = 'DONE', pagesDone = pageCount, bytes = :bytes, error = NULL WHERE chapterId = :chapterId")
+    @Query(
+        "UPDATE downloads SET state = 'DONE', pagesDone = pageCount, bytes = :bytes, error = NULL, errorKind = NULL, " +
+            "errorCode = NULL, failedPages = NULL, retries = 0, nextRetryAt = NULL WHERE chapterId = :chapterId",
+    )
     suspend fun setDone(chapterId: String, bytes: Long)
 
-    @Query("UPDATE downloads SET state = 'QUEUED', error = NULL, pagesDone = 0 WHERE state IN ('FAILED', 'RUNNING')")
+    /** M2 §4-5: el capítulo no se pudo completar; queda con el motivo y, si toca, el siguiente reintento. */
+    @Query(
+        "UPDATE downloads SET state = 'FAILED', pagesDone = 0, pageCount = :total, error = :error, errorKind = :kind, " +
+            "errorCode = :code, failedPages = :pages, nextRetryAt = :nextRetryAt WHERE chapterId = :chapterId",
+    )
+    suspend fun setFailed(chapterId: String, total: Int, error: String, kind: String, code: Int?, pages: String?, nextRetryAt: Long?)
+
+    /** Reintento pedido por el usuario: vuelve a la cola desde cero (también la cuenta de reintentos automáticos). */
+    @Query(
+        "UPDATE downloads SET state = 'QUEUED', error = NULL, pagesDone = 0, errorKind = NULL, errorCode = NULL, " +
+            "failedPages = NULL, retries = 0, nextRetryAt = NULL WHERE state IN ('FAILED', 'RUNNING')",
+    )
     suspend fun requeueUnfinished()
+
+    /** Lo mismo para unos capítulos concretos. */
+    @Query(
+        "UPDATE downloads SET state = 'QUEUED', error = NULL, pagesDone = 0, errorKind = NULL, errorCode = NULL, " +
+            "failedPages = NULL, retries = 0, nextRetryAt = NULL WHERE state = 'FAILED' AND chapterId IN (:ids)",
+    )
+    suspend fun requeueFailed(ids: List<String>): Int
+
+    /** Fallidas a las que ya les toca el reintento automático. */
+    @Query("SELECT * FROM downloads WHERE state = 'FAILED' AND nextRetryAt IS NOT NULL AND nextRetryAt <= :now")
+    suspend fun dueRetries(now: Long): List<DownloadEntity>
+
+    /** El próximo reintento automático pendiente (null: ninguno). */
+    @Query("SELECT MIN(nextRetryAt) FROM downloads WHERE state = 'FAILED' AND nextRetryAt IS NOT NULL")
+    suspend fun earliestRetry(): Long?
+
+    /** Reintento automático: vuelve a la cola (conserva el motivo anterior y suma un reintento). */
+    @Query(
+        "UPDATE downloads SET state = 'QUEUED', pagesDone = 0, retries = retries + 1, nextRetryAt = NULL " +
+            "WHERE state = 'FAILED' AND chapterId IN (:ids)",
+    )
+    suspend fun requeueForRetry(ids: List<String>): Int
+
+    /** Ya no se reintentará sola (se desactivó la automática de la obra, por ejemplo). */
+    @Query("UPDATE downloads SET nextRetryAt = NULL WHERE chapterId IN (:ids)")
+    suspend fun clearRetry(ids: List<String>)
 
     @Query("DELETE FROM downloads WHERE chapterId IN (:ids)")
     suspend fun delete(ids: List<String>)
@@ -218,6 +274,9 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
     private val dao get() = db.downloadDao()
     private val works = com.mangamanhwa.app.data.works.WorkStore(db)
     private val root = File(context.filesDir, "downloads")
+
+    /** M2 §3: imágenes de capítulos a medias, fuera de las descargas (en la caché de la app). */
+    internal val partialPages = PartialPages(File(context.cacheDir, "descargas-parciales"))
 
     /** Contadores para medir (pruebas y diagnóstico). */
     val stats = DownloadStats()
@@ -291,7 +350,8 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 // En pausa por el usuario: lo nuevo espera también (no empieza solo).
                 state = if (batch.paused) DownloadState.PAUSED_USER.name else DownloadState.QUEUED.name,
                 createdAt = now + index,
-                auto = auto,
+                // Reintentar a mano una automática que falló la deja como automática (sigue su suscripción).
+                auto = auto || old?.auto == true,
             )
         }
         if (rows.isEmpty()) return
@@ -308,6 +368,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         if (batch.paused) resumeAll()
         dao.requeueUnfinished()
         DownloadWorker.start(context)
+        scheduleRetries()
     }
 
     /**
@@ -388,6 +449,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
             if (excluded.isNotEmpty()) db.autoDownloadDao().exclude(excluded)
         }
         dao.delete(chapterIds)
+        partialPages.forget(chapterIds)
         // Al liberar sitio, lo pausado por falta de espacio sigue.
         if (byUser && hasSpace() && dao.resume(DownloadState.PAUSED_SPACE.name) > 0) DownloadWorker.start(context)
         withContext(Dispatchers.IO) {
@@ -563,8 +625,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                             dao.setState(row.chapterId, DownloadState.PAUSED_NETWORK.name, 0, row.pageCount, null)
                             waitNetwork = true
                         } else {
-                            val message = (e as? IOException)?.message ?: "No se pudo descargar."
-                            dao.setState(row.chapterId, DownloadState.FAILED.name, 0, row.pageCount, message)
+                            recordFailure(row, e)
                         }
                     }
                 }
@@ -616,8 +677,17 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         preparedList: (suspend () -> List<String>?)? = null,
         onStarted: suspend (DownloadEntity) -> Unit = {},
     ): Boolean {
-        val urls = preparedList?.invoke() ?: pageList(row)
-        if (urls.isEmpty()) throw IOException("El capítulo no tiene páginas.")
+        // M2 §5: la lista de páginas se pide otra vez en cada intento (las direcciones pueden cambiar).
+        val urls = try {
+            preparedList?.invoke() ?: pageList(row)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val kind = DownloadErrors.classify(e)
+            // Sin la lista, un 404 es del capítulo entero (no de una imagen).
+            throw DownloadFailure(if (kind == DownloadErrorKind.UNAVAILABLE) DownloadErrorKind.CHAPTER_GONE else kind, DownloadErrors.httpCode(e), cause = e)
+        }
+        if (urls.isEmpty()) throw DownloadFailure(DownloadErrorKind.CHAPTER_GONE)
         if (row.chapterId in cancelled || dao.get(row.chapterId) == null) return false
         dao.setState(row.chapterId, DownloadState.RUNNING.name, 0, urls.size, null)
         onStarted(row)
@@ -626,12 +696,17 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         val autoWifiOnly = row.auto && (wifiOnlyOf?.invoke() ?: context.appContainer.settings.current().autoDownloadWifiOnly)
         com.mangamanhwa.app.data.ReaderPriority.downloading = true
         var completed = false
+        // M2 §3: páginas que la fuente no tiene (o que no son imágenes): se siguen bajando las demás para
+        // saber cuáles faltan, y el capítulo nunca se da por descargado.
+        val missing = ArrayList<Int>()
+        var missingKind: DownloadErrorKind? = null
+        var missingCode: Int? = null
         try {
             withContext(Dispatchers.IO) {
                 target.parentFile?.mkdirs()
                 ZipOutputStream(partial.outputStream().buffered(256 * 1024)).use { zip ->
                     coroutineScope {
-                        val pending = ArrayDeque<Deferred<ByteArray>>()
+                        val pending = ArrayDeque<Deferred<Result<ByteArray>>>()
                         var next = 0
                         var sinceSpaceCheck = 0L
                         var lastProgress = System.nanoTime()
@@ -651,14 +726,37 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                     // un momento (Anexo I §9): no se detiene, solo espera a que termine esa página.
                                     com.mangamanhwa.app.data.ReaderPriority.awaitReader()
                                     val url = urls[next]
-                                    pending.addLast(async { fetchWithRetry(url) })
+                                    pending.addLast(
+                                        async {
+                                            try {
+                                                Result.success(fetchWithRetry(row.chapterId, url))
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                Result.failure(e)
+                                            }
+                                        },
+                                    )
                                     next++
                                 }
-                                val bytes = pending.removeFirst().await()
+                                val result = pending.removeFirst().await()
                                 // También al recibir cada una: con varias a la vez, el Wi-Fi pudo perderse entretanto,
                                 // o el usuario pudo pausar o cancelar (se para ya, sin dejar nada a medias).
                                 if (stopRequested(row, isStopped)) return@coroutineScope
                                 if (autoWifiOnly && !unmetered()) throw DownloadPaused(DownloadState.PAUSED_NETWORK)
+                                val bytes = result.getOrElse { e ->
+                                    val kind = DownloadErrors.classify(e)
+                                    // Conexión, protección, servidor...: se para el capítulo (no se insiste).
+                                    if (!DownloadErrors.pageOnly(kind)) throw DownloadFailure(kind, DownloadErrors.httpCode(e), total = urls.size, cause = e)
+                                    missing += index + 1
+                                    if (missingKind == null || kind == DownloadErrorKind.UNAVAILABLE) missingKind = kind
+                                    missingCode = DownloadErrors.httpCode(e) ?: missingCode
+                                    // Si falta casi todo, la fuente no está dando este capítulo: no se pide el resto.
+                                    if (missing.size > maxOf(MISSING_KEEP_GOING, urls.size / 3)) {
+                                        throw DownloadFailure(missingKind!!, missingCode, missing.toList(), urls.size)
+                                    }
+                                    null
+                                } ?: continue
                                 val writeStarted = System.nanoTime()
                                 // Guardadas tal cual (STORED): las imágenes ya vienen comprimidas.
                                 val entry = ZipEntry("%04d.%s".format(index + 1, extensionOf(bytes))).apply {
@@ -681,7 +779,7 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                                     dao.setState(row.chapterId, DownloadState.RUNNING.name, index + 1, urls.size, null)
                                 }
                             }
-                            completed = true
+                            completed = missing.isEmpty()
                         } finally {
                             pending.forEach { it.cancel() }
                         }
@@ -689,13 +787,25 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 }
             }
         } catch (e: DownloadPaused) {
+            keepPartial(row, urls, partial)
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
             partial.delete()
+            throw e
+        } catch (e: DownloadFailure) {
+            keepPartial(row, urls, partial)
             throw e
         } catch (e: Exception) {
-            partial.delete()
-            throw e
+            keepPartial(row, urls, partial)
+            // Lo que falle al escribir el archivo es del almacenamiento del móvil, no de la fuente.
+            throw if (e is IOException && DownloadErrors.classify(e) == DownloadErrorKind.UNKNOWN) DownloadFailure(DownloadErrorKind.STORAGE, cause = e) else e
         } finally {
             com.mangamanhwa.app.data.ReaderPriority.downloading = false
+        }
+        // Faltan imágenes: el capítulo no se da por descargado (ni queda un archivo incompleto como válido).
+        if (missing.isNotEmpty() && !isStopped() && row.chapterId !in cancelled && !batch.paused) {
+            keepPartial(row, urls, partial)
+            throw DownloadFailure(missingKind ?: DownloadErrorKind.UNAVAILABLE, missingCode, missing.toList(), urls.size)
         }
         // Cancelada (borrada) o detenida a medias: no queda nada a medio guardar.
         if (!completed || isStopped() || row.chapterId in cancelled || dao.get(row.chapterId) == null) {
@@ -703,25 +813,141 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
             return false
         }
         target.delete()
-        if (!partial.renameTo(target)) throw IOException("No se pudo guardar el capítulo.")
+        if (!partial.renameTo(target)) {
+            partial.delete()
+            throw DownloadFailure(DownloadErrorKind.STORAGE)
+        }
         // Se borró justo mientras se guardaba: no queda un archivo sin fila (el borrado ya pasó por aquí).
         if (row.chapterId in cancelled || dao.get(row.chapterId) == null) {
             target.delete()
             return false
         }
         dao.setDone(row.chapterId, target.length())
+        partialPages.forget(listOf(row.chapterId))
         return true
+    }
+
+    /**
+     * Guarda aparte las imágenes ya bajadas de un intento que no terminó (M2 §3), leyéndolas del archivo a
+     * medias, y lo borra: nunca queda como descarga. Si algo falla aquí, simplemente no se guardan.
+     */
+    private fun keepPartial(row: DownloadEntity, urls: List<String>, partial: File) {
+        try {
+            if (!partial.exists() || row.chapterId in cancelled) return
+            val pages = HashMap<String, ByteArray>()
+            runCatching {
+                ZipFile(partial).use { zip ->
+                    zip.entries().asSequence().forEach { entry ->
+                        val index = entry.name.substringBefore('.').toIntOrNull()?.minus(1) ?: return@forEach
+                        val url = urls.getOrNull(index) ?: return@forEach
+                        pages[url] = zip.getInputStream(entry).use { it.readBytes() }
+                    }
+                }
+            }
+            partialPages.save(row.chapterId, pages)
+        } finally {
+            partial.delete()
+        }
+    }
+
+    /**
+     * Anota por qué no se completó [row] (M2 §4) y, si es de una descarga automática con la suscripción
+     * activa, cuándo se reintentará sola (M2 §5, espaciado y acotado).
+     */
+    internal suspend fun recordFailure(row: DownloadEntity, e: Throwable) {
+        val failure = e as? DownloadFailure
+        val kind = failure?.kind ?: DownloadErrors.classify(e).let { if (it == DownloadErrorKind.UNAVAILABLE) DownloadErrorKind.CHAPTER_GONE else it }
+        val code = failure?.httpCode ?: DownloadErrors.httpCode(e)
+        val pages = failure?.pages.orEmpty()
+        val total = failure?.total?.takeIf { it > 0 } ?: row.pageCount
+        val message = failure?.message ?: DownloadErrors.message(kind, code, pages, total)
+        val now = System.currentTimeMillis()
+        val next = if (row.auto && db.autoDownloadDao().get(row.mangaId) != null) DownloadErrors.nextRetryAt(kind, row.retries, now) else null
+        dao.setFailed(row.chapterId, total, message, kind.name, code, DownloadErrors.encodePages(pages), next)
+        if (next != null) scheduleRetries()
+    }
+
+    /**
+     * Los reintentos automáticos que ya tocan (M2 §5): solo descargas automáticas de obras que siguen con
+     * la descarga automática activada; lo que el usuario quitó o canceló ya no está en la cola y no vuelve.
+     * Vuelven a la cola sin pasar por delante de nada y con la lista de páginas pedida de nuevo.
+     */
+    suspend fun retryDue(now: Long = System.currentTimeMillis()): Int {
+        val count = ops.withLock {
+            val due = dao.dueRetries(now)
+            if (due.isEmpty()) return@withLock 0
+            val active = db.autoDownloadDao().all().mapTo(HashSet()) { it.workId }
+            val (eligible, stale) = due.partition { it.auto && it.mangaId in active }
+            if (stale.isNotEmpty()) dao.clearRetry(stale.map { it.chapterId })
+            if (eligible.isEmpty()) return@withLock 0
+            val ids = eligible.map { it.chapterId }
+            cancelled.removeAll(ids.toSet())
+            batch.add(ids, batchActive())
+            dao.requeueForRetry(ids)
+        }
+        if (count > 0) DownloadWorker.start(context)
+        scheduleRetries()
+        return count
+    }
+
+    /** Programa el siguiente reintento automático (uno solo, el más próximo; sobrevive a reinicios). */
+    suspend fun scheduleRetries() {
+        val earliest = dao.earliestRetry()
+        runCatching {
+            val work = WorkManager.getInstance(context)
+            if (earliest == null) {
+                work.cancelUniqueWork(DownloadRetryWorker.NAME)
+            } else {
+                val delay = (earliest - System.currentTimeMillis()).coerceAtLeast(0)
+                work.enqueueUniqueWork(
+                    DownloadRetryWorker.NAME,
+                    androidx.work.ExistingWorkPolicy.REPLACE,
+                    androidx.work.OneTimeWorkRequestBuilder<DownloadRetryWorker>()
+                        .setInitialDelay(delay, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                        .build(),
+                )
+            }
+        }
+    }
+
+    /** Reintento pedido por el usuario de unos capítulos concretos (desde Descargas o la ficha). */
+    suspend fun retry(chapterIds: List<String>) {
+        if (chapterIds.isEmpty()) return
+        ops.withLock {
+            cancelled.removeAll(chapterIds.toSet())
+            batch.add(chapterIds, batchActive())
+            if (batch.paused) {
+                batch.setPaused(false)
+                dao.resume(DownloadState.PAUSED_USER.name)
+            }
+            dao.requeueFailed(chapterIds)
+        }
+        DownloadWorker.start(context)
+        scheduleRetries()
     }
 
     private fun stopRequested(row: DownloadEntity, isStopped: () -> Boolean) = isStopped() || row.chapterId in cancelled || batch.paused
 
-    private suspend fun fetchWithRetry(url: String): ByteArray {
+    private suspend fun fetchWithRetry(chapterId: String, url: String): ByteArray {
+        // Lo ya bajado en un intento anterior que no terminó (M2 §3) y lo que ya vio el lector.
+        partialPages.get(chapterId, url)?.let {
+            stats.partialHits.incrementAndGet()
+            return it
+        }
         cached(url)?.let {
             stats.cacheHits.incrementAndGet()
             return it
         }
         var last: Exception? = null
         for (attempt in 0 until FETCH_ATTEMPTS) {
+            // M2 §5: una imagen que la fuente dice que no tiene se pide como mucho dos veces; si la fuente
+            // pone límites o protección, no se insiste.
+            if (attempt > 0) {
+                val kind = DownloadErrors.classify(last)
+                if (kind == DownloadErrorKind.RESTRICTED) break
+                if (kind == DownloadErrorKind.UNAVAILABLE && attempt >= 2) break
+            }
             if (attempt > 0) {
                 stats.retries.incrementAndGet()
                 retryingNow.incrementAndGet()
@@ -736,8 +962,9 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
                 val started = System.nanoTime()
                 val bytes = try { fetch(url) } finally { stats.fetchNanos.addAndGet(System.nanoTime() - started) }
                 stats.bytes.addAndGet(bytes.size.toLong())
-                if (bytes.isNotEmpty()) return bytes
-                last = IOException("Una página llegó vacía.")
+                // Una página web, un JSON o nada en lugar de la imagen: no se guarda como si lo fuera.
+                if (bytes.isNotEmpty() && !com.mangamanhwa.app.ui.reader.PageErrors.looksLikeText(bytes)) return bytes
+                last = IOException(if (bytes.isEmpty()) DownloadErrors.EMPTY_PAGE else com.mangamanhwa.app.ui.reader.PageErrors.NOT_IMAGE_MESSAGE)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -786,6 +1013,12 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         if (all.any { it.downloadState == DownloadState.PAUSED_NETWORK }) {
             AutoDownloads.scheduleResumeFor(context, db, context.appContainer.settings.current().autoDownloadWifiOnly)
         }
+        // M2: lo guardado de capítulos a medias que ya no están pendientes se limpia; los reintentos
+        // automáticos que tocaron mientras la app estaba cerrada se hacen ahora y se programa el siguiente.
+        withContext(Dispatchers.IO) {
+            partialPages.prune(keep = all.filter { it.downloadState != DownloadState.DONE }.mapTo(HashSet()) { it.chapterId })
+        }
+        retryDue()
     }
 
     companion object {
@@ -797,6 +1030,12 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
         /** Con el lector abierto, las descargas dejan sitio a lo que se está leyendo. */
         const val PAGES_WITH_READER = 1
         const val FETCH_ATTEMPTS = 3
+
+        /**
+         * Imágenes que pueden faltar en un capítulo antes de dejar de pedir el resto (o un tercio, si es
+         * más): con más, la fuente no está dando el capítulo y no se insiste.
+         */
+        const val MISSING_KEEP_GOING = 8
         const val PROGRESS_EVERY_MS = 750L
         const val SPACE_CHECK_BYTES = 8L * 1024 * 1024
         const val LIST_AHEAD_MAX_AGE_MS = 5 * 60_000L
@@ -813,6 +1052,18 @@ class DownloadManager(private val context: Context, private val db: AppDatabase)
             bytes.size > 3 && String(bytes, 0, 3, Charsets.US_ASCII) == "GIF" -> "gif"
             else -> "img"
         }
+    }
+}
+
+/** M2 §5: toca un reintento automático de una descarga que falló (programado por [DownloadManager.scheduleRetries]). */
+class DownloadRetryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        runCatching { applicationContext.appContainer.downloads.retryDue() }
+        return Result.success()
+    }
+
+    companion object {
+        const val NAME = "download-retries"
     }
 }
 

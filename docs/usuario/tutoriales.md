@@ -121,6 +121,8 @@ Cada tema explica, con los nombres que se ven en pantalla, cómo hacer algo que 
 14. **Borrar todas las descargas de una obra** — Y qué pasa con su descarga automática
 15. **Recuperar capítulos borrados** — Al volver a activar la descarga automática
 16. **Borrar todas las descargas de Shiori** — Liberar todo el espacio
+17. **Descargas con error** — Por qué no se completó un capítulo
+18. **Reintentos automáticos** — Cuándo se vuelve a intentar sola
 
 **Borrar descargas y descarga automática (cierre de M1.2).** Borrar un capítulo de una obra con descarga
 automática lo deja como «borrado por ti»: no se vuelve a bajar solo y la obra sigue activada. Al borrar
@@ -145,6 +147,21 @@ de notificaciones, las descargas siguen igual y el progreso se ve en Descargas. 
 toda la cola (también tras reiniciar) sin tocar lo terminado ni la descarga automática de las obras;
 **Cancelar** quita lo pendiente de esa descarga, conserva lo ya descargado y la descarga automática no lo
 vuelve a bajar hasta que lo pidas.
+
+**Errores y reintentos (M2).** Un capítulo solo cuenta como descargado si llegaron **todas** sus imágenes;
+si falta alguna queda «con error», no se guarda incompleto y la cola sigue con los demás. El aviso de error
+dice la obra, el capítulo y el motivo (por ejemplo: «6 imágenes no están disponibles en la fuente
+(páginas 25, 26, 27, 29, 30 y 32 de 48; HTTP 404)»); con varios fallos, un solo aviso con una lista breve.
+Tocarlo abre Descargas en el capítulo que falló. Allí, tocar el capítulo muestra el detalle (motivo,
+páginas, código de la fuente, reintentos) y **Reintentar ahora**; también desde el icono rojo de la ficha.
+Los motivos que se distinguen: imágenes no disponibles, capítulo no disponible, conexión, tiempo de espera,
+servidor, restricción de la fuente, archivo que no es una imagen y almacenamiento. Lo que ya se bajó se
+guarda aparte (hasta 150 MB y una semana) y se aprovecha al reintentar. Las descargas **automáticas** que
+fallan se reintentan solas con esperas crecientes y un límite (si faltan imágenes: a la 1, 3, 6, 12 y 24
+horas; 5 veces como mucho), pidiendo antes la lista de páginas otra vez; Descargas dice cuándo es el
+siguiente. Si un reintento vuelve a fallar no se repite el aviso; sí se avisa cuando se agotan. No se
+reintenta solo lo que pediste a mano, lo cancelado ni las obras sin descarga automática. Shiori nunca cambia
+de fuente sola para completar un capítulo.
 
 ### MyAnimeList y metadatos
 

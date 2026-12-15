@@ -18,6 +18,10 @@
   plano y la retoma después sola. El aviso de progreso es una notificación normal, que en Android 14 o
   posterior se puede apartar aunque siga descargando (el progreso se sigue viendo en Descargas).
 - Al pausar, el capítulo que estaba a medias vuelve a empezar al reanudar (los terminados se conservan).
+- Si una fuente no tiene algunas imágenes de un capítulo (por ejemplo, contesta 404), Shiori no puede
+  completarlo desde esa fuente: queda «con error» con las páginas que faltan, nunca como descargado. No
+  rellena las páginas con las de otra fuente (los números de página no coinciden con seguridad entre
+  ediciones) ni cambia de fuente sola. Las automáticas se reintentan solas unas pocas veces, espaciadas.
 - La velocidad de descarga depende de cada fuente y de la red; las mejoras se midieron con una fuente
   simulada, no en el teléfono.
 - La lista de capítulos guardada para abrir las fichas al momento está en la caché de la app: Android

@@ -441,7 +441,7 @@ object Tutorials {
 
     private fun downloads() = category("descargas", "Descargas", "Leer sin conexión", TutorialIcon.DOWNLOADS) {
         topic("individual", "Descargar capítulos individuales", "Uno a uno desde la ficha") {
-            p("En la ficha, pulsa el icono de descarga de un capítulo. Tócalo de nuevo mientras está en cola para cancelarlo. Si falla, toca para reintentar.")
+            p("En la ficha, pulsa el icono de descarga de un capítulo. Tócalo de nuevo mientras está en cola para cancelarlo. Si falla, al tocarlo verás el motivo y «Reintentar ahora».")
         }
         topic("varios", "Descargar varios capítulos", "Los siguientes, los no leídos o todos") {
             steps(
@@ -484,13 +484,13 @@ object Tutorials {
             p("Con menos de 300 MB libres se pausa todo y se reanuda al liberar espacio.")
         }
         topic("cola", "Cola de descargas", "Estados y acciones") {
-            p("En Descargas (Biblioteca › Descargas o Ajustes › Descargas) se ve la cola: pendiente, descargando, en pausa, pausada por conexión o espacio, completada y error, con la marca «Automática». «Reintentar fallidas» vuelve a intentar los errores.")
+            p("En Descargas (Biblioteca › Descargas o Ajustes › Descargas) se ve la cola: pendiente, descargando, en pausa, pausada por conexión o espacio, completada y error, con la marca «Automática». «Reintentar fallidas» vuelve a intentar los errores; tocar uno que falló muestra su motivo.")
             p("Arriba, una tarjeta resume la descarga en curso igual que el aviso de Android: capítulos completados del total pedido, porcentaje, el capítulo que se está bajando y los botones Pausar o Reanudar y Cancelar.")
             go(DOWNLOADS)
         }
         topic("avisos", "Avisos de progreso", "Ver cómo avanza sin abrir Shiori") {
             p("Mientras descarga, Shiori muestra un único aviso silencioso que se va actualizando: la obra (o cuántas obras), «37 de 200 capítulos · 18,5 %», una barra y el capítulo en curso. El porcentaje es de capítulos terminados, no de megas.")
-            p("Al terminar se quita y llega un resumen: completa, o con cuántos capítulos no se pudieron descargar. Tocar el aviso abre Descargas.")
+            p("Al terminar se quita y llega un resumen. Si algo falló, el aviso dice la obra, el capítulo y el motivo (con varios fallos, una lista breve). Tocar el aviso abre Descargas; el de error, en el capítulo que falló.")
             steps(
                 "Abre Descargas y toca «Avisos de las descargas».",
                 "Mostrar el progreso, Avisar al terminar y Avisar de errores vienen activados.",
@@ -498,6 +498,22 @@ object Tutorials {
             )
             p("Son aparte de los avisos de capítulos nuevos: desactivar uno no desactiva el otro. Si Android no permite los avisos de Shiori, las descargas siguen igual y el progreso se ve en Descargas.")
             go(DOWNLOADS)
+        }
+        topic("errores", "Descargas con error", "Por qué no se completó un capítulo") {
+            p("Un capítulo solo cuenta como descargado si llegaron todas sus imágenes. Si falta alguna, queda «con error» y no se guarda incompleto: los demás capítulos y tu progreso no se tocan, y la cola sigue con el resto.")
+            p("Toca el capítulo en Descargas (o el icono rojo en la ficha) para ver el motivo: imágenes no disponibles en la fuente (y qué páginas), conexión, tiempo de espera, error del servidor, restricción de la fuente, archivo que no es una imagen o almacenamiento. Si la fuente dio un código (como HTTP 404), también se muestra.")
+            steps(
+                "Abre Descargas (o toca el aviso de error: lleva al capítulo y lo señala).",
+                "Toca el capítulo con error para ver el detalle.",
+                "Pulsa «Reintentar ahora», o «Reintentar fallidas» para todos.",
+            )
+            p("Lo que ya se bajó se guarda aparte (como mucho 150 MB y una semana) y se aprovecha al reintentar. Si el motivo es que la fuente no tiene esas imágenes, probar otra fuente para ese capítulo es decisión tuya: Shiori no cambia de fuente sola.")
+            go(DOWNLOADS)
+        }
+        topic("reintentos", "Reintentos automáticos", "Cuándo se vuelve a intentar sola") {
+            p("Si un capítulo de una obra con descarga automática no se completa, Shiori lo vuelve a intentar sola, con esperas cada vez más largas y un número limitado de veces: por ejemplo, si faltan imágenes, al cabo de 1, 3, 6, 12 y 24 horas (5 veces como mucho). Antes de cada intento vuelve a pedir la lista de páginas.")
+            p("Descargas dice cuándo será el siguiente («Se volverá a intentar sola hoy a las 18:40 (reintento 2 de 5)») o que ya no se reintentará sola. Si un reintento vuelve a fallar no llega otro aviso igual; sí avisa cuando se agotan.")
+            p("No se reintenta lo que pediste tú a mano (lo reintentas tú cuando quieras), ni lo que cancelaste, ni las obras a las que quitaste la descarga automática.")
         }
         topic("pausar", "Pausar, reanudar y cancelar", "Desde el aviso o desde Descargas") {
             p("Pausar deja en pausa toda la cola, también lo que se añada después, hasta que toques Reanudar, aunque cierres Shiori o reinicies el móvil. El capítulo que estaba a medias vuelve a empezar al reanudar; los terminados no se tocan. Pausar no desactiva la descarga automática de ninguna obra.")

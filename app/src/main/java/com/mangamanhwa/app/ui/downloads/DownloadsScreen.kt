@@ -178,6 +178,11 @@ class DownloadsViewModel(
         viewModelScope.launch { manager.retryFailed() }
     }
 
+    /** Reintentar ya un capítulo que falló (desde su detalle). */
+    fun retry(chapterId: String) {
+        viewModelScope.launch { manager.retry(listOf(chapterId)) }
+    }
+
     /** El lote en curso (lo mismo que dice el aviso), o null si no hay nada pendiente ni recién terminado. */
     val batch: StateFlow<com.mangamanhwa.app.data.download.BatchProgress?> = kotlinx.coroutines.flow.combine(
         manager.observeAll(),
@@ -259,6 +264,23 @@ fun DownloadsContent(
     var confirmAll by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf(false) }
     var confirmWork by remember { mutableStateOf<DownloadedWork?>(null) }
+    var details by remember { mutableStateOf<String?>(null) }
+    // M2 §4: al tocar el aviso de error, se muestra y se señala el capítulo que falló.
+    val wanted by com.mangamanhwa.app.data.download.DownloadNotifier.highlight.collectAsStateWithLifecycle()
+    var highlighted by remember { mutableStateOf<String?>(null) }
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val queueStart = 4 + (if (restorePending > 0) 1 else 0) + (if (batch != null) 1 else 0)
+    androidx.compose.runtime.LaunchedEffect(wanted, state.loaded) {
+        val id = wanted ?: return@LaunchedEffect
+        if (!state.loaded) return@LaunchedEffect
+        com.mangamanhwa.app.data.download.DownloadNotifier.highlight.value = null
+        val index = state.queue.indexOfFirst { it.chapterId == id }
+        if (index < 0) return@LaunchedEffect // Ya no está en la cola (se reintentó o se quitó).
+        highlighted = id
+        runCatching { gridState.animateScrollToItem(queueStart + index) }
+        kotlinx.coroutines.delay(HIGHLIGHT_MS)
+        if (highlighted == id) highlighted = null
+    }
 
     if (state.loaded && state.queue.isEmpty() && state.works.isEmpty() && restorePending == 0) {
         MessageBox(
@@ -277,8 +299,10 @@ fun DownloadsContent(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(if (layout.isList) 4.dp else 12.dp),
+            state = gridState,
             modifier = Modifier.fillMaxSize(),
         ) {
+            // Si cambia el número de tarjetas de arriba, también [queueStart] (para llegar al capítulo señalado).
             val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> androidx.compose.foundation.lazy.grid.GridItemSpan =
                 { androidx.compose.foundation.lazy.grid.GridItemSpan(it.maxLineSpan) }
             item(key = "summary", span = full) {
@@ -337,7 +361,12 @@ fun DownloadsContent(
                     }
                 }
                 items(state.queue, key = { "q:" + it.chapterId }, span = { full(this) }) { item ->
-                    QueueRow(item, onCancel = { viewModel.delete(listOf(item.chapterId)) })
+                    QueueRow(
+                        item,
+                        onCancel = { viewModel.delete(listOf(item.chapterId)) },
+                        highlighted = item.chapterId == highlighted,
+                        onDetails = { details = item.chapterId },
+                    )
                 }
                 item(key = "queue-divider", span = full) { HorizontalDivider(Modifier.padding(top = 8.dp)) }
             }
@@ -352,6 +381,14 @@ fun DownloadsContent(
         }
     }
 
+    details?.let { id ->
+        val item = state.queue.firstOrNull { it.chapterId == id && it.downloadState == DownloadState.FAILED }
+        if (item == null) {
+            details = null
+        } else {
+            FailureDetailsDialog(item, onRetry = { details = null; viewModel.retry(id) }, onDismiss = { details = null })
+        }
+    }
     if (confirmCancel) {
         val b = batch
         AlertDialog(
@@ -396,11 +433,24 @@ fun DownloadsContent(
     }
 }
 
+/** Cuánto se señala el capítulo al llegar desde el aviso de error. */
+private const val HIGHLIGHT_MS = 6_000L
+
+/**
+ * Un capítulo de la cola. Los que fallaron dicen por qué y qué pasará; tocarlos abre su detalle
+ * ([onDetails]) con el motivo completo y Reintentar. [highlighted]: se llegó desde el aviso de error.
+ */
 @Composable
-internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
+internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit, highlighted: Boolean = false, onDetails: (() -> Unit)? = null) {
+    val failed = item.downloadState == DownloadState.FAILED
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (highlighted) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+            .then(if (failed && onDetails != null) Modifier.clickable(onClickLabel = "Ver el motivo y reintentar", onClick = onDetails) else Modifier)
+            .testTag("q:" + item.chapterId)
+            .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -419,13 +469,21 @@ internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                DownloadState.FAILED -> Text(
-                    "${item.downloadState.label}: ${item.error ?: "No se pudo descargar."}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                DownloadState.FAILED -> {
+                    Text(
+                        "${item.failureKind?.label ?: item.downloadState.label}: ${item.error ?: "No se pudo descargar."}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        com.mangamanhwa.app.data.download.DownloadErrors.retryText(item)
+                            ?: if (onDetails != null) "Toca para ver los detalles y reintentar." else "Se puede reintentar.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 DownloadState.PAUSED_NETWORK -> Text(
                     "${item.downloadState.label} (sigue sola al volver ${if (item.auto) "la conexión permitida" else "la conexión"})",
                     style = MaterialTheme.typography.labelSmall,
@@ -461,6 +519,48 @@ internal fun QueueRow(item: DownloadEntity, onCancel: () -> Unit) {
                 contentDescription = if (item.auto) "Cancelar (no se volverá a descargar sola)" else "Cancelar",
             )
         }
+    }
+}
+
+/** Detalle de un capítulo que no se pudo descargar (M2 §4): motivo, páginas, código, reintentos. */
+@Composable
+internal fun FailureDetailsDialog(item: DownloadEntity, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    val errors = com.mangamanhwa.app.data.download.DownloadErrors
+    val kind = item.failureKind
+    val pages = item.missingPages
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("No se pudo completar la descarga") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DetailLine("Obra", item.mangaTitle)
+                DetailLine("Capítulo", errors.chapterLabel(item) + (item.chapterTitle?.takeIf { it.isNotBlank() && item.chapterNumber != null }?.let { " · $it" } ?: ""))
+                DetailLine("Motivo", kind?.label ?: "Error")
+                DetailLine("Detalle", item.error ?: kind?.reason ?: "No se pudo descargar.")
+                if (pages.isNotEmpty()) DetailLine("Páginas que faltan", errors.pageList(pages) + if (item.pageCount > 0) " (de ${item.pageCount})" else "")
+                item.errorCode?.let { DetailLine("Respuesta de la fuente", "HTTP $it") }
+                DetailLine("Descarga", if (item.auto) "Automática" else "Pedida por ti")
+                DetailLine(
+                    "Reintentos",
+                    errors.retryText(item) ?: if (item.auto) "Esta obra ya no tiene la descarga automática activada: no se reintenta sola." else "Solo si la reintentas tú.",
+                )
+                Text(
+                    "Nunca se guarda un capítulo incompleto como descargado. Lo que ya se bajó se aprovecha al reintentar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onRetry) { Text("Reintentar ahora") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

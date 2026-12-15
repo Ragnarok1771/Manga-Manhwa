@@ -102,6 +102,8 @@ data class BatchProgress(
     val works: List<WorkProgress>,
     /** El capítulo que se está bajando y sus páginas (si se sabe). */
     val current: DownloadEntity?,
+    /** M2 §4: los capítulos del lote que no se pudieron completar, con su motivo (en el orden de la cola). */
+    val failures: List<DownloadEntity> = emptyList(),
 ) {
     data class WorkProgress(val title: String, val done: Int, val total: Int)
 
@@ -181,7 +183,8 @@ data class BatchProgress(
             val works = inBatch.groupBy { it.mangaId }.values.map { group ->
                 WorkProgress(group.first().mangaTitle, group.count { it.downloadState == DownloadState.DONE }, group.size)
             }
-            return BatchProgress(inBatch.size, done, failed, cancelled, pending, state, works, running)
+            val failures = inBatch.filter { it.downloadState == DownloadState.FAILED }
+            return BatchProgress(inBatch.size, done, failed, cancelled, pending, state, works, running, failures)
         }
     }
 }
