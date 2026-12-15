@@ -486,3 +486,7 @@ excepción (el informe de esa clase se sobrescribió al repetirla), así que **n
 **Qué se ha hecho.** Nada en la app ni en la prueba: cambiar la prueba sin saber la causa podría ocultar
 un problema real. Queda **pendiente**: si vuelve a fallar, guardar el informe XML de esa ejecución para ver
 la excepción y el hilo.
+
+**Seguimiento en M3.** Investigado en `docs/m3-biblioteca-avanzada.md` §1.6: en las pruebas, el registro de
+cierres se encadenaba una vez por cada app creada y un mismo cierre se anotaba varias veces (comprobado); ya
+cuenta una vez. La prueba informa ahora de los cierres anotados y de la excepción si vuelve a fallar.

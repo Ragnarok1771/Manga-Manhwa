@@ -1,0 +1,217 @@
+# M3 — Biblioteca avanzada, valoraciones y reseñas
+
+Autorizado con «SHIORI — Aprobación funcional de M2 e inicio de M3» (versión de referencia: v1.0.132), junto
+con las correcciones iniciales de M2 (parte A), que se integran al principio de M3 sin publicar otra versión
+de M2. Durante M3 llegó además la «Regla permanente de mantenimiento de tutoriales y documentación»
+(en `docs/documento-maestro.md`), que forma parte de los criterios de aceptación.
+
+Niveles de comprobación que se usan aquí: **unitaria** (lógica en el ordenador), **simulada** (la app o la
+cola real en Robolectric con datos o fuentes simuladas), **interfaz** (pantalla real de Compose en Robolectric),
+**emulador** (CI) y **teléfono** (solo lo que el usuario comprueba en su Galaxy A53; nada de lo de abajo se ha
+comprobado aún en el teléfono).
+
+Siguen **abiertas** de M2 hasta comprobarlas en el teléfono en uso prolongado: páginas negras, tirones,
+registro de capítulos completados, precarga en distintas condiciones y descargas automáticas de publicaciones
+futuras. No se dan por resueltas porque no hayan reaparecido.
+
+## 1. Correcciones iniciales de M2 (parte A)
+
+### 1.1 «Quitar zoom» en todos los modos (§2)
+
+**Antes (v1.0.132).** «Quitar zoom» solo existía en el modo vertical. En los modos de páginas y en doble
+página el zoom solo se quitaba alejando con dos dedos.
+
+**Ahora.** El mismo botón, abajo a la derecha, en vertical, derecha a izquierda, izquierda a derecha y doble
+página. Aparece siempre que hay zoom, también con los controles ocultos (se sube un poco si los controles
+están a la vista, para no taparlos), y muestra el aumento («Quitar zoom (2,0×)»). Vuelve a la escala y la
+posición normales con una animación corta y **no cambia la página, el capítulo ni el progreso**. El estado de
+zoom de los modos de páginas lo lleva `PagedZoomState` (`ui/reader/PagedZoom.kt`): uno por página visible, que
+sigue a la página asentada (`settledPage`), de modo que no hay dos estados contradictorios; al pasar de
+página se quita el zoom de la que se deja atrás.
+
+**Pruebas (interfaz, `ReaderZoomM3Test`).** `t31_resetButtonRightToLeft`, `t31_resetButtonLeftToRight`
+(aparece con el menú oculto; quita el zoom sin cambiar página, capítulo ni progreso; después un deslizamiento
+normal pasa de página) y `t31_resetButtonInDoublePage`. Con la `ReaderScreen` de la v1.0.132 la de doble
+página falla («No llegó: zoom»): no había forma de quitarlo.
+
+### 1.2 Desplazarse por una página ampliada (§3)
+
+**Causa del defecto.** Con zoom, la biblioteca de zoom (telephoto) no consume un arrastre cuando la imagen ya
+está en el borde. Su detector de toques trataba entonces ese arrastre largo, no consumido, como **un toque
+en el punto donde se levantó el dedo**. Si ese punto caía en la zona de pasar página del borde, el lector
+pasaba de página sin querer (o interrumpía la animación de cambio de página). Se localizó con una traza
+temporal de quién movía el paginador, ya quitada.
+
+**Corrección.** Con zoom, `Modifier.zoomedPageSwipe` (en el paso final de los gestos) consume el arrastre en
+cuanto supera el umbral de arrastre del sistema, así que nunca se toma como toque. Y solo cambia de página con
+un **deslizamiento intencionado**: un solo dedo, horizontal (al menos 1,5 veces más que en vertical), de al
+menos un 25 % del ancho, y con la imagen **ya en el borde** hacia ese lado al empezar y al terminar el gesto.
+Mientras quede imagen por ver, deslizar solo mueve la vista. El sentido sigue la lectura (de derecha a
+izquierda, deslizar hacia la derecha avanza). En la última página lleva a la tarjeta de fin, nunca a otro
+capítulo. Sin zoom, los gestos de siempre no cambian. El zoom vertical no se ha tocado (no había defecto
+concreto).
+
+**Pruebas (interfaz).** `t32_panningAZoomedPageMovesTheImageAndTurnsOnlyWithAnIntentionalSwipe`: arrastre
+corto, arrastre largo que llega al borde a mitad, arrastre corto en sentido contrario y arrastre que acaba en
+la zona de toque del borde (la regresión de la v1.0.132): en todos sigue la misma página con zoom; un
+deslizamiento intencionado desde el borde retrocede (derecha a izquierda) y el zoom se quita.
+`t32_aZoomedLastPageNeverChangesChapter`. Repetición: `ReaderZoomM3Test` 5 de 5 seguidas con
+`ReaderPagedPagesTest` y `ReaderModesM2Test`; el paquete del lector completo (66 pruebas) 3 de 3.
+
+**Brillo.** Sin cambios: el de serie es el del sistema y no es un ajuste por obra
+(`brightnessDefaultsToTheSystemOneAndIsNeverPerWork`); no se tocan los ajustes que ya existan.
+
+**Incidencia durante las pruebas.** Una vez, en una ejecución en grupo, `ReaderPagedPagesTest` falló con
+«Detected multithreaded access to SnapshotStateObserver», el mismo tipo de error de hilo de la API v1 de
+pruebas de Compose que se documentó en M2 (§5 de `m2-lector-avanzado.md`). No se ha vuelto a reproducir: 3 de
+3 sola, 4 de 4 y 5 de 5 en grupo, 3 de 3 con todo el paquete del lector. No quedó la traza (el informe se
+sobrescribió). Sin evidencia, no se ha cambiado; si vuelve a fallar se guarda el informe.
+
+### 1.3 Memoria al guardar lo bajado de un capítulo fallido (`keepPartial`, §4)
+
+**Antes.** `keepPartial` leía todas las imágenes del archivo a medias a un mapa en memoria y después las
+escribía. El pico crecía con la longitud del capítulo.
+
+**Ahora.** `PartialPages.saveFromZip` copia cada imagen del archivo a medias directamente a su archivo, con un
+búfer de 64 KB. Se mantienen los límites (150 MB y una semana), la limpieza (lo más antiguo primero), la
+escritura segura (archivo temporal y cambio de nombre; ningún `.tmp` queda atrás) y el reaprovechamiento al
+reintentar. Si el archivo a medias está roto, no se guarda nada y no falla.
+
+**Medición (simulada, `PartialMemoryBenchmark`, bajo demanda).** La cola real con una fuente simulada sin red;
+la última imagen de cada capítulo da 404, así que se bajan todas las demás, el capítulo falla y se guardan
+aparte. Un hilo fuerza la recogida de basura y mide la memoria ocupada cada pocos milisegundos (memoria viva,
+no basura pendiente). La misma prueba, sin cambios, con el código de la v1.0.132 y con el nuevo. JVM +
+Robolectric, no un teléfono: sirve para comparar.
+
+| Medición | Imágenes | kB por imagen | Antes: memoria viva pico (MB) | Ahora (MB) |
+|---|---|---|---|---|
+| Capítulo completo (referencia, sin fallo) | 120 | 400 | 7,9 | 10,6 |
+| Fallido | 40 | 400 | 17,6 | 8,7 |
+| Fallido | 120 | 400 | 46,4 | 8,7 |
+| Fallido | 240 | 400 | 92,2 | 9,1 |
+| Capítulo completo (referencia, sin fallo) | 60 | 1 500 | 24,3 | 29,2 |
+| Fallido | 60 | 1 500 | 119,0 | 24,3 |
+
+Antes, el pico de un capítulo fallido crecía con su tamaño (≈ todas sus imágenes juntas). Ahora es del orden
+del de un capítulo que se completa: lo que ocupan las imágenes que se están bajando a la vez. Las referencias
+varían entre ejecuciones unos pocos MB (ruido de la medición). En todas se guardaron aparte todas las imágenes
+que llegaron (39, 119, 239 y 59). Tiempo total parecido (3,1–3,8 s frente a 3,5–4,2 s en los fallidos).
+
+Esto corrige el pico al **fallar** un capítulo. **No está demostrado** que fuera la causa del aumento de memoria
+observado en M2: no se le atribuye.
+
+**Pruebas.** `PartialPagesM3Test` (unitaria: copia lo conocido y salta lo demás, repetir no duplica, archivo roto,
+límite de espacio, capítulo de 300 imágenes) y las de M2 que lo usan (`DownloadErrorsM2Test`: reintento que
+solo pide lo que faltaba).
+
+### 1.4 Capítulos que fallaron antes de M2 (§4)
+
+**Qué pasa con ellos (comprobado en el código y con pruebas simuladas).** Una descarga que falló con una versión
+anterior a M2 no tiene motivo, fecha del intento ni `nextRetryAt`. Por eso:
+
+- no entra en los reintentos automáticos (solo se recogen las que tienen `nextRetryAt`) ni se programa;
+- la descarga automática la sigue contando como presente: no la duplica ni la vuelve a poner en cola;
+- no se reactivan solas todas a la vez al actualizar (como pide la especificación), ni se tocan las exclusiones.
+
+**Hace falta un primer reintento manual** (en Descargas, «Reintentar fallidas» o el detalle del capítulo, o el
+icono rojo de la ficha). Si vuelve a fallar y la obra sigue con la descarga automática, a partir de ahí se
+reintenta sola con las esperas de M2.
+
+**Defecto corregido.** Para una de estas descargas automáticas, el detalle decía «Esta obra ya no tiene la
+descarga automática activada: no se reintenta sola», aunque la tuviera. Ahora dice: «Falló con una versión
+anterior de Shiori, que no reintentaba sola: no tiene reintentos automáticos programados. Reinténtala una
+vez; si vuelve a fallar y la obra sigue con la descarga automática, se reintentará sola.»
+
+**Pruebas (simuladas, `LegacyFailuresM3Test`).** No se reactivan (ni a los 30 días), el texto, un reintento
+manual que vuelve a fallar pasa a tener su reintento automático y el siguiente la completa, y una manual
+antigua sigue siendo «solo si la reintentas tú».
+
+### 1.5 Validación de imágenes (§4)
+
+**Se mantiene** la validación estructural (firma, cabecera con dimensiones, final del archivo) y se documenta
+que **no garantiza** que la imagen se decodifique entera: unos datos dañados en mitad del archivo solo se ven
+al dibujarla. No se añaden decodificaciones (costarían tiempo y memoria en cada página).
+
+**Defecto corregido: formatos por versión de Android.** Shiori funciona desde Android 8. HEIF solo lo abre
+Android 9 o posterior y AVIF Android 12 o posterior, pero la validación los aceptaba en cualquier versión: en
+Android 8 a 11 un capítulo AVIF se habría guardado como descargado sin poder verse. Ahora, en esas versiones,
+la página se rechaza con el motivo («La imagen está en formato AVIF, que este Android no puede mostrar (hace
+falta Android 12 o posterior)») y el capítulo queda con error, sin guardarse incompleto. JPEG, PNG, GIF, WebP y
+BMP se admiten en todas. En el teléfono del usuario (Android 16) no cambia nada. Solo afecta a descargas
+nuevas: la comprobación de integridad de los CBZ ya guardados mira el archivo ZIP, no los formatos.
+
+**Pruebas (unitarias, `ImageCheckM3Test`)** y las de M2 (`DownloadImagesM2Test`), 12 de 12.
+
+### 1.6 `ExtensionStabilityTest.oldOrLateCrashesDoNotStartSafeMode` (§4)
+
+Se mantiene registrada y sin cambios en lo que comprueba; no se ha tocado ninguna protección del modo seguro.
+
+**Lo averiguado.** En las pruebas, cada una crea de nuevo la app (Robolectric) y `CrashReporter.install` se
+volvía a ejecutar en el mismo proceso **envolviendo** el registro anterior. Tras N instalaciones, una sola
+excepción no capturada anotaba N cierres. Comprobado: con 4 instalaciones, una excepción anotó 4 cierres
+(`CrashReporterChainM3Test`, que falla con el código anterior: «expected 1 but was 4»). En el móvil `install` se
+ejecuta una vez por proceso, así que allí no pasaba. Además, esa prueba anota 2 cierres recientes: **una sola**
+excepción suelta de un hilo que dejó otra prueba, mientras dura, basta para llegar a 3 y activar el modo
+seguro (`oneStrayUncaughtExceptionIsEnoughToReachThreeCrashes`).
+
+**Qué se ha cambiado.** `install` sustituye al registro de Shiori si ya estaba, en vez de envolverlo: un cierre
+cuenta una vez. Y la prueba, si vuelve a fallar, dice en su mensaje qué cierres había anotados, el motivo y la
+traza del último cierre registrado (el registro guarda la excepción y el hilo).
+
+**Sin confirmar.** No se sabe qué excepción suelta hubo en la ejecución que falló en M2 (no quedó traza). Lo
+cambiado evita que se multiplique, pero una excepción suelta durante esa prueba la haría fallar igual: si
+vuelve a pasar, el mensaje dirá cuál fue.
+
+## 2. Inventario de Biblioteca antes de M3 (§5)
+
+Revisado en el código de la v1.0.132 (`ui/library/*`, `ui/downloads/*`, `data/MangaRepository.kt`,
+`data/local/Database.kt`, `data/works/*`, `data/calendar/*`) y en los documentos aprobados. Leyenda:
+**Implementado** (se conserva), **Parcial** (existe y M3 lo amplía sin rehacerlo), **Pendiente** (nuevo en M3).
+Las obras se identifican siempre por su identidad permanente (`works`, `w:<uuid>`), nunca por la dirección de
+una fuente.
+
+| Requisito M3 | Estado en v1.0.132 | Dónde | Plan M3 |
+|---|---|---|---|
+| §6 Pestañas Biblioteca, Historial, Descargas, Resumen | Implementado (desde v1.0.19) | `LibraryScreen` (`TABS`, paginador) | Se conservan dentro de la pestaña Biblioteca, sin pestañas nuevas abajo; Descargas sigue también en Ajustes › Descargas |
+| §7 Cinco estados con recuento | Implementado | `ReadingStatus`, secciones plegables con su número, orden configurable | Se conserva; recuentos reales también con filtros activos |
+| §7 Cambio de estado al momento en Biblioteca, Resumen y Calendario | Implementado (flujos de Room) | `setStatus`, `computeStats`, `PublicationTracker` (lee el estado de la Biblioteca) | Prueba que lo compruebe en los tres |
+| §7 Distinto de publicación y traducción | Implementado | `ReadingStatus` / `PubStatus` / `TranslationState` | Se conserva |
+| §7 Suscripciones de descarga independientes | Implementado | `auto_downloads` | Se conserva |
+| §8 Búsqueda por título | Parcial: solo el título principal | `LibraryViewModel` (`normalizeTitle(entry.title)`) | Añadir títulos alternativos y alias confirmados (`work_titles`), en memoria, sin consultas por obra |
+| §8 Filtro por estado y formato | Implementado (uno cada vez) | `LibraryFilterBar` | Se conserva y se combina con los nuevos |
+| §8 Filtros por géneros, estado de publicación, capítulos pendientes, descargas, valoración, sin valorar | Pendiente | — | Nuevos, combinables, calculados en local (sin consultar extensiones) |
+| §8 Filtros activos visibles y «Restablecer» | Parcial (se ve la etiqueta de cada desplegable) | `LibraryFilterBar` | Fila de filtros activos con quitar uno a uno y restablecer todo |
+| §8 Obras propias nunca ocultas por +18 o filtros globales | Implementado (la Biblioteca no aplica el filtro +18) | `LibraryViewModel` | Prueba que lo compruebe |
+| §9 Orden | Parcial: 3 criterios (actualizados, título, añadidos), sin sentido ni persistencia | `LibrarySort` | Añadir última lectura, última actualización conocida, pendientes, progreso, valoración y estado; ascendente/descendente; recordado (y en las copias); criterios secundarios estables; «Sin valorar» no es 0 |
+| §10 Cuadrícula 2/3/4 y lista | Implementado (recordado, en copias) | `LibraryLayout`, `LayoutPicker` | Se conserva |
+| §10 Tarjeta: portada, título, progreso, NUEVO, formato, continuar | Implementado | `LibraryCard`, `CardPills` | Se conserva |
+| §10 Tarjeta: pendientes, valoración, disponible sin conexión | Pendiente | — | Nuevas marcas discretas (se abrevian con 4 columnas) |
+| §11 Historial por día (Hoy, Ayer…) | Implementado | `HistoryTab`, `groupHistory` | Se conserva |
+| §11 Obra, capítulo, fecha y hora, posición, continuar, abrir ficha | Implementado en su mayor parte: «Capítulo 12 · Pág. 5/30», hora, «y N capítulos más» | `HistoryRow`, `historyProgress` | «Leído» sale hoy de haber llegado a la última página, no del registro de capítulo terminado: usar el registro real |
+| §11 Borrar entrada sin tocar progreso, leídos, marcadores, notas ni descargas | Implementado (borra solo filas de `history`) | `removeHistory`, `clearHistory` | Prueba que lo compruebe |
+| §11 Buscar en el historial | Pendiente | — | Búsqueda sencilla por título |
+| §12 Descargas dentro de Biblioteca | Implementado | `DownloadsContent` | Se conserva sin rehacer el motor |
+| §12 Recuentos y espacio (sin la caché temporal) | Parcial | Descargas, Ajustes › Almacenamiento | Revisar que no cuenten la caché de precarga ni lo guardado a medias |
+| §13 Resumen: obras por estado y formato, géneros | Implementado | `StatsTab`, `computeStats` | Se conserva |
+| §13 Resumen: valoradas / sin valorar, media, pendientes conocidos, descargas y espacio, accesos a cada grupo | Pendiente | — | Nuevo, con datos locales reales; lo desconocido se muestra como desconocido, no como 0 |
+| §13 Resumen: racha, tiempo leyendo, días, mapa de actividad | **Ya existe** (desde v1.0.19, aprobado) | `StatsTab` | **Se conserva sin ampliarlo** (no se quita nada aprobado); las estadísticas avanzadas y objetivos son de M7. Se señala para que el usuario decida si en M3 debe cambiar |
+| §14–18 Valoración propia rápida y avanzada | Pendiente (solo existe la nota de MyAnimeList, que se sincroniza) | `mal_links` | Tablas nuevas (migración que solo añade), nunca se envía a MyAnimeList |
+| §19 Reseñas | Pendiente | — | Tabla nueva, privada y local |
+| §20 Marcadores y notas de M2 | Implementado | `bookmarks`, `chapter_notes` | Se conservan aparte de reseñas y valoraciones |
+| §21 Borrado con MyAnimeList (solo Shiori / solo MyAnimeList / ambas) | Parcial: quitar de la Biblioteca nunca toca MyAnimeList | `removeFromLibrary` | Opción explícita y confirmada para MyAnimeList, con la API permitida |
+| §22 Copias con lo nuevo | Pendiente (formato actual sin valoraciones ni reseñas) | `data/backup` | Ampliar el formato de forma compatible |
+| §23 Rendimiento | Parcial: filtros y orden en memoria; Resumen calculado en un flujo | `LibraryViewModel` | Medir con bibliotecas simuladas de varios tamaños, antes y después |
+
+Dependencias entre subbloques: las valoraciones (M3-4) alimentan filtros, orden, tarjetas y Resumen (M3-2 y
+M3-3), así que esos se preparan para «Sin valorar» desde el principio y se completan cuando existan. Las copias
+(M3-5) incluyen todo lo nuevo al final.
+
+## 3. Comprobaciones pendientes en el teléfono (de esta parte)
+
+- Con zoom en manga (derecha a izquierda) y en doble página: «Quitar zoom» aparece y vuelve a la vista normal
+  sin cambiar de página; deslizar por la página ampliada no pasa de página por accidente; un deslizamiento
+  largo desde el borde sí.
+- Con un capítulo largo que falle, que Shiori no vaya más lenta ni se cierre (la memoria es una medición en el
+  ordenador).
+- Descargas con error de antes de M2: su detalle explica que hace falta reintentarlas una vez.
+- Centro de tutoriales: el tema «Zoom» aparece como «Actualizado» si ya lo habías completado.
