@@ -218,7 +218,7 @@ fun ReviewSheet(
                 Column(Modifier.weight(1f)) {
                     Text("Contiene spoilers", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "En la ficha el texto queda oculto hasta que pulses «Mostrar».",
+                        "En la ficha, el título y el texto quedan ocultos hasta que pulses «Mostrar».",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
