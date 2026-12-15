@@ -327,7 +327,81 @@ revisión nueva de «Añadir y quitar obras», «Importar la Biblioteca», «Sin
 qué no» (131 temas). Capturas nuevas `ficha-resena`, `resena-spoiler`, `quitar-obra`, `quitar-parcial` y
 `quitar-borrar`; `ficha` rehecha.
 
+## 2.6 Cierre de M3 (M3-6, §23–§24)
+
+### Cambios de este subbloque
+
+- **Spoilers (revisión del asesor):** con «Contiene spoilers», la ficha oculta también el **título** de la reseña, no
+  solo el texto, hasta pulsar «Mostrar».
+- **Lo borrado no vuelve sin querer:** al borrar todos los datos de una obra vinculada a MyAnimeList, lo que
+  MyAnimeList ya tenía como leído se apunta como «ya aplicado». Así, al volver a añadir la obra, Shiori no vuelve
+  a marcar esos capítulos por su cuenta: empieza limpia. Lo que leas después en MyAnimeList sí se trae, como
+  siempre. No cambia nada en MyAnimeList ni en las demás obras.
+- **Pruebas nuevas:** `LibraryHistoryResumenM3Test.removingAndErasingAWorkKeepsTheTabsCoherent` (quitar y borrar una
+  obra deja coherentes Biblioteca, Historial, Descargas y Resumen) y
+  `ReviewsRemovalM3Test.t28b_oldBackupBringsARemovedWorkBackWithoutSurprises` (una copia antigua devuelve la obra
+  sin pisar lo más reciente, sin descargas ni envíos a MyAnimeList, y repetirla no duplica nada). `t27d` comprueba
+  además que, al volver a añadir una obra borrada, no reaparece nada (con un caso de control en el que lo leído en
+  MyAnimeList sí se marca).
+- **Restaurar no dispara nada remoto:** comprobado en el código. Después de restaurar solo se recargan los
+  formatos guardados. No se sincroniza con MyAnimeList ni se ponen descargas en cola: las descargas automáticas
+  recuperadas siguen pidiendo confirmación, como desde M1.2.
+
+Matriz de las 36 pruebas: [m3-matriz-pruebas.md](m3-matriz-pruebas.md). Guía para el teléfono:
+[m3-checklist-telefono.md](m3-checklist-telefono.md).
+
+### Rendimiento antes y después (§23)
+
+**Nivel: simulado.** Todo se midió en el ordenador (JVM + Robolectric), con datos inventados y sin ninguna petición
+real. La misma prueba, sin cambios, con el código de la v1.0.132 y con el de M3. Sirve para comparar, no para
+prometer tiempos en el teléfono.
+
+**Biblioteca (`LibraryBenchmark`, mediana de 5).** Tiempo hasta tener calculada la lista que se pinta, sin dibujarla.
+
+| Obras | Abrir: v1.0.132 → M3 (ms) | Buscar | Filtrar por estado | Ordenar por título | Listas calculadas al abrir |
+|---|---|---|---|---|---|
+| 100 | 10,0 → 23,2 | 0,3 → 0,5 | 0,2 → 0,4 | 0,6 → 0,2 | 2 → 2 |
+| 500 | 17,0 → 25,8 | 0,6 → 0,6 | 0,3 → 0,4 | 2,6 → 0,7 | 2 → 2 |
+| 2000 | 25,7 → 38,8 | 1,6 → 1,1 | 0,5 → 0,6 | 9,4 → 0,3 | 2 → 2 |
+
+- **Abrir tarda unos 13 ms más**, casi lo mismo con 100 obras que con 2000. Es el coste fijo de leer de la base de
+  datos lo que M3 añade a la Biblioteca: títulos alternativos (búsqueda), capítulos leídos y descargados
+  (tarjetas y filtros), estado de publicación (filtro) y valoraciones (★, filtro y orden). Son 5 consultas, una
+  para toda la Biblioteca, fuera del hilo principal (nunca una por tarjeta), y la lista se sigue calculando 2
+  veces al abrir, como antes. No crece con el tamaño de la Biblioteca.
+- **Buscar, filtrar y ordenar** siguen en memoria, sin consultas ni internet, en 1 ms o menos con 2000 obras.
+  Ordenar por título es hasta 30 veces más rápido, porque el título se normaliza una sola vez por obra.
+
+**Lector (`ReaderM2Benchmark`, 7 rondas de cada versión, alternadas).** El mismo recorrido de M2 (ver
+`m2-rendimiento.md`). Mediana y, entre paréntesis, mínimo y máximo.
+
+| Medida | v1.0.132 | M3 |
+|---|---|---|
+| Abrir el capítulo hasta ver la primera página | 2023 ms (1906–2277) | 2003 ms (1867–2571) |
+| Leer el capítulo 1 (11 deslizamientos) | 1513 ms (1259–1671) | 1482 ms (1265–1675) |
+| Imágenes del capítulo 2 ya pedidas por la precarga | 5 de 16 (4–7) | 5 de 16 (4–7) |
+| Pasar al capítulo 2 | 154 ms (115–196) | 151 ms (112–224) |
+| Volver a abrir en la página guardada | 452 ms (428–460) | 462 ms (412–492) |
+| Página guardada al volver | la 9 (7 de 7) | la 9 (7 de 7) |
+| Peticiones de imágenes / repetidas | 34 / 3 | 34 / 3 |
+| Imágenes decodificadas | 63 | 62 |
+| Memoria usada al final | 93 MB | 93 MB |
+| Página en negro justo después de deslizar | 1 de 77 | 2 de 77 |
+
+Igual dentro del ruido de la medición. Las páginas en negro tras deslizar son, como en M2, una imagen que aún
+llegaba de la fuente simulada y apareció enseguida, en las dos versiones. **No demuestra nada sobre las páginas
+negras en el teléfono**: siguen abiertas.
+
+**Ficha (`DetailOpenBenchmark`, una ronda de cada versión).** Los 9 casos (primera apertura, segunda, sin conexión,
+proveedor lento, con descargas en curso…) dan los mismos tiempos (±6 ms), las mismas peticiones y las mismas
+consultas a la base de datos que la v1.0.132. La valoración y la reseña de la ficha no se notan.
+
+**Descargas.** La memoria al guardar lo bajado de un capítulo fallido: ver 1.3 (de 92 MB a 9 MB con 240 imágenes).
+
 ## 3. Comprobaciones pendientes en el teléfono (de esta parte)
+
+La guía completa, con dónde, cómo, qué es correcto y qué es un fallo, está en
+[m3-checklist-telefono.md](m3-checklist-telefono.md). Resumen:
 
 - Con zoom en manga (derecha a izquierda) y en doble página: «Quitar zoom» aparece y vuelve a la vista normal
   sin cambiar de página; deslizar por la página ampliada no pasa de página por accidente; un deslizamiento

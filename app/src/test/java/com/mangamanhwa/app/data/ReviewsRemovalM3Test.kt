@@ -432,6 +432,42 @@ class ReviewsRemovalM3Test {
         assertNull(repository.reviews.get("w:x"))
     }
 
+    // ---- §24.28 (aprobación de M3-5): una copia antigua puede devolver una obra quitada, sin sorpresas ----
+
+    @Test fun t28b_oldBackupBringsARemovedWorkBackWithoutSurprises() = runBlocking {
+        val work = fullWork("md1", "Obra de prueba", malId = 42)
+        val other = fullWork("md2", "Otra")
+        val backups = BackupManager(context, db, settings, manager)
+        // La copia es de cuando la obra estaba en la Biblioteca.
+        val old = backups.decode(backups.encode(backups.build(full = true)))
+        removal.removeFromShiori(work)
+        // Después de la copia cambias cosas en el móvil (más recientes que la copia).
+        val later = System.currentTimeMillis() + 60_000
+        RatingStore(db) { later }.setQuick(other, 3.0)
+        ReviewStore(db) { later }.save(work, "Nueva", "Cambiada después.", spoiler = false)
+        val downloadsBefore = db.downloadDao().all()
+        val autoBefore = db.autoDownloadDao().all()
+        sent.clear()
+
+        backups.restoreData(old)
+        // La obra vuelve a la Biblioteca con lo que tenía en la copia.
+        assertNotNull(db.libraryDao().get(work))
+        assertTrue(db.progressDao().forManga(work).isNotEmpty())
+        // Lo más reciente del móvil no se pisa.
+        assertEquals(3.0, repository.ratings.get(other)!!.quick!!, 0.0)
+        assertEquals("Cambiada después.", repository.reviews.get(work)!!.text)
+        // Ni descargas nuevas ni envíos a MyAnimeList.
+        assertEquals(downloadsBefore, db.downloadDao().all())
+        assertEquals(autoBefore, db.autoDownloadDao().all())
+        assertTrue(sent.isEmpty())
+
+        // Repetirla no duplica nada.
+        val counts = listOf(db.libraryDao().getAll().size, db.ratingDao().all().size, db.reviewDao().all().size, db.progressDao().getAllProgress().size)
+        backups.restoreData(old)
+        assertEquals(counts, listOf(db.libraryDao().getAll().size, db.ratingDao().all().size, db.reviewDao().all().size, db.progressDao().getAllProgress().size))
+        assertTrue(sent.isEmpty())
+    }
+
     // ---- §24.30: migración 24 → 25, sin tocar nada ----
 
     @Test fun t30_migration24To25AddsReviewsAndMarksWithoutTouchingData() = runBlocking {
