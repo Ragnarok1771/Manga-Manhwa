@@ -33,11 +33,14 @@ data class WorkData(
     val autoDownload: Boolean,
     /** Vínculo con la cuenta conectada de MyAnimeList que se puede quitar de tu lista (null si no). */
     val mal: MalLinkEntity?,
+    /** M4 §26: en cuántas colecciones manuales está y de cuántas inteligentes se excluyó a mano. */
+    val collections: Int = 0,
+    val collectionExclusions: Int = 0,
 ) {
     /** Hay algo tuyo de esta obra además de estar en la Biblioteca. */
     val hasPersonalData: Boolean
         get() = progress > 0 || history > 0 || reads > 0 || rating || review || bookmarks > 0 || notes > 0 ||
-            downloads > 0 || queued > 0 || autoDownload
+            downloads > 0 || queued > 0 || autoDownload || collections > 0 || collectionExclusions > 0
 
     /** Las líneas de lo que tienes de la obra («12 capítulos con progreso (10 terminados)»…), sin las vacías. */
     fun personalLines(): List<String> = listOfNotNull(
@@ -56,6 +59,10 @@ data class WorkData(
         },
         queued.takeIf { it > 0 }?.let { if (it == 1) "1 descarga en cola o con error" else "$it descargas en cola o con error" },
         "Su descarga automática".takeIf { autoDownload },
+        collections.takeIf { it > 0 }?.let { if (it == 1) "Su lugar en 1 colección manual" else "Su lugar en $it colecciones manuales" },
+        collectionExclusions.takeIf { it > 0 }?.let {
+            if (it == 1) "Su exclusión de 1 colección inteligente" else "Sus exclusiones de $it colecciones inteligentes"
+        },
     )
 }
 
@@ -107,6 +114,8 @@ class WorkRemoval(
             queued = rows.size - done.size,
             autoDownload = db.autoDownloadDao().get(workId) != null,
             mal = runCatching { mal?.removableLink(workId) }.getOrNull(),
+            collections = runCatching { db.collectionDao().countManualOf(workId) }.getOrDefault(0),
+            collectionExclusions = runCatching { db.collectionDao().countExclusionsOf(workId) }.getOrDefault(0),
         )
     }
 
@@ -154,7 +163,7 @@ class WorkRemoval(
     /**
      * Borra de este móvil todos tus datos de la obra: la sale de la Biblioteca, y se borran su progreso, sus
      * capítulos leídos (también en las estadísticas), su historial, tu valoración, tu reseña, sus marcadores y
-     * notas, sus descargas (archivos incluidos) y su descarga automática. Se conservan su identidad y sus
+     * notas, sus descargas (archivos incluidos), su descarga automática y su lugar en tus colecciones (M4). Se conservan su identidad y sus
      * referencias (para reconocerla si vuelve) y el vínculo con MyAnimeList, sin enviar nada. El tiempo de
      * lectura por día no se guarda por obra y no cambia. Solo esta obra.
      * Lo que MyAnimeList ya tenía como leído al borrar no se vuelve a marcar en Shiori si la obra vuelve (lo borrado
@@ -178,6 +187,10 @@ class WorkRemoval(
             db.bookmarkDao().deleteForWork(workId)
             db.bookmarkDao().deleteNotesForWork(workId)
             db.autoDownloadDao().delete(workId)
+            // M4 §26: también sale de sus colecciones manuales y de las exclusiones de las inteligentes (las
+            // colecciones siguen; solo pierden esta obra).
+            db.collectionDao().forgetWork(workId)
+            db.collectionDao().forgetExclusions(workId)
         }
     }
 }

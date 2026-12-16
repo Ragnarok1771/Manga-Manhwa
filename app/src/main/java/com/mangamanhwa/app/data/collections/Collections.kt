@@ -430,20 +430,25 @@ class CollectionStore(private val db: AppDatabase, private val now: () -> Long =
         var changed = 0
         val existing = dao.all().associateBy { it.id }
         var nextPosition = (existing.values.maxOfOrNull { it.position } ?: -1) + 1
+        // Solo las que vienen de la copia o en la copia son más recientes reciben sus obras y exclusiones: si la del
+        // móvil se cambió después (p. ej. se quitó una obra), la copia no la deshace.
+        val fromBackup = HashSet<String>()
         snapshot.collections.forEach { c ->
             val mine = existing[c.id]
             when {
                 mine == null -> {
                     dao.upsert(c.copy(position = nextPosition++))
+                    fromBackup += c.id
                     changed++
                 }
                 c.updatedAt > mine.updatedAt -> {
                     dao.upsert(c.copy(position = mine.position))
+                    fromBackup += c.id
                     changed++
                 }
             }
         }
-        val known = dao.all().associateBy { it.id }
+        val known = dao.all().associateBy { it.id }.filterKeys { it in fromBackup }
         snapshot.works.forEach { w ->
             val c = known[w.collectionId] ?: return@forEach
             if (c.kindOf != CollectionKind.MANUAL) return@forEach

@@ -137,6 +137,12 @@ private fun ChooseDialog(data: WorkData, onConfirm: (Boolean, Boolean, Boolean) 
                         val kept = keptLines(data)
                         if (kept.isEmpty()) Paragraph("No tiene más datos tuyos.") else kept.forEach { Bullet(it) }
                         Paragraph("Si la vuelves a añadir, lo recuperas todo.")
+                        if (data.collections > 0) {
+                            Paragraph(
+                                "En tus colecciones manuales deja de verse mientras no esté en la Biblioteca, y vuelve a su sitio " +
+                                    "si la añades de nuevo. De las colecciones inteligentes sale sola.",
+                            )
+                        }
                     }
                     if (!target.mal && data.mal != null) {
                         Paragraph("En MyAnimeList no cambia nada, y «Importar mi lista» no la volverá a traer: la añades tú cuando quieras.")

@@ -411,7 +411,19 @@ class CoverResolver(
      * Restaura las portadas elegidas a mano (con [ids], de la identidad de la copia a la de este móvil): gana la
      * más reciente; repetirlo no cambia nada. Una portada elegida en el móvil después de la copia se conserva.
      */
-    suspend fun restore(rows: List<WorkCoverEntity>, ids: Map<String, String>): Int {
+    suspend fun restore(rows: List<WorkCoverEntity>, ids: Map<String, String>): Int = restoreManualCovers(db, rows, ids)
+
+    companion object {
+        const val PARALLEL = 2
+        const val STEP_TIMEOUT_MS = 20_000L
+        const val MAX_AUTOMATIC = 60
+        const val RETRY_MS = 3L * 24 * 3600_000
+    }
+}
+
+/** Ver [CoverResolver.restore] (lo usa también la restauración de copias, sin consultar nada a internet). */
+suspend fun restoreManualCovers(db: com.mangamanhwa.app.data.local.AppDatabase, rows: List<WorkCoverEntity>, ids: Map<String, String>): Int {
+        val dao = db.coverDao()
         var restored = 0
         rows.filter { it.manual && CoverUrls.usable(it.url) }.forEach { r ->
             val workId = ids[r.workId] ?: r.workId
@@ -425,12 +437,4 @@ class CoverResolver(
             restored++
         }
         return restored
-    }
-
-    companion object {
-        const val PARALLEL = 2
-        const val STEP_TIMEOUT_MS = 20_000L
-        const val MAX_AUTOMATIC = 60
-        const val RETRY_MS = 3L * 24 * 3600_000
-    }
 }

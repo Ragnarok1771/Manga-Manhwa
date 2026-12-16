@@ -106,6 +106,14 @@ data class ShioriBackup(
     val ratings: List<com.mangamanhwa.app.data.ratings.WorkRatingEntity> = emptyList(),
     /** Reseñas propias (M3 §19), igual: una copia sin ellas no quita ninguna reseña del móvil. */
     val reviews: List<com.mangamanhwa.app.data.reviews.WorkReviewEntity> = emptyList(),
+    /**
+     * M4 §28: colecciones (con sus condiciones, orden, obras y exclusiones) y portadas elegidas a mano, también
+     * sin cambiar el número de formato: una copia sin ellas no quita nada del móvil.
+     */
+    val collections: List<com.mangamanhwa.app.data.collections.CollectionEntity> = emptyList(),
+    val collectionWorks: List<com.mangamanhwa.app.data.collections.CollectionWorkEntity> = emptyList(),
+    val collectionExclusions: List<com.mangamanhwa.app.data.collections.CollectionExclusionEntity> = emptyList(),
+    val manualCovers: List<com.mangamanhwa.app.data.covers.WorkCoverEntity> = emptyList(),
 ) {
     val isFull: Boolean get() = settings != null
 
@@ -204,6 +212,10 @@ class BackupManager(
             chapterNotes = runCatching { db.bookmarkDao().allNotes() }.getOrDefault(emptyList()),
             ratings = runCatching { db.ratingDao().all() }.getOrDefault(emptyList()),
             reviews = runCatching { db.reviewDao().all() }.getOrDefault(emptyList()),
+            collections = runCatching { db.collectionDao().all() }.getOrDefault(emptyList()),
+            collectionWorks = runCatching { db.collectionDao().allWorks() }.getOrDefault(emptyList()),
+            collectionExclusions = runCatching { db.collectionDao().allExclusions() }.getOrDefault(emptyList()),
+            manualCovers = runCatching { db.coverDao().manual() }.getOrDefault(emptyList()),
         )
     }
 
@@ -466,6 +478,8 @@ class BackupManager(
         var bookmarks = 0
         var ratings = 0
         var reviews = 0
+        var collections = 0
+        var covers = 0
         var workIds: Map<String, String> = emptyMap()
         db.withTransaction {
             // Cada obra de la copia pasa a su obra en este móvil (la misma si comparten referencia).
@@ -561,6 +575,13 @@ class BackupManager(
             // Valoraciones: igual (gana la cambiada más tarde; ninguna se borra).
             ratings = com.mangamanhwa.app.data.ratings.RatingStore(db).restore(backup.ratings) { ids[it] ?: it }
             reviews = com.mangamanhwa.app.data.reviews.ReviewStore(db).restore(backup.reviews) { ids[it] ?: it }
+            // M4 §28: colecciones (sin borrar ni duplicar las del móvil; gana la cambiada más tarde) y portadas
+            // elegidas a mano, cada obra con su identidad en este móvil.
+            collections = com.mangamanhwa.app.data.collections.CollectionStore(db).restore(
+                com.mangamanhwa.app.data.collections.CollectionStore.Snapshot(backup.collections, backup.collectionWorks, backup.collectionExclusions),
+                ids,
+            ) { db.workDao().work(it) != null }
+            covers = com.mangamanhwa.app.data.covers.restoreManualCovers(db, backup.manualCovers, ids)
         }
         // Los ajustes del lector de cada obra siguen a su obra aunque en este móvil tenga otra identidad.
         backup.settings?.let { settings.moveWorkReaderPrefs(it, workIds) }
@@ -570,7 +591,7 @@ class BackupManager(
         corrections += com.mangamanhwa.app.data.works.ChapterKindOverrides.merge(backup.chapterKinds)
         // Los formatos corregidos o comprobados de las obras restauradas se vuelven a leer.
         runCatching { afterRestore?.invoke() }
-        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks, ratings, reviews)
+        return RestoreReport(library, progressTally, historyTally, linksTally, separated, corrections, bookmarks, ratings, reviews, collections, covers)
     }
 
     /** Se llama al terminar de restaurar los datos (p. ej. para releer los formatos de las obras). */
@@ -748,6 +769,10 @@ data class RestoreReport(
     val ratings: Int = 0,
     /** Reseñas propias añadidas o actualizadas desde la copia. */
     val reviews: Int = 0,
+    /** Colecciones creadas o actualizadas desde la copia (M4). */
+    val collections: Int = 0,
+    /** Portadas elegidas a mano recuperadas (M4). */
+    val covers: Int = 0,
 ) {
     fun lines(): List<String> = listOfNotNull(
         library.line("Obras de la biblioteca", feminine = true),
@@ -764,6 +789,8 @@ data class RestoreReport(
         bookmarks.takeIf { it > 0 }?.let { if (it == 1) "1 marcador o nota recuperado" else "$it marcadores y notas recuperados" },
         ratings.takeIf { it > 0 }?.let { if (it == 1) "1 valoración tuya recuperada" else "$it valoraciones tuyas recuperadas" },
         reviews.takeIf { it > 0 }?.let { if (it == 1) "1 reseña tuya recuperada" else "$it reseñas tuyas recuperadas" },
+        collections.takeIf { it > 0 }?.let { if (it == 1) "1 colección recuperada" else "$it colecciones recuperadas" },
+        covers.takeIf { it > 0 }?.let { if (it == 1) "1 portada elegida por ti recuperada" else "$it portadas elegidas por ti recuperadas" },
     )
 }
 
