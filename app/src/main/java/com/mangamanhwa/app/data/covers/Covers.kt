@@ -438,3 +438,31 @@ suspend fun restoreManualCovers(db: com.mangamanhwa.app.data.local.AppDatabase, 
         }
         return restored
 }
+
+/**
+ * M4 §4: qué portadas de otros catálogos son de la misma obra (y la misma adaptación). Nunca la de una novela para
+ * su manga o manhwa, ni la de otra obra según MyAnimeList, ni la de un cómic no asiático con el mismo título.
+ */
+object CoverCompat {
+    /** La de MyAnimeList sirve salvo que allí la obra sea una novela u otro formato que no es un cómic. */
+    fun malAccepts(mediaType: String?): Boolean =
+        com.mangamanhwa.app.data.WorkFormat.fromMalType(mediaType) != com.mangamanhwa.app.data.WorkFormat.INCOMPATIBLE
+
+    /**
+     * Una obra de MangaDex como portada de la obra con número de MyAnimeList [malId] y título normalizado [norm]:
+     * con el mismo número de MyAnimeList, sí; con solo el mismo título, únicamente si se piden todas ([broad]) y
+     * avisando de comprobarlo; en cualquier otro caso, no.
+     */
+    fun mangaDex(m: com.mangamanhwa.app.data.Manga, malId: Int?, norm: String, broad: Boolean, asianOrigins: Set<String>): CoverCandidate? {
+        val url = m.coverUrl?.takeIf { CoverUrls.usable(it) } ?: return null
+        if (malId != null && m.malId != null && m.malId != malId) return null
+        if (com.mangamanhwa.app.data.works.Editions.isNovel(m.title)) return null
+        if (m.originalLanguage != null && m.originalLanguage !in asianOrigins) return null
+        return when {
+            malId != null && m.malId == malId -> CoverCandidate(url, CoverOrigin.MANGADEX, m.id, "MangaDex")
+            broad && com.mangamanhwa.app.ui.explore.normalizeTitle(m.title) == norm ->
+                CoverCandidate(url, CoverOrigin.MANGADEX, m.id, "MangaDex", note = "Mismo título en MangaDex: comprueba que es la misma obra")
+            else -> null
+        }
+    }
+}

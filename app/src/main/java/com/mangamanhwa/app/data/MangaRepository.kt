@@ -472,7 +472,7 @@ class MangaRepository(
         override suspend fun mal(workId: String): com.mangamanhwa.app.data.covers.CoverCandidate? {
             val malId = confirmedMal(workId) ?: return null
             val meta = malMeta.picture(malId) ?: return null
-            if (WorkFormat.fromMalType(meta.mediaType) == WorkFormat.INCOMPATIBLE) return null
+            if (!com.mangamanhwa.app.data.covers.CoverCompat.malAccepts(meta.mediaType)) return null
             val url = meta.picture ?: return null
             return com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.MAL, MalIds.of(malId), "MyAnimeList")
         }
@@ -511,23 +511,7 @@ class MangaRepository(
             val title = db.libraryDao().get(workId)?.title ?: works.work(workId)?.title ?: return out
             val hits = runCatching { api.lookup(title, 5) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
             val norm = com.mangamanhwa.app.ui.explore.normalizeTitle(title)
-            for (hit in hits) {
-                val m = hit.manga
-                val url = m.coverUrl ?: continue
-                // Otra obra según MyAnimeList, una novela o un cómic no asiático: nunca.
-                if (malId != null && m.malId != null && m.malId != malId) continue
-                if (com.mangamanhwa.app.data.works.Editions.isNovel(m.title)) continue
-                if (m.originalLanguage != null && m.originalLanguage !in ASIAN_ORIGINS) continue
-                when {
-                    malId != null && m.malId == malId ->
-                        out += com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.MANGADEX, m.id, "MangaDex")
-                    broad && com.mangamanhwa.app.ui.explore.normalizeTitle(m.title) == norm ->
-                        out += com.mangamanhwa.app.data.covers.CoverCandidate(
-                            url, com.mangamanhwa.app.data.covers.CoverOrigin.MANGADEX, m.id, "MangaDex",
-                            note = "Mismo título en MangaDex: comprueba que es la misma obra",
-                        )
-                }
-            }
+            hits.mapNotNullTo(out) { hit -> com.mangamanhwa.app.data.covers.CoverCompat.mangaDex(hit.manga, malId, norm, broad, ASIAN_ORIGINS) }
             return out
         }
     }
