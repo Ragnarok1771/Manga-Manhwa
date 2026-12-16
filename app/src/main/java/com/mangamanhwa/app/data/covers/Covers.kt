@@ -371,7 +371,7 @@ class CoverResolver(
         val out = LinkedHashMap<String, CoverCandidate>()
         val row = dao.get(workId)
         shown(workId)?.takeIf { CoverUrls.usable(it) }?.let { url ->
-            out[url] = CoverCandidate(url, row?.originKind ?: CoverOrigin.STORED, row?.originRef, note = "La que se ve ahora")
+            out[url] = CoverCandidate(url, row?.originKind ?: CoverOrigin.STORED, row?.originRef)
         }
         val steps: List<suspend () -> List<CoverCandidate>> = listOf(
             { listOfNotNull(sources.active(workId)) },

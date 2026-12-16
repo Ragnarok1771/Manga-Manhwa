@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -270,6 +271,7 @@ private fun LibraryTab(
                                         if (progress != null) onRead(id, progress.chapterId, true) else onOpenManga(id)
                                     },
                                     onStatusChange = { viewModel.setStatus(id, it) },
+                                    onCoverError = viewModel::reportCoverError,
                                 )
                             }
                         }
@@ -561,10 +563,12 @@ internal fun LibraryCard(
     onStatusChange: (ReadingStatus) -> Unit,
     /** Alto común de las portadas de la cuadrícula (ver [libraryCoverHeight]); null = por proporción. */
     coverHeight: androidx.compose.ui.unit.Dp? = null,
+    /** M4 §5: la portada no cargó (obra, dirección, error): Shiori comprueba si de verdad no sirve y busca otra. */
+    onCoverError: (String, String, Throwable?) -> Unit = { _, _, _ -> },
 ) {
     val entry = item.entry
     if (layout.isList) {
-        LibraryListRow(item, format, order, selected, onClick, onLongClick, onContinue, onStatusChange)
+        LibraryListRow(item, format, order, selected, onClick, onLongClick, onContinue, onStatusChange, onCoverError)
         return
     }
     // Con 3 o 4 columnas no cabe el desplegable de estado: el estado se ve en el título de la sección.
@@ -577,12 +581,7 @@ internal fun LibraryCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
-            AsyncImage(
-                model = entry.coverUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            LibraryCover(entry.mangaId, entry.coverUrl, entry.title, onCoverError)
             val pills = PillSize.forColumns(layout.columns)
             Column(
                 verticalArrangement = Arrangement.spacedBy(pills.gap),
@@ -717,6 +716,7 @@ private fun LibraryListRow(
     onLongClick: () -> Unit,
     onContinue: () -> Unit,
     onStatusChange: (ReadingStatus) -> Unit,
+    onCoverError: (String, String, Throwable?) -> Unit,
 ) {
     val entry = item.entry
     Row(
@@ -735,12 +735,7 @@ private fun LibraryListRow(
                 .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
-            AsyncImage(
-                model = entry.coverUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            LibraryCover(entry.mangaId, entry.coverUrl, entry.title, onCoverError)
             if (selected != null) {
                 Icon(
                     if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
@@ -1018,6 +1013,34 @@ private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) 
         }
     }
 }
+
+/**
+ * M4 §4–5: la portada de una tarjeta de la Biblioteca. Detrás, la imagen genérica de Shiori (se ve si la obra no
+ * tiene ninguna portada válida o mientras carga). Si la imagen falla, se avisa una vez ([onError]) para que
+ * Shiori compruebe si de verdad no sirve y busque otra: nunca se reintenta en bucle.
+ */
+@Composable
+internal fun LibraryCover(workId: String, url: String?, title: String, onError: (String, String, Throwable?) -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Icon(
+            Icons.AutoMirrored.Outlined.MenuBook,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxSize(0.38f).testTag(COVER_PLACEHOLDER_TAG),
+        )
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                onError = { state -> onError(workId, url, state.result.throwable) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+internal const val COVER_PLACEHOLDER_TAG = "cover-placeholder"
 
 /**
  * M4 §10–11: etiqueta del estado de publicación de la obra. Siempre con texto (el color solo acompaña), con

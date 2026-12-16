@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -216,6 +217,18 @@ class LibraryViewModel(
     init {
         // Las obras añadidas antes de esta versión no tenían géneros guardados (para el Resumen).
         viewModelScope.launch { runCatching { repository.backfillGenres() } }
+        // M4 §5: las portadas que faltan o no sirven se buscan en segundo plano, pocas a la vez y una vez por
+        // sesión (sigue aunque se salga de la Biblioteca; nunca la bloquea).
+        viewModelScope.launch {
+            val library = runCatching { repository.observeLibrary().first() }.getOrNull() ?: return@launch
+            val covers = library.associate { it.mangaId to it.coverUrl }
+            com.mangamanhwa.app.ProcessScope.launch { runCatching { repository.covers.repairMissing(covers) } }
+        }
+    }
+
+    /** M4 §5: una portada no cargó en la tarjeta: se comprueba (una vez) y, si no sirve, se busca otra. */
+    fun reportCoverError(workId: String, url: String, error: Throwable?) {
+        com.mangamanhwa.app.ProcessScope.launch { runCatching { repository.covers.reportBroken(workId, url, error) } }
     }
 
     fun setQuery(query: String) = filters.update { it.copy(query = query) }

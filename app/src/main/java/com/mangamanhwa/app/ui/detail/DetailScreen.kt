@@ -309,7 +309,10 @@ fun DetailScreen(
                     val auto = com.mangamanhwa.app.ui.explore.LocalFilters.autoFormat(manga, metas[manga.id])
                     val format = com.mangamanhwa.app.data.FormatStore.resolve(manga.id, auto, manualFormats, savedFormats)
                     val schedule = state.publication?.takeIf { it.inclusion.included }?.let(::publicationSummary) ?: state.scheduleText
-                    Header(manga, schedule, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat)
+                    Header(
+                        manga, schedule, format, manual = manga.id in manualFormats, onFormat = viewModel::setFormat,
+                        cover = state.shownCover, coverManual = state.cover?.manual == true, onCover = viewModel::openCovers,
+                    )
                 }
                 if (state.detailsRefreshing || state.detailsError != null) {
                     item {
@@ -577,6 +580,19 @@ fun DetailScreen(
         )
     }
 
+    if (state.coverCandidates != null) {
+        CoverChooser(
+            title = state.manga?.title.orEmpty(),
+            candidates = state.coverCandidates.orEmpty(),
+            searching = state.coverSearching,
+            notice = state.coverNotice,
+            current = state.shownCover,
+            manual = state.cover?.manual == true,
+            onChoose = viewModel::chooseCover,
+            onAutomatic = viewModel::automaticCover,
+            onDismiss = viewModel::closeCovers,
+        )
+    }
     if (showStatusSheet) {
         ModalBottomSheet(onDismissRequest = { showStatusSheet = false }) {
             Text(
@@ -623,18 +639,47 @@ private fun Header(
     format: com.mangamanhwa.app.data.WorkFormat,
     manual: Boolean,
     onFormat: (com.mangamanhwa.app.data.WorkFormat?) -> Unit,
+    cover: String? = manga.coverUrl,
+    coverManual: Boolean = false,
+    onCover: () -> Unit = {},
 ) {
     Row(Modifier.padding(16.dp)) {
-        AsyncImage(
-            model = manga.coverUrl,
-            contentDescription = manga.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .width(120.dp)
-                .height(172.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(172.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClickLabel = "Cambiar la portada", onClick = onCover)
+                    .testTag(COVER_TAG),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(40.dp),
+                )
+                if (cover != null) {
+                    AsyncImage(
+                        model = cover,
+                        contentDescription = manga.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            if (coverManual) {
+                Text(
+                    "Portada elegida por ti",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).width(120.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
         Spacer(Modifier.width(16.dp))
         Column {
             Text(manga.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

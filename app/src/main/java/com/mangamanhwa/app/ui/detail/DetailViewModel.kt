@@ -127,7 +127,25 @@ data class DetailState(
     val pendingDateSources: List<String> = emptyList(),
     val dateSearch: com.mangamanhwa.app.data.MangaRepository.DateSearchProgress? = null,
     val scheduleReview: String? = null,
+    /** M4 §5: la portada guardada de la obra (de dónde sale y si la eligió el usuario). */
+    val cover: com.mangamanhwa.app.data.covers.WorkCoverEntity? = null,
+    /** «Portada…»: las posibles (null = cerrado) y si se están buscando. */
+    val coverCandidates: List<com.mangamanhwa.app.data.covers.CoverCandidate>? = null,
+    val coverSearching: Boolean = false,
+    val coverNotice: String? = null,
 ) {
+    /**
+     * La portada que se ve en la ficha (M4 §4): la elegida por el usuario manda; si no, la de la fuente de lectura
+     * si sirve; si no, la guardada (de MyAnimeList, otra fuente vinculada…). La fuente de lectura no cambia.
+     */
+    val shownCover: String?
+        get() {
+            cover?.takeIf { it.manual && com.mangamanhwa.app.data.covers.CoverUrls.usable(it.url) }?.let { return it.url }
+            val failed = cover?.failedUrls.orEmpty()
+            return listOf(manga?.coverUrl, library?.coverUrl, cover?.url)
+                .firstOrNull { com.mangamanhwa.app.data.covers.CoverUrls.usable(it) && it !in failed }
+        }
+
     /** Cómo ve el Calendario esta obra (solo si está en la biblioteca). */
     val publication: com.mangamanhwa.app.data.calendar.TrackedWork? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         library?.let { entry ->
@@ -349,6 +367,12 @@ class DetailViewModel(
         viewModelScope.launch {
             repository.observeSourceCheck(mangaId).collect { check -> remote.update { it.copy(sourceCheck = check) } }
         }
+        viewModelScope.launch {
+            repository.works.observeWorkId(mangaId)
+                .flatMapLatest { workId -> workId?.let { repository.covers.observe(it) } ?: flowOf(null) }
+                .distinctUntilChanged()
+                .collect { row -> remote.update { it.copy(cover = row) } }
+        }
         repository.autoDownloads?.let { auto ->
             viewModelScope.launch {
                 repository.works.observeWorkId(mangaId)
@@ -396,6 +420,63 @@ class DetailViewModel(
             }
             viewModelScope.launch {
                 prefs.settings.map { it.mal.scores }.distinctUntilChanged().collect { show -> remote.update { it.copy(showMalScore = show) } }
+            }
+        }
+    }
+
+    // ---- Portada (M4 §5): buscar, elegir o volver a la automática. Nunca cambia la fuente ni el progreso. ----
+
+    private suspend fun coverWorkId(): String? = repository.works.workIdOf(mangaId)
+        ?: state.value.manga?.let { m -> runCatching { repository.works.ensure(m.id, m.title, m.coverUrl, m.originalLanguage) }.getOrNull() }
+
+    /** Abre «Portada…» y busca las posibles (la actual, la de la fuente, MyAnimeList, otras fuentes vinculadas, MangaDex). */
+    fun openCovers() {
+        remote.update { it.copy(coverCandidates = emptyList(), coverSearching = true, coverNotice = null) }
+        viewModelScope.launch {
+            val workId = coverWorkId()
+            val found = workId?.let { runCatching { repository.covers.candidates(it) }.getOrNull() }
+            remote.update { s ->
+                if (s.coverCandidates == null) return@update s
+                s.copy(
+                    coverCandidates = found.orEmpty(),
+                    coverSearching = false,
+                    coverNotice = when {
+                        workId == null -> "No se pudo identificar la obra."
+                        found == null -> "No se pudieron consultar las fuentes. Prueba más tarde."
+                        found.isEmpty() -> "No se ha encontrado ninguna portada compatible."
+                        else -> null
+                    },
+                )
+            }
+        }
+    }
+
+    fun closeCovers() = remote.update { it.copy(coverCandidates = null, coverSearching = false, coverNotice = null) }
+
+    /** El usuario elige una: queda como suya (ninguna búsqueda automática la cambia). */
+    fun chooseCover(candidate: com.mangamanhwa.app.data.covers.CoverCandidate) {
+        viewModelScope.launch {
+            val workId = coverWorkId() ?: return@launch
+            runCatching { repository.covers.choose(workId, candidate) }
+            closeCovers()
+        }
+    }
+
+    /** Deja de usar la elegida a mano y busca la mejor por el orden normal. */
+    fun automaticCover() {
+        remote.update { it.copy(coverSearching = true) }
+        viewModelScope.launch {
+            val workId = coverWorkId() ?: return@launch
+            val outcome = runCatching { repository.covers.clearManual(workId) }.getOrNull()
+            remote.update {
+                it.copy(
+                    coverSearching = false,
+                    coverCandidates = null,
+                    coverNotice = null,
+                )
+            }
+            if (outcome == com.mangamanhwa.app.data.covers.CoverOutcome.OFFLINE) {
+                remote.update { it.copy(autoNotice = "Sin conexión: se buscará la portada automática más adelante.") }
             }
         }
     }
