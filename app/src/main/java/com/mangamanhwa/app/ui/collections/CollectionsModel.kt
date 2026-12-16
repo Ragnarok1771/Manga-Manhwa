@@ -73,7 +73,7 @@ data class CollectionSort(val custom: Boolean, val sort: LibrarySort, val ascend
         fun of(c: CollectionEntity): CollectionSort {
             val custom = c.sort == CollectionEntity.CUSTOM_SORT && c.kindOf == CollectionKind.MANUAL
             val sort = if (custom) LibrarySort.UPDATED else LibrarySort.from(c.sort)
-            return CollectionSort(custom, sort, c.ascending ?: sort.naturalAscending)
+            return CollectionSort(custom, sort, c.ascending ?: (custom || sort.naturalAscending))
         }
     }
 }

@@ -124,7 +124,11 @@ data class CalendarState(
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
+class CalendarViewModel(
+    private val repository: MangaRepository,
+    /** Solo para pruebas: sustituye el cálculo de las obras seguidas (p. ej. para simular un fallo). */
+    private val trackedFor: (suspend (List<com.mangamanhwa.app.data.local.LibraryEntity>, LocalDate) -> List<TrackedWork>)? = null,
+) : ViewModel() {
     /** El último Calendario calculado bien (para no cambiarlo por uno vacío si un cálculo falla). */
     private var lastGood: CalendarState? = null
 
@@ -158,7 +162,7 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
             return build(emptyList(), prefs, day.date, day.zone).also { lastGood = it }
         }
         return try {
-            val works = repository.tracking.tracked(library, day.date)
+            val works = trackedFor?.invoke(library, day.date) ?: repository.tracking.tracked(library, day.date)
             val released = repository.tracking.releasedDays(day.date.minusDays(7), day.zone)
             build(works, prefs, day.date, day.zone, released).also { lastGood = it }
         } catch (e: kotlinx.coroutines.CancellationException) {
