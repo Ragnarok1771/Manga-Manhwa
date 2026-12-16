@@ -418,6 +418,144 @@ class MangaRepository(
         }
     }
 
+    // ---- Portadas (M4 §3–6) ----
+
+    /**
+     * La portada que queda al guardar datos de la fuente: la elegida por el usuario siempre se conserva; la de la
+     * fuente se usa si es una dirección válida que no se comprobó que falla; si no, la que ya había.
+     */
+    private suspend fun sourceCoverFor(workId: String, incoming: String?, existing: String?): String? {
+        val row = runCatching { db.coverDao().get(workId) }.getOrNull()
+        if (row?.manual == true) return row.url ?: existing
+        if (!com.mangamanhwa.app.data.covers.CoverUrls.usable(incoming) || incoming in row?.failedUrls.orEmpty()) return existing
+        return incoming
+    }
+
+    /** Colecciones manuales e inteligentes (M4). */
+    val collections by lazy { com.mangamanhwa.app.data.collections.CollectionStore(db) }
+
+    /** Comprueba de verdad una imagen (la app pone el cargador de imágenes; sin él, no se puede saber). */
+    @Volatile var coverVerifier: (suspend (String) -> com.mangamanhwa.app.data.covers.CoverCheck)? = null
+
+    /** Portadas: búsqueda por fuentes, reparación y elección manual, sin tocar la fuente de lectura. */
+    val covers: com.mangamanhwa.app.data.covers.CoverResolver by lazy {
+        com.mangamanhwa.app.data.covers.CoverResolver(
+            db, coverSources,
+            verify = { url -> coverVerifier?.invoke(url) ?: com.mangamanhwa.app.data.covers.CoverCheck.UNREACHABLE },
+            online = { isOnline() },
+        )
+    }
+
+    private val coverSources = object : com.mangamanhwa.app.data.covers.CoverSources {
+        private fun name(ref: String): String? =
+            if (ExtIds.isExt(ref)) ExtIds.sourceId(ref)?.let { extensions.sourceName(it) } else "MangaDex"
+
+        /** La portada que da la propia fuente [ref] en su ficha (no la de la Biblioteca como respaldo). */
+        private suspend fun sourceCover(ref: String): String? = if (ExtIds.isExt(ref)) {
+            if (ExtIds.sourceId(ref)?.let { extensions.sourceName(it) } == null) null
+            else extensions.details(ref, hint = libraryHint(ref)?.copy(coverUrl = null)).coverUrl
+        } else {
+            (mangaCache[ref] ?: api.getManga(ref).also { mangaCache[ref] = it }).coverUrl
+        }
+
+        override suspend fun active(workId: String): com.mangamanhwa.app.data.covers.CoverCandidate? {
+            val ref = db.libraryDao().get(workId)?.sourceId ?: works.readRef(workId) ?: return null
+            val url = sourceCover(ref) ?: return null
+            return com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.READ, ref, name(ref))
+        }
+
+        /** Solo con un vínculo confirmado, y nunca la portada de una novela para su adaptación ilustrada. */
+        private suspend fun confirmedMal(workId: String): Int? =
+            works.refs(workId).firstOrNull { it.kind == com.mangamanhwa.app.data.works.RefKind.TRACK && it.confirmed }
+                ?.let { MalIds.parse(it.ref) }
+
+        override suspend fun mal(workId: String): com.mangamanhwa.app.data.covers.CoverCandidate? {
+            val malId = confirmedMal(workId) ?: return null
+            val meta = malMeta.picture(malId) ?: return null
+            if (WorkFormat.fromMalType(meta.mediaType) == WorkFormat.INCOMPATIBLE) return null
+            val url = meta.picture ?: return null
+            return com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.MAL, MalIds.of(malId), "MyAnimeList")
+        }
+
+        override suspend fun linked(workId: String): List<com.mangamanhwa.app.data.covers.CoverCandidate> {
+            val active = db.libraryDao().get(workId)?.sourceId ?: works.readRef(workId)
+            // Solo las confirmadas como la misma obra (y la misma adaptación): una novela vinculada no da portada.
+            val judged = runCatching { judgeLinked(workId) }.getOrDefault(emptyMap())
+            return judged.filter { (ref, e) -> ref != active && e.level == com.mangamanhwa.app.data.works.MatchLevel.CONFIRMED }
+                .keys.take(MAX_LINKED_COVERS)
+                .mapNotNull { ref ->
+                    val url = kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                        try {
+                            sourceCover(ref)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } ?: return@mapNotNull null
+                    com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.LINKED, ref, name(ref))
+                }
+        }
+
+        override suspend fun mangaDex(workId: String, broad: Boolean): List<com.mangamanhwa.app.data.covers.CoverCandidate> {
+            val malId = confirmedMal(workId)
+            val out = ArrayList<com.mangamanhwa.app.data.covers.CoverCandidate>()
+            // Lo que ya se sabe de la fuente activa (su obra en MangaDex), si es la misma según MyAnimeList.
+            val active = db.libraryDao().get(workId)?.sourceId
+            if (malId != null && active != null && ExtIds.isExt(active)) {
+                extMeta.saved(active)?.takeIf { it.malId == malId }?.mdCover?.let { url ->
+                    out += com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.MANGADEX, null, "MangaDex")
+                }
+            }
+            if (malId == null && !broad) return out
+            val title = db.libraryDao().get(workId)?.title ?: works.work(workId)?.title ?: return out
+            val hits = runCatching { api.lookup(title, 5) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
+            val norm = com.mangamanhwa.app.ui.explore.normalizeTitle(title)
+            for (hit in hits) {
+                val m = hit.manga
+                val url = m.coverUrl ?: continue
+                // Otra obra según MyAnimeList, una novela o un cómic no asiático: nunca.
+                if (malId != null && m.malId != null && m.malId != malId) continue
+                if (com.mangamanhwa.app.data.works.Editions.isNovel(m.title)) continue
+                if (m.originalLanguage != null && m.originalLanguage !in ASIAN_ORIGINS) continue
+                when {
+                    malId != null && m.malId == malId ->
+                        out += com.mangamanhwa.app.data.covers.CoverCandidate(url, com.mangamanhwa.app.data.covers.CoverOrigin.MANGADEX, m.id, "MangaDex")
+                    broad && com.mangamanhwa.app.ui.explore.normalizeTitle(m.title) == norm ->
+                        out += com.mangamanhwa.app.data.covers.CoverCandidate(
+                            url, com.mangamanhwa.app.data.covers.CoverOrigin.MANGADEX, m.id, "MangaDex",
+                            note = "Mismo título en MangaDex: comprueba que es la misma obra",
+                        )
+                }
+            }
+            return out
+        }
+    }
+
+    /** Guarda qué capítulos de la historia tiene [ref] según una lista entera ya pedida (sin otra consulta). */
+    private suspend fun rememberActiveCoverage(ref: String, list: List<Chapter>) {
+        val own = list.filter { it.mangaId == ref }.ifEmpty { list }
+        runCatching {
+            coverage.remember(ref, com.mangamanhwa.app.data.works.CoverageState.Counted(com.mangamanhwa.app.data.works.Coverage.of(own), System.currentTimeMillis()))
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
+
+    /**
+     * M4 §7: los capítulos de la historia que tiene de verdad la fuente activa de cada obra de la Biblioteca
+     * (lo último que se contó de su lista entera), por obra. Sin red: solo lo guardado.
+     */
+    fun observeActiveCoverage(): Flow<Map<String, com.mangamanhwa.app.ui.library.SourceChapters>> {
+        val parsed = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, com.mangamanhwa.app.ui.library.SourceChapters>>()
+        return db.providerCoverageDao().observeActive().map { rows ->
+            rows.associate { r ->
+                val cached = parsed[r.workId]?.takeIf { it.first == r.checkedAt && it.second.ref == r.ref }?.second
+                r.workId to (cached ?: com.mangamanhwa.app.ui.library.SourceChapters.parse(r.ref, r.numbers, r.lastNumber, r.checkedAt).also {
+                    parsed[r.workId] = r.checkedAt to it
+                })
+            }
+        }
+    }
+
     /** Comprueba la fuente [manga] (una obra de un resultado de búsqueda o una fuente vinculada). */
     suspend fun checkCoverage(manga: Manga, force: Boolean = false): com.mangamanhwa.app.data.works.CoverageState {
         if (ExtIds.isExt(manga.id)) extensions.remember(manga)
@@ -431,6 +569,7 @@ class MangaRepository(
     /** Obras de todo MangaDex por título (cualquier idioma), las más relevantes primero. */
     suspend fun lookupOnMangaDex(title: String, limit: Int = 5): List<MdLookup> =
         if (title.isBlank()) emptyList() else api.lookup(title, limit)
+    private val MAX_LINKED_COVERS = 4
     private val chapterCache = boundedCache<String, List<Chapter>>(150)
     private val genreMutex = Mutex()
     private var genreCache: List<Genre>? = null
@@ -579,6 +718,9 @@ class MangaRepository(
         }
         // Una lista vacía de una extensión no se recuerda: la próxima vez se vuelve a preguntar.
         if (list.isNotEmpty() || !ExtIds.isExt(mangaId)) chapterCache[mangaId] = list
+        // M4 §7: de paso queda contado qué capítulos tiene de verdad (para los pendientes de la Biblioteca), sin
+        // otra consulta.
+        if (list.isNotEmpty()) rememberActiveCoverage(mangaId, list)
         // La última lista de la fuente queda en el móvil, para la próxima vez que se abra la ficha.
         chapterLists?.let { store -> if (list.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.save(mangaId, list) } }
         return list
@@ -861,11 +1003,13 @@ class MangaRepository(
         val readable = hasReadingSource(manga.id)
         // Los datos de la obra se toman de su fuente activa (o de lo que haya si no tiene).
         val fromActive = existing == null || existing.sourceId == null || existing.sourceId == manga.id
+        // M4 §5: la portada elegida por ti (o la que ya se comprobó que falla) no la cambia la fuente.
+        val cover = sourceCoverFor(workId, manga.coverUrl, existing?.coverUrl ?: works.work(workId)?.coverUrl)
         val entry = if (existing != null) {
             if (fromActive) {
                 existing.copy(
                     title = manga.title,
-                    coverUrl = manga.coverUrl ?: existing.coverUrl,
+                    coverUrl = cover,
                     originalLanguage = manga.originalLanguage ?: existing.originalLanguage,
                     status = status.name,
                     updatedAt = now,
@@ -879,7 +1023,7 @@ class MangaRepository(
             LibraryEntity(
                 mangaId = workId,
                 title = manga.title,
-                coverUrl = manga.coverUrl,
+                coverUrl = cover,
                 originalLanguage = manga.originalLanguage,
                 status = status.name,
                 addedAt = now,
@@ -890,8 +1034,9 @@ class MangaRepository(
             )
         }
         if (readable && entry.sourceId == manga.id) works.attach(workId, manga.id)
-        if (fromActive) works.updateInfo(workId, manga.title, manga.coverUrl, manga.originalLanguage)
+        if (fromActive) works.updateInfo(workId, manga.title, cover, manga.originalLanguage)
         db.libraryDao().upsert(entry)
+        if (fromActive && cover == manga.coverUrl) runCatching { covers.noteFromSource(workId, cover, manga.id) }
         // Vuelve a la Biblioteca porque tú la añades: «Importar mi lista» ya no tiene por qué dejarla fuera.
         if (existing == null) runCatching { db.malLinkDao().setKeptOut(workId, false) }
         if (notify) onLibraryChanged?.invoke(listOf(workId))
@@ -1052,7 +1197,7 @@ class MangaRepository(
             old.copy(
                 sourceId = to.id,
                 title = to.title.ifBlank { old.title },
-                coverUrl = to.coverUrl ?: old.coverUrl,
+                coverUrl = sourceCoverFor(workId, to.coverUrl, old.coverUrl),
                 originalLanguage = to.originalLanguage ?: old.originalLanguage,
                 genres = to.genres.joinToString("|").ifEmpty { old.genres },
                 // Otra fuente, otra numeración: el calendario y "NUEVO" se calculan de nuevo.
@@ -1065,7 +1210,9 @@ class MangaRepository(
                 lastCheckedAt = 0,
             ),
         )
-        works.updateInfo(workId, to.title, to.coverUrl, to.originalLanguage)
+        val newCover = sourceCoverFor(workId, to.coverUrl, old.coverUrl)
+        works.updateInfo(workId, to.title, newCover, to.originalLanguage)
+        if (newCover == to.coverUrl) runCatching { covers.noteFromSource(workId, newCover, to.id) }
         val done = db.progressDao().completedFor(workId)
         if (done.isNotEmpty()) {
             val list = runCatching { chapters(to.id) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull().orEmpty()
@@ -1264,6 +1411,9 @@ class MangaRepository(
             return EntryOutcome(ok = false)
         }
         markUpdateCheck(entry.mangaId, failed = false)
+        // M4 §7: una extensión da la lista entera: queda contado qué capítulos existen (MangaDex aquí solo da los
+        // últimos, que no sirven para eso; su lista entera se cuenta al abrir la ficha).
+        if (ExtIds.isExt(source) && chapters.isNotEmpty()) rememberActiveCoverage(source, chapters)
         // Solo los capítulos de la historia: un aviso o un anuncio no es un capítulo nuevo ni el último.
         val numbers = com.mangamanhwa.app.data.works.ChapterClassifier.narrativeNumbers(chapters)
         val latest = numbers.maxOrNull()

@@ -88,15 +88,16 @@ class LibraryViewModel(
         val altTitles: Map<String, List<String>>,
         val pub: Map<String, com.mangamanhwa.app.data.calendar.PubStatus>,
         val ratings: Map<String, com.mangamanhwa.app.data.ratings.WorkRating>,
+        val chapters: Map<String, SourceChapters> = emptyMap(),
     )
 
     private val facts = combine(
-        repository.observeReadUpTo(),
+        combine(repository.observeReadUpTo(), repository.observeActiveCoverage()) { read, chapters -> read to chapters },
         repository.observeOfflineChapters(),
         repository.observeAltTitles(),
         repository.observePubStatuses(),
         repository.ratings.observeAll(),
-    ) { read, offline, titles, pub, ratings -> Facts(read, offline, titles, pub, ratings) }
+    ) { (read, chapters), offline, titles, pub, ratings -> Facts(read, offline, titles, pub, ratings, chapters) }
 
     private val items = combine(
         repository.observeLibrary(),
@@ -117,6 +118,7 @@ class LibraryViewModel(
                 offlineChapters = f.offline[id] ?: 0,
                 pub = f.pub[id] ?: com.mangamanhwa.app.data.calendar.PubStatus.UNKNOWN,
                 rating = f.ratings[id],
+                sourceChapters = f.chapters[id]?.takeIf { it.ref == entry.sourceId },
             )
         }
     }.map { it to LibraryCounts.of(it) }

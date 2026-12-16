@@ -1,7 +1,9 @@
 package com.mangamanhwa.app.ui.calendar
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +64,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -106,16 +109,33 @@ data class CalendarGroup(val title: String, val subtitle: String, val items: Lis
 data class CalendarState(
     val days: List<CalendarDay>,
     val others: List<CalendarGroup>,
+    /** La Biblioteca está vacía de verdad (no «aún cargando» ni «falló el cálculo»). */
     val isEmpty: Boolean,
     val weeks: Map<Int, List<CalendarDay>> = mapOf(0 to days),
     /** Ninguna obra de la biblioteca se sigue (todas excluidas por su estado o las preferencias). */
     val noneFollowed: Boolean = false,
+    /**
+     * M4 §9: el último cálculo falló (no por falta de obras): se siguen viendo los datos anteriores, marcados
+     * como guardados, en vez de una pantalla vacía.
+     */
+    val stale: Boolean = false,
 ) {
     val today: LocalDate get() = days.first().date
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
+    /** El último Calendario calculado bien (para no cambiarlo por uno vacío si un cálculo falla). */
+    private var lastGood: CalendarState? = null
+
+    /**
+     * M4 §8–9: durante una búsqueda de capítulos nuevos la Biblioteca y el seguimiento cambian muchas veces
+     * seguidas. Antes, cada cambio cancelaba el cálculo en curso (mapLatest) y `runCatching` se tragaba esa
+     * cancelación como si fuera «sin obras»: durante un instante se veía la pantalla de «Añade obras a tu
+     * biblioteca» (con la nube tachada) y luego volvía el Calendario. Ahora: los cambios intermedios se
+     * agrupan (conflate) y cada cálculo termina; la cancelación nunca se confunde con un resultado; un fallo
+     * real conserva lo anterior (marcado como guardado); y «vacío» solo es una Biblioteca sin obras.
+     */
     val state: StateFlow<CalendarState?> = combine(
         repository.observeLibrary(),
         repository.tracking.observeChanges(),
@@ -123,12 +143,39 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
         repository.autoDownloads?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList()),
         com.mangamanhwa.app.data.Today.day,
     ) { library, _, prefs, _, day -> Triple(library, prefs, day) }
-        .mapLatest { (library, prefs, day) ->
-            val works = runCatching { repository.tracking.tracked(library, day.date) }.getOrDefault(emptyList())
-            val released = runCatching { repository.tracking.releasedDays(day.date.minusDays(7), day.zone) }.getOrDefault(emptyMap())
-            build(works, prefs, day.date, day.zone, released)
-        }
+        .conflate()
+        .map { (library, prefs, day) -> compute(library, prefs, day) }
+        .filterNotNull()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** null = falló y no hay nada anterior que enseñar todavía (se sigue con «cargando»). */
+    private suspend fun compute(
+        library: List<com.mangamanhwa.app.data.local.LibraryEntity>,
+        prefs: TrackingPrefs,
+        day: com.mangamanhwa.app.data.LocalDay,
+    ): CalendarState? {
+        if (library.isEmpty()) {
+            return build(emptyList(), prefs, day.date, day.zone).also { lastGood = it }
+        }
+        return try {
+            val works = repository.tracking.tracked(library, day.date)
+            val released = repository.tracking.releasedDays(day.date.minusDays(7), day.zone)
+            build(works, prefs, day.date, day.zone, released).also { lastGood = it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            lastGood?.copy(stale = true)
+        }
+    }
+
+    private val _updateMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** Cómo terminó la última búsqueda pedida desde el Calendario (se enseña una vez). */
+    val updateMessage: StateFlow<String?> = _updateMessage
+
+    fun messageShown() {
+        _updateMessage.value = null
+    }
 
     /** Búsqueda de capítulos nuevos en curso (la misma para toda la app: no se repite). */
     val updateProgress: StateFlow<com.mangamanhwa.app.data.UpdateProgress?> = repository.updateProgress
@@ -142,15 +189,24 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
         }
     }
 
-    fun refresh() {
+    /**
+     * Busca capítulos nuevos ahora (deslizando hacia abajo). El Calendario sigue a la vista con lo guardado
+     * mientras dura; sin conexión no se pregunta a nadie y se conserva todo.
+     */
+    fun refresh(online: Boolean = true) {
         if (repository.updateProgress.value != null) return
+        if (!online) {
+            _updateMessage.value = "Sin conexión: se conservan los datos guardados."
+            return
+        }
         viewModelScope.launch {
             try {
-                repository.updateLibrary()
+                _updateMessage.value = repository.updateLibrary().message
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // El calendario se queda con lo guardado.
+                _updateMessage.value = "No se pudo buscar capítulos nuevos: se conservan los datos guardados."
             }
         }
     }
@@ -230,7 +286,7 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
             val noDay = undated.filter { it !in unchecked && it !in paused }
             val others = listOf(
                 CalendarGroup(
-                    "Hiatus o entre temporadas",
+                    "En pausa o entre temporadas",
                     "Se siguen, pero se comprueban menos (una vez al día). Sin fecha inventada.",
                     paused.map { it to it.pub.label },
                 ),
@@ -241,7 +297,7 @@ class CalendarViewModel(private val repository: MangaRepository) : ViewModel() {
                     noDay.map { w ->
                         w to when {
                             w.next != null && !prefs.showEstimated -> "Fecha estimada oculta en Ajustes"
-                            w.pub == PubStatus.UPCOMING -> "Pendiente de publicación"
+                            w.pub == PubStatus.UPCOMING -> "Próximamente (aún no ha empezado a publicarse)"
                             else -> w.scheduleReason
                         }
                     },
@@ -271,24 +327,62 @@ fun CalendarScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val updateProgress by viewModel.updateProgress.collectAsStateWithLifecycle()
+    val message by viewModel.updateMessage.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var selected by rememberSaveable { mutableIntStateOf(0) }
     var week by rememberSaveable { mutableIntStateOf(0) }
-    val current = state ?: return
-
-    if (current.isEmpty) {
-        MessageBox("Añade obras a tu biblioteca para ver aquí qué día suelen actualizarse.")
+    val current = state
+    // M4 §9: la primera carga se ve como carga (nunca como «no hay obras»).
+    if (current == null) {
+        Box(Modifier.fillMaxSize().testTag(CALENDAR_LOADING_TAG), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.material3.CircularProgressIndicator()
+                Spacer(Modifier.height(12.dp))
+                Text("Cargando el Calendario…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         return
     }
-    CalendarContent(
-        current, selected, { selected = it }, updateProgress, viewModel::cancelUpdate, viewModel::refresh, onOpenManga,
-        week = week,
-        onWeek = { w ->
-            week = w
-            // Al volver a esta semana se va a hoy; en las demás, al primer día.
-            if (selected != OTHERS_TAB) selected = 0
-        },
-    )
+    if (current.isEmpty) {
+        MessageBox("Añade obras a tu biblioteca para ver aquí qué día suelen actualizarse.", icon = Icons.Outlined.CalendarMonth)
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        CalendarContent(
+            current, selected, { selected = it }, updateProgress, viewModel::cancelUpdate,
+            { viewModel.refresh(com.mangamanhwa.app.data.Network.isOnline(context)) }, onOpenManga,
+            week = week,
+            onWeek = { w ->
+                week = w
+                // Al volver a esta semana se va a hoy; en las demás, al primer día.
+                if (selected != OTHERS_TAB) selected = 0
+            },
+        )
+        message?.let { text ->
+            androidx.compose.runtime.LaunchedEffect(text) {
+                kotlinx.coroutines.delay(5_000)
+                viewModel.messageShown()
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(12.dp)
+                    .fillMaxWidth()
+                    .testTag(CALENDAR_MESSAGE_TAG)
+                    .clickable { viewModel.messageShown() },
+            ) {
+                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
+            }
+        }
+    }
 }
+
+internal const val CALENDAR_LOADING_TAG = "calendar-loading"
+internal const val CALENDAR_MESSAGE_TAG = "calendar-message"
+internal const val CALENDAR_STALE_TAG = "calendar-stale"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -304,11 +398,21 @@ internal fun CalendarContent(
     onWeek: (Int) -> Unit = {},
 ) {
     val days = current.weeks[week] ?: current.days
+    // M4 §9: la posición en la lista de cada día se conserva al llegar datos nuevos (la clave es el día).
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
         WeekBar(current, week, onWeek)
         DayStrip(current, days, selected, onSelect)
         updateProgress?.let { progress ->
             com.mangamanhwa.app.ui.library.UpdateBanner(progress, onCancelUpdate)
+        }
+        if (current.stale) {
+            Text(
+                "Mostrando lo guardado: no se pudo recalcular el Calendario. Se actualizará con el próximo cambio.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(CALENDAR_STALE_TAG),
+            )
         }
         PullToRefreshBox(
             // El círculo se va al soltar: el avance se ve en la barra, que siempre termina.
@@ -317,6 +421,7 @@ internal fun CalendarContent(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 110.dp),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

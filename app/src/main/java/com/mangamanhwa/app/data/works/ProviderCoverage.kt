@@ -133,10 +133,20 @@ data class ProviderCoverageEntity(
     }
 }
 
+/** Ver [ProviderCoverageDao.observeActive]. */
+data class ActiveCoverageRow(val workId: String, val ref: String, val numbers: String, val lastNumber: Double?, val checkedAt: Long)
+
 @Dao
 interface ProviderCoverageDao {
     @Query("SELECT * FROM provider_coverage WHERE ref IN (:refs)")
     suspend fun get(refs: List<String>): List<ProviderCoverageEntity>
+
+    /** M4 §7: lo contado de la fuente activa de cada obra de la Biblioteca (solo recuentos buenos). */
+    @Query(
+        "SELECT l.mangaId AS workId, c.ref AS ref, c.numbers AS numbers, c.`last` AS lastNumber, c.checkedAt AS checkedAt " +
+            "FROM library l JOIN provider_coverage c ON c.ref = l.sourceId WHERE c.state = 'COUNTED'",
+    )
+    fun observeActive(): kotlinx.coroutines.flow.Flow<List<ActiveCoverageRow>>
 
     @Upsert
     suspend fun upsert(entity: ProviderCoverageEntity)

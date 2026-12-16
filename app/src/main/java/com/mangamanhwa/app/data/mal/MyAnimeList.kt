@@ -408,7 +408,7 @@ class MalClient(
     suspend fun metadata(malId: Int, now: Long = System.currentTimeMillis()): MalMetaEntity {
         require(malId > 0)
         val url = "$API/manga/$malId".toHttpUrl().newBuilder()
-            .addQueryParameter("fields", "alternative_titles,media_type,genres,nsfw,authors{first_name,last_name},num_chapters,status")
+            .addQueryParameter("fields", "alternative_titles,media_type,genres,nsfw,authors{first_name,last_name},num_chapters,status,main_picture")
             .build().toString()
         val body = if (connected) {
             send { token -> Request.Builder().url(url).header("Authorization", "Bearer $token").build() }
@@ -439,6 +439,8 @@ class MalClient(
             numChapters = node.numChapters,
             status = node.status,
             fetchedAt = now,
+            picture = node.picture?.large ?: node.picture?.medium,
+            pictureChecked = true,
         )
     }
 

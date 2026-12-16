@@ -312,6 +312,13 @@ interface ProgressDao {
     fun observeLatestPerManga(): Flow<List<ChapterProgressEntity>>
 }
 
+/**
+ * Versión de la base de datos. Una sola constante para Room y para la copia previa a cada migración
+ * ([PreMigrationCopy]): hasta M4 la copia usaba un número propio que se quedó en 21, así que las migraciones de
+ * M2 y M3 (22 a 25) se hicieron sin copia previa (siguieron protegidas por su transacción).
+ */
+const val DATABASE_VERSION = 26
+
 @Database(
     entities = [
         LibraryEntity::class,
@@ -342,8 +349,12 @@ interface ProgressDao {
         com.mangamanhwa.app.data.bookmarks.ChapterNoteEntity::class,
         com.mangamanhwa.app.data.ratings.WorkRatingEntity::class,
         com.mangamanhwa.app.data.reviews.WorkReviewEntity::class,
+        com.mangamanhwa.app.data.covers.WorkCoverEntity::class,
+        com.mangamanhwa.app.data.collections.CollectionEntity::class,
+        com.mangamanhwa.app.data.collections.CollectionWorkEntity::class,
+        com.mangamanhwa.app.data.collections.CollectionExclusionEntity::class,
     ],
-    version = 25,
+    version = DATABASE_VERSION,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -370,6 +381,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): com.mangamanhwa.app.data.bookmarks.BookmarkDao
     abstract fun ratingDao(): com.mangamanhwa.app.data.ratings.RatingDao
     abstract fun reviewDao(): com.mangamanhwa.app.data.reviews.ReviewDao
+    abstract fun coverDao(): com.mangamanhwa.app.data.covers.CoverDao
+    abstract fun collectionDao(): com.mangamanhwa.app.data.collections.CollectionDao
 
     companion object {
         /** Todas las migraciones, de la v1 a la actual (la app y la recuperación de copias protegidas). */
@@ -379,8 +392,43 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
                 MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
                 MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
-                MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
+                MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
             )
+        }
+
+        /**
+         * v26 (solo añade; M4): no cambia ni borra ningún dato que ya hubiera.
+         * - `work_covers`: de dónde sale la portada de cada obra, si la elegiste tú y qué direcciones no sirven
+         *   (M4 §3–6). Empieza vacía: las portadas de la Biblioteca siguen como estaban.
+         * - `mal_meta.picture` / `pictureChecked`: la portada pública de MyAnimeList (vacías hasta que se pidan).
+         * - `collections`, `collection_works`, `collection_exclusions`: las colecciones manuales e inteligentes, sus
+         *   obras (por la identidad permanente) y las obras excluidas de las inteligentes (M4 §12–28). Vacías.
+         */
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `work_covers` (`workId` TEXT NOT NULL, `url` TEXT, `origin` TEXT NOT NULL, " +
+                        "`originRef` TEXT, `manual` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, `failed` TEXT NOT NULL, " +
+                        "`checkedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`workId`))",
+                )
+                addColumnIfMissing(db, "mal_meta", "picture", "TEXT")
+                addColumnIfMissing(db, "mal_meta", "pictureChecked", "INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collections` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, `icon` TEXT, `color` INTEGER, `rules` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+                        "`sort` TEXT, `ascending` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collection_works` (`collectionId` TEXT NOT NULL, `workId` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`collectionId`, `workId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_works_workId` ON `collection_works` (`workId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collection_exclusions` (`collectionId` TEXT NOT NULL, `workId` TEXT NOT NULL, " +
+                        "`excludedAt` INTEGER NOT NULL, PRIMARY KEY(`collectionId`, `workId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_exclusions_workId` ON `collection_exclusions` (`workId`)")
+            }
         }
 
         /**

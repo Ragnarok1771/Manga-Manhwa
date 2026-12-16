@@ -24,16 +24,21 @@ import java.time.temporal.ChronoUnit
  */
 
 /** Estado de la publicación original de la obra. */
-enum class PubStatus(val label: String) {
-    ONGOING("En publicación"),
-    FINISHED("Finalizada"),
-    HIATUS("En hiatus"),
-    SEASON_BREAK("Entre temporadas"),
-    CANCELLED("Cancelada"),
-    UPCOMING("Pendiente de publicación"),
+/**
+ * Estado de publicación original de la obra (no el de lectura del usuario ni el de la traducción). M4 §10:
+ * los nombres son los mismos en la ficha, el Calendario, los filtros y las etiquetas de la Biblioteca;
+ * [short] es el de la etiqueta de la tarjeta (con 4 columnas no cabe más).
+ */
+enum class PubStatus(val label: String, val short: String) {
+    ONGOING("En emisión", "En emisión"),
+    FINISHED("Finalizada", "Finalizada"),
+    HIATUS("En pausa", "En pausa"),
+    SEASON_BREAK("Entre temporadas", "Entre temporadas"),
+    CANCELLED("Cancelada", "Cancelada"),
+    UPCOMING("Próximamente", "Próximamente"),
     /** Los catálogos se contradicen (p. ej. uno la da por terminada y otro en publicación) y no se sabe cuál acierta. */
-    DISPUTED("Pendiente de confirmar"),
-    UNKNOWN("Desconocido");
+    DISPUTED("Pendiente de confirmar", "Sin confirmar"),
+    UNKNOWN("Desconocido", "Desconocido");
 
     /** Terminó de publicarse (ya no saldrá nada más salvo que se anuncie). */
     val ended: Boolean get() = this == FINISHED || this == CANCELLED

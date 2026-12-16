@@ -33,6 +33,8 @@ data class LibraryItem(
     val pub: PubStatus = PubStatus.UNKNOWN,
     /** Valoración propia de Shiori (M3 §14–18); null = sin valorar. */
     val rating: com.mangamanhwa.app.data.ratings.WorkRating? = null,
+    /** M4 §7: los capítulos que tiene de verdad su fuente activa (lo último contado); null = sin contar. */
+    val sourceChapters: SourceChapters? = null,
 ) {
     /** La nota de la obra (la de la valoración principal); null = sin valorar (que no es 0). */
     val score: Double? get() = rating?.effective
@@ -55,15 +57,18 @@ data class LibraryItem(
     val readUpTo: Double get() = maxOf(readInShiori, malRead.toDouble())
 
     /**
-     * Capítulos por leer según la numeración: del siguiente al último en español que se conoce de su fuente.
-     * null si no se sabe el último (sin fuente o sin revisar): desconocido no es 0.
+     * M4 §7: capítulos por leer. Con la lista de su fuente contada, solo los que existen de verdad (un hueco en
+     * la numeración no cuenta): confirmado. Si no, o si se sabe de capítulos más nuevos que lo contado, por la
+     * numeración: estimado. Sin fuente o sin revisar: desconocido (null), que no es 0.
      */
-    val pending: Int? = entry.latestChapter?.takeIf { it > 0 }?.let { latest ->
-        (kotlin.math.floor(latest) - kotlin.math.floor(readUpTo)).toInt().coerceAtLeast(0)
-    }
+    val pendingCount: PendingCount = PendingCount.of(entry.latestChapter, readUpTo, sourceChapters)
+
+    /** El número de [pendingCount] (null = desconocido), para filtrar, ordenar y el Resumen. */
+    val pending: Int? = pendingCount.value
 
     /** Parte leída (0–1) del último capítulo conocido; null si no se sabe el último. */
-    val progressFraction: Double? = entry.latestChapter?.takeIf { it > 0 }?.let { (readUpTo / it).coerceIn(0.0, 1.0) }
+    val progressFraction: Double? = (entry.latestChapter?.takeIf { it > 0 } ?: sourceChapters?.last?.takeIf { it > 0 })
+        ?.let { (readUpTo / it).coerceIn(0.0, 1.0) }
 
     /** Última vez que se leyó en Shiori (null: nunca). */
     val lastReadAt: Long? get() = progress?.updatedAt
@@ -86,6 +91,60 @@ data class LibraryItem(
     /** Se busca en el título principal, los alternativos y los alias. */
     fun matches(normQuery: String): Boolean =
         normQuery.isEmpty() || normTitle.contains(normQuery) || altTitles.any { it.contains(normQuery) }
+}
+
+/**
+ * M4 §7: los capítulos de la historia de una fuente, tal como se contaron de su lista entera ([numbers], de
+ * menor a mayor; [last] el último). Viene de lo guardado: ninguna consulta por tarjeta.
+ */
+class SourceChapters(val ref: String, val numbers: DoubleArray, val last: Double?, val checkedAt: Long) {
+    companion object {
+        fun parse(ref: String, raw: String, last: Double?, checkedAt: Long): SourceChapters {
+            val list = raw.split(',').mapNotNull { it.toDoubleOrNull() }.sorted()
+            return SourceChapters(ref, list.toDoubleArray(), last ?: list.lastOrNull(), checkedAt)
+        }
+    }
+}
+
+/** Qué fiabilidad tiene un recuento (M4 §7). */
+enum class CountKind { CONFIRMED, ESTIMATED, UNKNOWN }
+
+/** Capítulos por leer y cómo se sabe ([value] null = desconocido). */
+data class PendingCount(val value: Int?, val kind: CountKind) {
+    /** Lo que dice la tarjeta: «12 por leer» o, si es por la numeración, «≈12 por leer». */
+    val text: String? get() = value?.takeIf { it > 0 }?.let { if (kind == CountKind.ESTIMATED) "≈$it por leer" else "$it por leer" }
+
+    companion object {
+        val UNKNOWN = PendingCount(null, CountKind.UNKNOWN)
+
+        /**
+         * [latest]: el último capítulo conocido de la fuente activa (revisión de la Biblioteca); [readUpTo]: hasta
+         * dónde se ha leído (Shiori o MyAnimeList, lo que sea más); [source]: su lista contada. Se cuenta por
+         * capítulos enteros (un 10.5 va con el 10), como siempre.
+         */
+        fun of(latest: Double?, readUpTo: Double, source: SourceChapters?): PendingCount {
+            val known = latest?.takeIf { it > 0 }
+            val read = kotlin.math.floor(readUpTo)
+            if (source == null || source.numbers.isEmpty()) {
+                known ?: return UNKNOWN
+                return PendingCount((kotlin.math.floor(known) - read).toInt().coerceAtLeast(0), CountKind.ESTIMATED)
+            }
+            var count = 0
+            var previous = Double.NaN
+            for (n in source.numbers) {
+                val whole = kotlin.math.floor(n)
+                if (whole > read && whole != previous) count++
+                previous = whole
+            }
+            val counted = source.last?.let { kotlin.math.floor(it) } ?: source.numbers.last().let { kotlin.math.floor(it) }
+            // Se sabe de capítulos más nuevos que la lista contada: esos se estiman por la numeración.
+            if (known != null && kotlin.math.floor(known) > counted) {
+                val extra = (kotlin.math.floor(known) - maxOf(counted, read)).toInt().coerceAtLeast(0)
+                return PendingCount(count + extra, CountKind.ESTIMATED)
+            }
+            return PendingCount(count, CountKind.CONFIRMED)
+        }
+    }
 }
 
 enum class KindFilter(val label: String, val kind: String?) {

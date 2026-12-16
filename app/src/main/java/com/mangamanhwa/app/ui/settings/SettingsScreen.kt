@@ -464,7 +464,7 @@ internal fun CalendarPage(settings: Settings, repo: SettingsRepository) {
         ) { scope.launch { repo.setCalendarExpectedDayHours(hours) } }
     }
     Text(
-        "Los demás días: cada 6 horas. En hiatus o entre temporadas: una vez al día. Android decide la hora " +
+        "Los demás días: cada 6 horas. En pausa o entre temporadas: una vez al día. Android decide la hora " +
             "exacta (con batería baja o sin conexión puede retrasarlo): no se garantiza una hora concreta. " +
             "Actualizar la Biblioteca a mano revisa todas las obras.",
         style = MaterialTheme.typography.bodySmall,

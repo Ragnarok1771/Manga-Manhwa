@@ -293,7 +293,7 @@ object Tutorials {
                 "Completado: terminado.",
                 "Abandonado: no lo vas a seguir.",
             )
-            p("El menú de estados de la Biblioteca dice cuántas obras tienes en cada uno. El estado de lectura es tuyo: no es el de publicación de la obra (En publicación, Finalizada…), que se filtra aparte.")
+            p("El menú de estados de la Biblioteca dice cuántas obras tienes en cada uno. El estado de lectura es tuyo: no es el de publicación de la obra (En emisión, Finalizada…), que se filtra aparte.")
             p("El orden de las secciones se cambia en Ajustes › Biblioteca.")
             go(SETTINGS_LIBRARY)
         }

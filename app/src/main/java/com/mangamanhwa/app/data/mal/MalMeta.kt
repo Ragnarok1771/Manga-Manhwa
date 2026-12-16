@@ -26,6 +26,10 @@ data class MalMetaEntity(
     /** finished, currently_publishing, on_hiatus, discontinued, not_yet_published. */
     val status: String?,
     val fetchedAt: Long,
+    /** M4 §4: la portada pública de MyAnimeList (null = no tiene o no se pidió). */
+    val picture: String? = null,
+    /** Ya se pidió con la portada (los guardados antes de M4 no la tienen: se piden de nuevo una vez si hace falta). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val pictureChecked: Boolean = false,
 ) {
     val genreList: List<String> get() = genres.split('|').filter { it.isNotBlank() }
     val altTitleList: List<String> get() = altTitles.split('|').filter { it.isNotBlank() }
@@ -150,6 +154,34 @@ class MalMetaStore(
             return saved
         } finally {
             synchronized(inFlight) { inFlight.remove(malId) }
+        }
+    }
+
+    private val pictureAsked = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * M4 §4: la portada de MyAnimeList de [malId] (datos públicos, sin cuenta). Los metadatos guardados antes de
+     * M4 no la tienen: se piden de nuevo, una sola vez por obra y sesión. Null si no tiene o no se pudo pedir.
+     */
+    suspend fun picture(malId: Int): MalMetaEntity? {
+        if (malId <= 0) return null
+        val saved = get(malId)
+        if (saved != null && (saved.pictureChecked || !pictureAsked.add(malId))) return saved
+        val fetch = fetcher ?: return saved
+        if (malId in missing || now() < pausedUntil) return saved
+        return try {
+            val fresh = gate.withPermitCompat {
+                requests++
+                fetch(malId)
+            }
+            db.malMetaDao().upsert(fresh)
+            publish(fresh)
+            fresh
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e.message?.contains("no existe") == true) missing += malId else pausedUntil = now() + BACKOFF_MS
+            saved
         }
     }
 

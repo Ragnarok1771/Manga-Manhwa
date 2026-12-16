@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -952,6 +954,10 @@ internal object PillText {
         size == PillSize.TINY && count > 1 -> "+$count"
         else -> newBadgeText(count)
     }
+
+    /** El estado de publicación; con 4 columnas, «Entre temporadas» se abrevia (el nombre entero se lee en voz alta). */
+    fun pub(pub: com.mangamanhwa.app.data.calendar.PubStatus, size: PillSize): String =
+        if (size == PillSize.TINY && pub == com.mangamanhwa.app.data.calendar.PubStatus.SEASON_BREAK) "Entre temp." else pub.short
 }
 
 /** Etiquetas de formato, capítulos nuevos y "sin fuente" de una tarjeta de la cuadrícula. */
@@ -990,14 +996,17 @@ private fun IconPill(
 private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) {
     val background = MaterialTheme.colorScheme.inverseSurface
     val content = MaterialTheme.colorScheme.inverseOnSurface
+    // M4 §10–11: el estado de publicación original (el mismo dato que el filtro «Estado de publicación»).
+    PubPill(item.pub, size)
     // M3 §15: la valoración propia (la principal); sin valorar no se pone nada (no es un 0).
     item.score?.let { score ->
         Box(Modifier.testTag(CARD_RATING_TAG)) {
             Pill("★ ${com.mangamanhwa.app.data.ratings.formatScore(score)}", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, size)
         }
     }
-    item.pending?.takeIf { it > 0 }?.let { n ->
-        Box(Modifier.testTag(CARD_PENDING_TAG)) { Pill("$n por leer", background, content, size) }
+    item.pendingCount.text?.let { text ->
+        val spoken = if (item.pendingCount.kind == CountKind.ESTIMATED) "Unos ${item.pending} capítulos por leer (estimado por la numeración)" else "${item.pending} capítulos por leer"
+        Box(Modifier.testTag(CARD_PENDING_TAG).semantics { contentDescription = spoken }) { Pill(text, background, content, size) }
     }
     val offline = item.offlineChapters
     if (offline > 0) {
@@ -1010,8 +1019,37 @@ private fun CardFacts(item: LibraryItem, size: PillSize, list: Boolean = false) 
     }
 }
 
+/**
+ * M4 §10–11: etiqueta del estado de publicación de la obra. Siempre con texto (el color solo acompaña), con
+ * los colores del tema y el mismo nombre que el filtro. «Desconocido» también se ve: no saberlo no es lo
+ * mismo que estar en emisión.
+ */
+@Composable
+internal fun PubPill(pub: com.mangamanhwa.app.data.calendar.PubStatus, size: PillSize) {
+    val (bg, fg) = pubColors(pub)
+    Box(Modifier.testTag(CARD_PUB_TAG).semantics { contentDescription = "Publicación: ${pub.label}" }) {
+        Pill(PillText.pub(pub, size), bg, fg, size)
+    }
+}
+
+@Composable
+internal fun pubColors(pub: com.mangamanhwa.app.data.calendar.PubStatus): Pair<Color, Color> {
+    val c = MaterialTheme.colorScheme
+    return when (pub) {
+        com.mangamanhwa.app.data.calendar.PubStatus.ONGOING -> c.tertiaryContainer to c.onTertiaryContainer
+        com.mangamanhwa.app.data.calendar.PubStatus.FINISHED -> c.secondaryContainer to c.onSecondaryContainer
+        com.mangamanhwa.app.data.calendar.PubStatus.UPCOMING -> c.primaryContainer to c.onPrimaryContainer
+        com.mangamanhwa.app.data.calendar.PubStatus.CANCELLED -> c.errorContainer to c.onErrorContainer
+        com.mangamanhwa.app.data.calendar.PubStatus.HIATUS, com.mangamanhwa.app.data.calendar.PubStatus.SEASON_BREAK ->
+            c.surfaceContainerHighest to c.onSurface
+        com.mangamanhwa.app.data.calendar.PubStatus.DISPUTED, com.mangamanhwa.app.data.calendar.PubStatus.UNKNOWN ->
+            c.surfaceContainerHighest to c.onSurfaceVariant
+    }
+}
+
 /** Para las pruebas de las etiquetas. */
 internal const val PILL_TAG = "card-pill"
+internal const val CARD_PUB_TAG = "card-pub"
 
 /** Proporción de las portadas (ancho / alto). */
 private const val COVER_RATIO = 0.7f

@@ -41,7 +41,6 @@ import com.mangamanhwa.app.data.backup.AutoBackupWorker
 import com.mangamanhwa.app.data.local.PreMigrationCopy
 
 private const val DB_NAME = "manga.db"
-private const val DB_VERSION = 21
 
 /** Contenedor sencillo de dependencias compartidas por toda la app. */
 class AppContainer(context: Context) {
@@ -71,7 +70,7 @@ class AppContainer(context: Context) {
     }
 
     /** Copia del archivo de la base de datos hecha antes de migrarla (null si no hacía falta). */
-    val preMigrationCopy = PreMigrationCopy.copyIfNeeded(context, DB_NAME, DB_VERSION)
+    val preMigrationCopy = PreMigrationCopy.copyIfNeeded(context, DB_NAME, com.mangamanhwa.app.data.local.DATABASE_VERSION)
 
     val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
         .addMigrations(*AppDatabase.ALL_MIGRATIONS)
@@ -83,6 +82,7 @@ class AppContainer(context: Context) {
     val downloads = DownloadManager(context, database)
     val repository = MangaRepository(MangaDexApi(httpClient, json), database, extensionCatalog, context.filesDir, downloads, context.cacheDir).also { repo ->
         repo.isOnline = { com.mangamanhwa.app.data.Network.isOnline(context) }
+        repo.coverVerifier = { url -> com.mangamanhwa.app.data.covers.CoverImageCheck.check(context, url) }
     }
     /** Descargas automáticas por obra (M1), sobre la misma cola que las manuales. */
     val autoDownloads = com.mangamanhwa.app.data.download.AutoDownloads(
