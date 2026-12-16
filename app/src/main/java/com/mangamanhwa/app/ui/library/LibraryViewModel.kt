@@ -75,6 +75,8 @@ class LibraryViewModel(
     private val settings: SettingsRepository,
     /** Momento de instalación (para "Días con Shiori"). */
     private val installedAt: Long? = null,
+    /** false = solo para las colecciones de una ficha: sin las tareas de fondo de la Biblioteca. */
+    backgroundWork: Boolean = true,
 ) : ViewModel() {
     private val filters = MutableStateFlow(LibraryFilters())
 
@@ -125,6 +127,12 @@ class LibraryViewModel(
     }.map { it to LibraryCounts.of(it) }
         // La Biblioteca y el Resumen usan las mismas obras: se calculan una vez para los dos.
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+
+    /** M4: la pestaña Colecciones, con las mismas obras (y los mismos datos) que la Biblioteca. */
+    val collections = com.mangamanhwa.app.ui.collections.CollectionsModel(
+        repository.collections, settings, items.map { it.first }, viewModelScope,
+        today = { com.mangamanhwa.app.data.Today.day.value.let { it.date to it.zone } },
+    )
 
     /** Cuadrícula de 2, 3 o 4 columnas, o lista (se recuerda y va en las copias de seguridad). */
     val layout: StateFlow<com.mangamanhwa.app.data.LibraryLayout> = settings.settings
@@ -215,6 +223,10 @@ class LibraryViewModel(
     }
 
     init {
+        if (backgroundWork) startBackgroundWork()
+    }
+
+    private fun startBackgroundWork() {
         // Las obras añadidas antes de esta versión no tenían géneros guardados (para el Resumen).
         viewModelScope.launch { runCatching { repository.backfillGenres() } }
         // M4 §5: las portadas que faltan o no sirven se buscan en segundo plano, pocas a la vez y una vez por

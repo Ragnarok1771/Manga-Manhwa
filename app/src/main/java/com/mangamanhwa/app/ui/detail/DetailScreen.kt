@@ -99,7 +99,14 @@ fun DetailScreen(
     onReplace: (mangaId: String) -> Unit = {},
     /** Abre un capítulo de una fuente en una página y altura (marcadores y notas, M2 §13-14). */
     onReadAt: (sourceId: String, chapterId: String, page: Int, offset: Int) -> Unit = { _, chapterId, _, _ -> onRead(chapterId) },
+    /**
+     * M4 §25: las colecciones (con los mismos datos que la Biblioteca). Se crea solo al abrir «Colecciones», para
+     * que la ficha no tarde más en abrirse.
+     */
+    collections: (@Composable () -> com.mangamanhwa.app.ui.collections.CollectionsModel)? = null,
 ) {
+    var collectionsOpen by remember { mutableStateOf(false) }
+    val manualCollections by viewModel.manualCollections.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val chapterNotes by viewModel.chapterNotes.collectAsStateWithLifecycle()
@@ -357,6 +364,11 @@ fun DetailScreen(
                 item(key = "resena") {
                     com.mangamanhwa.app.ui.reviews.ReviewRow(review = review, onClick = { reviewOpen = true })
                 }
+                if (state.library != null && collections != null) {
+                    item(key = "colecciones") {
+                        com.mangamanhwa.app.ui.collections.WorkCollectionsRow(manualCollections) { collectionsOpen = true }
+                    }
+                }
                 if (state.malConnected && state.status != null) {
                     item {
                         val link = state.malLink
@@ -580,6 +592,15 @@ fun DetailScreen(
         )
     }
 
+    val libraryEntry = state.library
+    if (collectionsOpen && collections != null && libraryEntry != null) {
+        com.mangamanhwa.app.ui.collections.WorkCollectionsSheet(
+            model = collections(),
+            workId = libraryEntry.mangaId,
+            title = libraryEntry.title,
+            onDismiss = { collectionsOpen = false },
+        )
+    }
     if (state.coverCandidates != null) {
         CoverChooser(
             title = state.manga?.title.orEmpty(),

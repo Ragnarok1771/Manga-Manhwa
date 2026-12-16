@@ -439,6 +439,11 @@ private fun App() {
                             navController.navigate(DetailRoute(id)) { popUpTo(entry.destination.id) { inclusive = true } }
                         }
                     },
+                    collections = {
+                        viewModel(key = "work-collections") {
+                            LibraryViewModel(container.repository, container.settings, null, backgroundWork = false)
+                        }.collections
+                    },
                 )
             }
             composable<ReaderRoute> { entry ->

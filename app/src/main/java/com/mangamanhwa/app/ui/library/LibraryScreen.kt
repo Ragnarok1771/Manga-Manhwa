@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +58,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -93,7 +93,7 @@ import com.mangamanhwa.app.ui.components.newLabelCount
 import com.mangamanhwa.app.ui.components.statusColor
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("Biblioteca", "Historial", "Descargas", "Resumen")
+private val TABS = listOf("Biblioteca", "Colecciones", "Historial", "Descargas", "Resumen")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,7 +110,8 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+        // M4 §12: cinco pestañas; con pantalla estrecha o letra grande se desplazan en vez de cortarse.
+        androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = pagerState.currentPage, edgePadding = 8.dp) {
             TABS.forEachIndexed { index, label ->
                 Tab(
                     selected = pagerState.currentPage == index,
@@ -122,15 +123,16 @@ fun LibraryScreen(
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             when (page) {
                 0 -> LibraryTab(viewModel, onOpenManga, onRead)
-                1 -> HistoryTab(viewModel, onOpenManga, onRead)
-                2 -> DownloadsContent(downloadsViewModel, onOpenDownloaded)
+                1 -> com.mangamanhwa.app.ui.collections.CollectionsTab(viewModel, onOpenManga, onRead)
+                2 -> HistoryTab(viewModel, onOpenManga, onRead)
+                3 -> DownloadsContent(downloadsViewModel, onOpenDownloaded)
                 else -> StatsTab(
                     viewModel,
                     onShowGroup = { group ->
                         viewModel.showGroup(group)
                         scope.launch { pagerState.animateScrollToPage(0) }
                     },
-                    onOpenDownloads = { scope.launch { pagerState.animateScrollToPage(2) } },
+                    onOpenDownloads = { scope.launch { pagerState.animateScrollToPage(3) } },
                 )
             }
         }
@@ -156,6 +158,7 @@ private fun LibraryTab(
     val layout by viewModel.layout.collectAsStateWithLifecycle()
     val collapsed = remember { mutableStateListOf<ReadingStatus>() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var addToCollection by remember { mutableStateOf(false) }
     var showMoreFilters by remember { mutableStateOf(false) }
     val selecting = selection != null
     BackHandler(enabled = selecting) { viewModel.endSelection() }
@@ -292,17 +295,42 @@ private fun LibraryTab(
             }
             UpdateMessage(updateMessage!!, viewModel::messageShown, Modifier.align(Alignment.BottomCenter))
         }
+        // M4: lo que pasó al añadir obras a una colección desde aquí.
+        val collectionMessage by viewModel.collections.message.collectAsStateWithLifecycle()
+        if (current == null && progress == null && updateMessage == null && collectionMessage != null) {
+            androidx.compose.runtime.LaunchedEffect(collectionMessage) {
+                kotlinx.coroutines.delay(5_000)
+                viewModel.collections.messageShown()
+            }
+            com.mangamanhwa.app.ui.collections.MessageSurface(
+                collectionMessage!!, viewModel.collections::messageShown, Modifier.align(Alignment.BottomCenter),
+            )
+        }
         if (current != null) {
             SelectionBar(
                 count = current.size,
                 order = state.order,
                 onSelectAll = viewModel::selectAllVisible,
                 onMove = viewModel::moveSelected,
+                onCollection = { addToCollection = true },
                 onDelete = { confirmDelete = true },
                 onClose = viewModel::endSelection,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+    }
+
+    if (addToCollection) {
+        val ids = selection.orEmpty()
+        com.mangamanhwa.app.ui.collections.AddToCollectionSheet(
+            model = viewModel.collections,
+            workIds = ids,
+            onDone = {
+                addToCollection = false
+                viewModel.endSelection()
+            },
+            onDismiss = { addToCollection = false },
+        )
     }
 
     if (showMoreFilters) {
@@ -442,7 +470,7 @@ internal fun LibraryFilterBar(
 
 /** Un desplegable de filtro con el ancho que le den (texto entero, en dos líneas si hace falta). */
 @Composable
-private fun <T> FilterSelector(
+internal fun <T> FilterSelector(
     label: String,
     selected: Boolean,
     options: List<T>,
@@ -843,6 +871,8 @@ private fun SelectionBar(
     onDelete: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** M4 §14: añadir las marcadas a una colección manual. */
+    onCollection: () -> Unit = {},
 ) {
     var moveMenu by remember { mutableStateOf(false) }
     Surface(
@@ -878,6 +908,9 @@ private fun SelectionBar(
                         )
                     }
                 }
+            }
+            IconButton(onClick = onCollection, enabled = count > 0, modifier = Modifier.testTag("selection-collection")) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Añadir a colección")
             }
             IconButton(onClick = onDelete, enabled = count > 0) {
                 Icon(Icons.Outlined.Delete, contentDescription = "Quitar de la biblioteca")

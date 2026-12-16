@@ -297,6 +297,11 @@ class DetailViewModel(
         ),
     )
 
+    /** M4 §25: en cuántas colecciones manuales está la obra (por su identidad permanente). */
+    val manualCollections: StateFlow<Int> = repository.works.observeWorkId(mangaId)
+        .flatMapLatest { workId -> workId?.let { id -> repository.collections.observeCollectionsOf(id).map { it.size } } ?: flowOf(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     /** Cambia el orden de la lista (se recuerda para esta obra). */
     fun toggleOrder() {
         val ascending = !state.value.ascending

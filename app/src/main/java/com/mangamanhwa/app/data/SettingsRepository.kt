@@ -59,6 +59,10 @@ data class Settings(
     val librarySort: String? = null,
     /** M3 §9: dirección del orden (null = la natural del criterio). */
     val librarySortAscending: Boolean? = null,
+    /** M4 §13: orden de la lista de colecciones (nombre de `CollectionListSort`; null = el personalizado). */
+    val collectionsSort: String? = null,
+    /** M4 §13: qué colecciones se ven (Todas, Manuales, Inteligentes; null = todas). */
+    val collectionsKind: String? = null,
     /** M3 §17: pesos de la valoración avanzada para las valoraciones nuevas (null = los originales). */
     val ratingWeights: String? = null,
     /** Visualización de Descargas (independiente de la Biblioteca; por defecto, lista). */
@@ -280,6 +284,8 @@ class SettingsRepository(private val context: Context) {
         val libraryLayout = stringPreferencesKey("library_layout")
         val librarySort = stringPreferencesKey("library_sort")
         val librarySortAscending = booleanPreferencesKey("library_sort_ascending")
+        val collectionsSort = stringPreferencesKey("collections_sort")
+        val collectionsKind = stringPreferencesKey("collections_kind")
         val ratingWeights = stringPreferencesKey("rating_weights")
         val downloadsLayout = stringPreferencesKey("downloads_layout")
         val completion = stringPreferencesKey("chapter_completion")
@@ -352,6 +358,8 @@ class SettingsRepository(private val context: Context) {
         libraryLayout = LibraryLayout.from(this[Keys.libraryLayout]),
         librarySort = this[Keys.librarySort],
         librarySortAscending = this[Keys.librarySortAscending],
+        collectionsSort = this[Keys.collectionsSort],
+        collectionsKind = this[Keys.collectionsKind],
         ratingWeights = this[Keys.ratingWeights],
         downloadsLayout = this[Keys.downloadsLayout]?.let(LibraryLayout::from) ?: LibraryLayout.LIST,
         completion = CompletionMode.from(this[Keys.completion]),
@@ -483,6 +491,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLibrarySort(sort: String, ascending: Boolean) = edit {
         it[Keys.librarySort] = sort
         it[Keys.librarySortAscending] = ascending
+    }
+
+    /** M4 §13: orden y filtro de la lista de colecciones (se recuerdan y van en las copias). */
+    suspend fun setCollectionsSort(sort: String) = edit { it[Keys.collectionsSort] = sort }
+    suspend fun setCollectionsKind(kind: String?) = edit {
+        if (kind == null) it.remove(Keys.collectionsKind) else it[Keys.collectionsKind] = kind
     }
 
     /**
